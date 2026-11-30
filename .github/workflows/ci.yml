@@ -67,11 +67,12 @@ jobs:
       - run: cargo nextest run -P ci --locked --workspace --no-fail-fast
 
   test-macos:
-    # Same command as `test`, on macOS (docs/design/reliability.md §1.3): the
-    # macOS-only failures (/private temp paths, NFD names, option+ key labels)
-    # must not come back. Blocking once it has run green.
+    # The full suite already runs on Linux (`test`); macOS runs only the
+    # platform-sensitive packages, so the macOS-only failures (/private temp
+    # paths, NFD names, option+ key labels, pbcopy, OS appearance, memory
+    # limits) must not come back without paying for the whole workspace on a
+    # scarce runner.
     runs-on: macos-latest
-    # Longest green run ~7 min (2026-10-24). Hung-test kill at 5 min via nextest.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -84,7 +85,13 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
-      - run: cargo nextest run -P ci --locked --workspace --no-fail-fast
+      - run: >-
+          cargo nextest run -P ci --locked --no-fail-fast
+          -p hoocode-code-tool-api
+          -p hoocode-code-tui-keybindings
+          -p hoocode-code-media
+          -p hoocode-code-tui-theme
+          -p hoocode-runtime
 
   doc:
     runs-on: ubuntu-latest
