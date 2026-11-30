@@ -574,6 +574,16 @@ impl AutocompleteProvider for CombinedAutocompleteProvider {
                     .collect();
 
                 let filtered = fuzzy_filter(&command_items, prefix, |item| item.value.clone());
+                // Names drew a blank: match descriptions too, so `/quit`
+                // answers an `exit` and `/update` answers a `release`.
+                let filtered = if filtered.is_empty() {
+                    fuzzy_filter(&command_items, prefix, |item| match &item.description {
+                        Some(description) => format!("{} {description}", item.value),
+                        None => item.value.clone(),
+                    })
+                } else {
+                    filtered
+                };
                 if filtered.is_empty() {
                     return None;
                 }
