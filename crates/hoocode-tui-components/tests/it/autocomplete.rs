@@ -3,7 +3,8 @@
 //! the app's in-process finder is available. They need no `fd`.
 
 use hoocode_tui_components::{
-    AutocompleteProvider, AutocompleteSuggestions, CombinedAutocompleteProvider,
+    AutocompleteProvider, AutocompleteSuggestions, CombinedAutocompleteProvider, CommandEntry,
+    SlashCommand,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -55,6 +56,42 @@ fn values(r: &Option<AutocompleteSuggestions>) -> Vec<String> {
     r.as_ref()
         .map(|r| r.items.iter().map(|i| i.value.clone()).collect())
         .unwrap_or_default()
+}
+
+// --- slash command matching
+
+fn slash_provider() -> CombinedAutocompleteProvider {
+    let command = |name: &str, description: &str| {
+        CommandEntry::Slash(SlashCommand {
+            name: name.into(),
+            description: Some(description.into()),
+            argument_hint: None,
+            get_argument_completions: None,
+        })
+    };
+    CombinedAutocompleteProvider::new(
+        vec![
+            command("quit", "Quit hoocode (exit)"),
+            command(
+                "update",
+                "Update hoocode to the latest release: /update, /update --check",
+            ),
+            command("model", "switch the model"),
+        ],
+        std::env::temp_dir(),
+        None,
+    )
+}
+
+#[test]
+fn slash_menu_matches_descriptions_as_well_as_names() {
+    let p = slash_provider();
+    let r = suggest(&p, "/exit", 5, false).expect("suggestions for /exit");
+    assert_eq!(values(&Some(r)), vec!["quit".to_string()]);
+    let r = suggest(&p, "/release", 8, false).expect("suggestions for /release");
+    assert_eq!(values(&Some(r)), vec!["update".to_string()]);
+    let r = suggest(&p, "/quit", 5, false).expect("suggestions for /quit");
+    assert!(values(&Some(r)).contains(&"quit".to_string()));
 }
 
 // --- extractPathPrefix

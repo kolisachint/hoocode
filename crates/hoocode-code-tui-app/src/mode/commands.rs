@@ -67,6 +67,8 @@ impl BuiltinCommand {
         let name = text.strip_prefix('/')?;
         Some(match name {
             "quit" => Self::Quit,
+            // `/exit` quits too: the menu advertises it under `/quit`.
+            "exit" => Self::Quit,
             "resume" => Self::Resume,
             "tree" => Self::Tree,
             "name" => Self::Name,
@@ -411,5 +413,17 @@ impl SuspendOps for SuspendUi<'_> {
         return self.signals.stop_process_group();
         #[cfg(not(unix))]
         Err("not supported".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_quits_like_quit() {
+        assert_eq!(BuiltinCommand::lookup("/exit"), Some(BuiltinCommand::Quit));
+        assert_eq!(BuiltinCommand::lookup("/quit"), Some(BuiltinCommand::Quit));
+        assert!(!BuiltinCommand::Quit.with_args());
     }
 }
