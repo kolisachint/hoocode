@@ -100,8 +100,8 @@ Settings key `scopedModels` in `~/.hoocode/settings.json` (or the project file).
 
 | Feature | Rule | Setting or switch |
 |---|---|---|
-| Version check | Once a day. Never in print, json or rpc. Asks npm for `@kolisachint/hoocode`. State in `~/.hoocode/version-check.json`. Never replaces the binary. | `checkForUpdates` (default true), `HOOCODE_OFFLINE=1`, `--offline` |
-| Update command | `hoocode update` prints it. Under `~/.hoocode/bin` it is curl. Inside `node_modules` it is npm or bun. | none |
+| Version check | Once a day. Never in print, json or rpc. Asks npm for `@kolisachint/hoocode`. State in `~/.hoocode/version-check.json`. Never replaces the binary by itself; `hoocode update` and `/update` install on request. | `checkForUpdates` (default true), `HOOCODE_OFFLINE=1`, `--offline` |
+| Update command | `hoocode update` and `/update` install it (`--check` only reports). Curl and direct installs swap the checked release archive over the binary; inside `node_modules` it is npm or bun; the pip cache goes through pip. | none |
 | Completion chime | One terminal bell for a turn over 10 s, not on abort. Right away for an `AskUserQuestion` question. Not for MCP elicitation. | `terminal.chimeOnTurnComplete` (default **false**) |
 | Install telemetry | Sends nothing. The key is accepted and kept. | `enableInstallTelemetry` (default true) |
 | OpenRouter attribution | Env switch. | `HOOCODE_TELEMETRY` |

@@ -104,7 +104,7 @@ unset, it checks `~/.hoocode/bin` instead. Otherwise, it installs into
 
 hoocode is not on crates.io or Homebrew.
 
-**Updating.** `hoocode update` prints the right update command for how you installed it.
+**Updating.** `hoocode update` (or `/update` in a session) installs the latest release: the checked release archive for curl and direct installs, the package manager for npm, bun and pip installs.
 
 ## Quick start
 

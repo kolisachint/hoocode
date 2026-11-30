@@ -7,10 +7,14 @@
 //! latest version seen are kept in `<agent dir>/version-check.json`: a newer
 //! release is still announced on later starts without another request.
 //!
-//! Print, json and rpc modes never check. `hoocode update` only prints the command
-//! for how hoocode was installed; it never replaces the binary.
+//! Print, json and rpc modes never check. `hoocode update` (and `/update` in a
+//! session) checks for a newer release and installs it: the release archive is
+//! downloaded, checked against the release's `SHA256SUMS` and swapped over the
+//! running binary for curl and direct installs, while npm, bun and pip installs
+//! are updated through their own package manager. There is no Windows build
+//! yet, so a Windows binary can only be told how it was installed.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -24,10 +28,28 @@ pub const CURL_UPDATE_COMMAND: &str =
     "curl -fsSL https://kolisachint.github.io/hoocode/install.sh | sh";
 pub const NPM_UPDATE_COMMAND: &str = "npm install -g hoocode@latest";
 pub const BUN_UPDATE_COMMAND: &str = "bun add -g hoocode@latest";
+/// `pip install hoocode` ships a launcher that downloads the real binary into
+/// the user cache dir on first run (`pypi/src/hoocode/launcher.py`), so the
+/// binary is refreshed through pip.
+pub const PIP_UPDATE_COMMAND: &str = "pip install -U hoocode";
+/// Release archives live under the tag: `v{version}/hoocode-{target}.tar.gz`
+/// next to a `SHA256SUMS` file.
+pub const GITHUB_RELEASE_BASE_URL: &str =
+    "https://github.com/kolisachint/hoocode/releases/download";
+/// Every target with a prebuilt release archive (`.github/workflows/binaries.yml`).
+pub const KNOWN_TARGETS: &[&str] = &[
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+];
 /// One check a day.
 pub const CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
 /// The whole request, body included. Errors are silent, so this only bounds the wait.
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
+/// One archive download, body included. The archives are ~15 MiB; five
+/// seconds would fail slow links that the installer (curl, no timeout) allows.
+pub const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 const STATE_FILE: &str = "version-check.json";
 
 /// `major.minor.patch` from a version string. A leading `v` and any pre-release or
@@ -113,7 +135,10 @@ pub enum InstallMethod {
     Npm,
     /// Inside a `node_modules` tree under bun's global store.
     Bun,
-    /// Anywhere else: no command is offered.
+    /// The pip launcher's cached binary in the user cache dir.
+    Pip,
+    /// Anywhere else: source builds and manual installs. Updated in place when
+    /// the platform has a prebuilt binary, told how otherwise.
     Other,
 }
 
@@ -125,6 +150,9 @@ pub fn install_method(exe: &Path, curl_bin_dir: &Path) -> InstallMethod {
     }
     let parts: Vec<&str> = exe.iter().filter_map(|part| part.to_str()).collect();
     if !parts.contains(&"node_modules") {
+        if is_pip_cache_path_parts(&parts) {
+            return InstallMethod::Pip;
+        }
         return InstallMethod::Other;
     }
     if parts.contains(&".bun") {
@@ -134,14 +162,59 @@ pub fn install_method(exe: &Path, curl_bin_dir: &Path) -> InstallMethod {
     }
 }
 
+/// Whether path parts are the pip launcher's cached binary:
+/// `<cache>/hoocode/<version>/<target>/hoocode` (`HOOCODE_CACHE_DIR` or
+/// `~/.cache/hoocode` by default; `pypi/src/hoocode/launcher.py`).
+fn is_pip_cache_path_parts(parts: &[&str]) -> bool {
+    parts.windows(4).any(|window| {
+        window[0] == "hoocode"
+            && parse_version(window[1]).is_some()
+            && KNOWN_TARGETS.contains(&window[2])
+            && window[3] == "hoocode"
+    })
+}
+
 /// The update command for an install method; `None` when there is no known one.
 pub fn update_command(method: InstallMethod) -> Option<&'static str> {
     match method {
         InstallMethod::Curl => Some(CURL_UPDATE_COMMAND),
         InstallMethod::Npm => Some(NPM_UPDATE_COMMAND),
         InstallMethod::Bun => Some(BUN_UPDATE_COMMAND),
+        InstallMethod::Pip => Some(PIP_UPDATE_COMMAND),
         InstallMethod::Other => None,
     }
+}
+
+/// The release target for this build, or `None` where there is no prebuilt
+/// binary. Windows has none today: `binaries.yml` ships macOS and Linux only.
+pub fn current_target() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => Some("x86_64-unknown-linux-musl"),
+        ("linux", "aarch64") => Some("aarch64-unknown-linux-musl"),
+        ("macos", "x86_64") => Some("x86_64-apple-darwin"),
+        ("macos", "aarch64") => Some("aarch64-apple-darwin"),
+        _ => None,
+    }
+}
+
+/// `hoocode-{target}.tar.gz`, the release archive name for a target.
+pub fn release_asset_name(target: &str) -> String {
+    format!("hoocode-{target}.tar.gz")
+}
+
+/// The download URL of a release archive (`version` with or without a leading `v`).
+pub fn release_asset_url(version: &str, target: &str) -> String {
+    let version = version.trim().trim_start_matches('v');
+    format!(
+        "{GITHUB_RELEASE_BASE_URL}/v{version}/{}",
+        release_asset_name(target)
+    )
+}
+
+/// The `SHA256SUMS` file shipped next to a release's archives.
+pub fn release_sums_url(version: &str) -> String {
+    let version = version.trim().trim_start_matches('v');
+    format!("{GITHUB_RELEASE_BASE_URL}/v{version}/SHA256SUMS")
 }
 
 /// `bin` under the curl installer's root: `HOOCODE_INSTALL_DIR` or `~/.hoocode`, as
@@ -163,10 +236,15 @@ pub fn install_method_resolved(exe: &Path, curl_bin_dir: &Path) -> InstallMethod
     install_method(&resolve(exe), &resolve(curl_bin_dir))
 }
 
+/// [`install_method`] for the running binary, if it can be found.
+pub fn current_install_method() -> Option<InstallMethod> {
+    let exe = std::env::current_exe().ok()?;
+    Some(install_method_resolved(&exe, &curl_bin_dir()))
+}
+
 /// The update command for the running binary, if its install method has one.
 pub fn current_update_command() -> Option<&'static str> {
-    let exe = std::env::current_exe().ok()?;
-    update_command(install_method_resolved(&exe, &curl_bin_dir()))
+    current_install_method().and_then(update_command)
 }
 
 /// A newer release than the running one.
@@ -204,6 +282,319 @@ pub fn notice_text(update: &UpdateAvailable) -> (String, Vec<String>) {
     (title, body)
 }
 
+/// What `perform_update` will do, decided before touching anything. The plan is
+/// pure so tests cover it without network or a binary to replace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UpdatePlan {
+    /// Already on the latest release.
+    UpToDate,
+    /// Swap the running binary for the release archive of `target`.
+    ReplaceBinary { target: &'static str },
+    /// Reinstall through the package manager of the install method.
+    PackageManager(InstallMethod),
+    /// No prebuilt binary and no package manager: only words are offered.
+    Manual,
+}
+
+/// [`UpdatePlan`] for a check result. `target` is [`current_target`]: `None`
+/// where there is no prebuilt binary (Windows today).
+pub(crate) fn plan_update(
+    running: &str,
+    latest: &str,
+    method: InstallMethod,
+    target: Option<&'static str>,
+) -> UpdatePlan {
+    if !is_newer(latest, running) {
+        return UpdatePlan::UpToDate;
+    }
+    match method {
+        InstallMethod::Npm | InstallMethod::Bun | InstallMethod::Pip => {
+            UpdatePlan::PackageManager(method)
+        }
+        InstallMethod::Curl | InstallMethod::Other => match target {
+            Some(target) => UpdatePlan::ReplaceBinary { target },
+            None => UpdatePlan::Manual,
+        },
+    }
+}
+
+/// `(programs, args)` to reinstall through an install method's package manager.
+/// Pip tries `pip` then `pip3`: the same installer under either name.
+pub(crate) fn package_manager_command(
+    method: InstallMethod,
+) -> Option<(&'static [&'static str], &'static [&'static str])> {
+    match method {
+        InstallMethod::Npm => Some((&["npm"], &["install", "-g", "hoocode@latest"])),
+        InstallMethod::Bun => Some((&["bun"], &["add", "-g", "hoocode@latest"])),
+        InstallMethod::Pip => Some((&["pip", "pip3"], &["install", "-U", "hoocode"])),
+        InstallMethod::Curl | InstallMethod::Other => None,
+    }
+}
+
+/// One GET body, or `None`. `DOWNLOAD_TIMEOUT` covers a whole archive, not
+/// just the first byte.
+async fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
+    let client = hoocode_ai_util::tls::http_client_builder()
+        .timeout(DOWNLOAD_TIMEOUT)
+        .build()
+        .ok()?;
+    let response = client.get(url).send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    response.bytes().await.ok().map(|body| body.to_vec())
+}
+
+/// Drive an async fetch to completion. The CLI has no runtime, and `/update`
+/// runs [`perform_update`] on a worker thread; when the caller does sit inside
+/// a runtime, the bridge moves the work to its own thread, so blocking stays
+/// safe. A panic in the fetch reads as `None`.
+fn block_on_fetch<T>(fetch: impl std::future::Future<Output = Option<T>> + Send) -> Option<T>
+where
+    T: Send,
+{
+    hoocode_runtime::block_on_isolated(fetch).ok().flatten()
+}
+
+/// Match `data` against the release's `SHA256SUMS` text for `asset`, the way
+/// `install.sh` checks the same file.
+pub fn verify_sha256(data: &[u8], sums: &str, asset: &str) -> Result<(), String> {
+    let want = sums
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let hash = words.next()?;
+            let name = words.next()?.trim_start_matches('*');
+            (name == asset || name.ends_with(&format!("/{asset}"))).then_some(hash)
+        })
+        .next()
+        .ok_or_else(|| {
+            format!("{asset} is not listed in the release SHA256SUMS. Refusing to install.")
+        })?;
+    let mut hasher = sha2::Sha256::new();
+    use sha2::Digest as _;
+    hasher.update(data);
+    let got: String = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if got.eq_ignore_ascii_case(want) {
+        Ok(())
+    } else {
+        Err(format!(
+            "checksum mismatch for {asset}.\n    expected {want}\n    actual   {got}\n    Refusing to install."
+        ))
+    }
+}
+
+/// The `hoocode-{target}/hoocode` entry of a release archive. Only that entry
+/// is read into memory, so a hostile path elsewhere in the tar cannot escape.
+pub fn extract_binary_from_archive(archive: &[u8], target: &str) -> Result<Vec<u8>, String> {
+    let asset = release_asset_name(target);
+    let member = format!("hoocode-{target}/hoocode");
+    let gz = flate2::read::GzDecoder::new(archive);
+    let mut tar = tar::Archive::new(gz);
+    let entries = tar
+        .entries()
+        .map_err(|error| format!("bad archive {asset}: {error}"))?;
+    for entry in entries {
+        let mut entry = entry.map_err(|error| format!("bad archive {asset}: {error}"))?;
+        let path = entry
+            .path()
+            .map_err(|error| format!("bad archive {asset}: {error}"))?;
+        if path.to_string_lossy() == member {
+            let mut bytes = Vec::new();
+            entry
+                .read_to_end(&mut bytes)
+                .map_err(|error| format!("bad archive {asset}: {error}"))?;
+            if bytes.is_empty() {
+                return Err(format!("bad archive {asset}: {member} is empty."));
+            }
+            return Ok(bytes);
+        }
+    }
+    Err(format!("the archive did not contain {member}."))
+}
+
+/// Atomically swap the running binary for `new_bytes`: write beside it, check
+/// the copy starts (`install.sh` runs it before replacing anything), then
+/// rename over the old binary. A hoocode already running from that path keeps
+/// working; this process still runs the old code until it restarts.
+pub fn replace_current_binary(new_bytes: &[u8]) -> Result<PathBuf, String> {
+    let exe = std::env::current_exe()
+        .map_err(|error| format!("could not find the running binary: {error}"))?;
+    replace_binary_at(&exe, new_bytes)
+}
+
+/// [`replace_current_binary`] for an explicit path, so tests cover it without
+/// touching the test runner's own binary.
+pub(crate) fn replace_binary_at(exe: &Path, new_bytes: &[u8]) -> Result<PathBuf, String> {
+    let dir = exe
+        .parent()
+        .ok_or_else(|| "could not find the install directory.".to_string())?;
+    let tmp = dir.join(".hoocode.new");
+    std::fs::write(&tmp, new_bytes)
+        .map_err(|error| format!("could not write the new binary: {error}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
+            .map_err(|error| format!("could not make the new binary executable: {error}"))?;
+    }
+    let runs = std::process::Command::new(&tmp)
+        .arg("--version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false);
+    if !runs {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("the downloaded binary does not run on this machine.".to_string());
+    }
+    std::fs::rename(&tmp, exe)
+        .map_err(|error| format!("could not replace {}: {error}", exe.display()))?;
+    Ok(exe.to_path_buf())
+}
+
+/// Reinstall through the package manager that installed hoocode. `Ok` is the
+/// tail of its output; the new binary runs on restart.
+pub fn run_package_manager_update(method: InstallMethod) -> Result<String, String> {
+    let Some((programs, args)) = package_manager_command(method) else {
+        return Err("this install has no package manager to update through.".to_string());
+    };
+    let mut missing = String::new();
+    for program in programs {
+        match std::process::Command::new(program).args(args).output() {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                missing = format!("{program}: {error}");
+                continue;
+            }
+            Err(error) => return Err(format!("could not start {program}: {error}")),
+            Ok(output) => {
+                let tail = command_output_tail(&output.stdout, &output.stderr);
+                if output.status.success() {
+                    return Ok(tail);
+                }
+                return Err(format!("{program} failed:\n{tail}"));
+            }
+        }
+    }
+    Err(format!(
+        "could not start {}: {missing}",
+        programs.join(" or ")
+    ))
+}
+
+/// The last lines of a child process's output, for the update report.
+fn command_output_tail(stdout: &[u8], stderr: &[u8]) -> String {
+    let mut text = String::from_utf8_lossy(stdout).into_owned();
+    let stderr = String::from_utf8_lossy(stderr);
+    if !stderr.trim().is_empty() {
+        if !text.trim().is_empty() {
+            text.push('\n');
+        }
+        text.push_str(stderr.trim());
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let tail = if lines.len() > 8 {
+        &lines[lines.len() - 8..]
+    } else {
+        &lines[..]
+    };
+    tail.join("\n").trim().to_string()
+}
+
+/// Download `version`'s archive for `target`, check it against the release's
+/// `SHA256SUMS`, and swap it over the running binary. Returns the path
+/// installed to.
+fn replace_with_release(version: &str, target: &str) -> Result<String, String> {
+    let asset = release_asset_name(target);
+    let archive = block_on_fetch(fetch_bytes(&release_asset_url(version, target)))
+        .ok_or_else(|| format!("could not download {asset}: are you online?"))?;
+    let sums = block_on_fetch(fetch_bytes(&release_sums_url(version)))
+        .ok_or_else(|| format!("could not download the v{version} SHA256SUMS: are you online?"))?;
+    let sums = String::from_utf8(sums)
+        .map_err(|_| "the release SHA256SUMS is not valid text.".to_string())?;
+    verify_sha256(&archive, &sums, &asset)?;
+    let bytes = extract_binary_from_archive(&archive, target)?;
+    let path = replace_current_binary(&bytes)?;
+    Ok(path.display().to_string())
+}
+
+/// Remember `latest` in `version-check.json` without moving the check clock.
+fn record_latest_seen(latest: &str) {
+    let checked_at = read_state(&state_path()).checked_at;
+    write_state(
+        &state_path(),
+        &CheckState {
+            checked_at,
+            latest: Some(latest.to_string()),
+        },
+    );
+}
+
+/// Check for a newer release and install it. `Ok` is what to print (an
+/// already-up-to-date line, or what changed and that a restart picks it up);
+/// `Err` is the failure. Blocks on the network and, for npm/bun/pip installs,
+/// on the package manager: the TUI runs this on a worker thread.
+pub fn perform_update() -> Result<String, String> {
+    if hoocode_code_paths::is_offline_mode() {
+        return Err("offline mode is on (HOOCODE_OFFLINE=1): unset it to update.".to_string());
+    }
+    let running = hoocode_code_paths::VERSION.to_string();
+    let latest = block_on_fetch(fetch_latest())
+        .ok_or_else(|| "could not check for updates: are you online?".to_string())?;
+    let method = current_install_method().unwrap_or(InstallMethod::Other);
+    match plan_update(&running, &latest, method, current_target()) {
+        UpdatePlan::UpToDate => Ok(format!("hoocode is up to date ({running}).")),
+        UpdatePlan::Manual => Err(format!(
+            "hoocode {latest} is available (you have {running}), but there is no prebuilt binary for this platform yet."
+        )),
+        UpdatePlan::PackageManager(_) => {
+            let tail = run_package_manager_update(method)?;
+            record_latest_seen(&latest);
+            let report = if tail.is_empty() {
+                format!("Updated hoocode {running} → {latest}.")
+            } else {
+                format!("Updated hoocode {running} → {latest}:\n{tail}")
+            };
+            Ok(format!("{report}\nRestart hoocode to run the new binary."))
+        }
+        UpdatePlan::ReplaceBinary { target } => {
+            let detail = replace_with_release(&latest, target)?;
+            record_latest_seen(&latest);
+            Ok(format!(
+                "Updated hoocode {running} → {latest} ({detail}).\nRestart hoocode to run the new binary."
+            ))
+        }
+    }
+}
+
+/// The `--check` report: whether a newer release exists. `Ok` is what to
+/// print; `Err` is why the check failed.
+pub fn check_update_message() -> Result<String, String> {
+    if hoocode_code_paths::is_offline_mode() {
+        return Err(
+            "offline mode is on (HOOCODE_OFFLINE=1): unset it to check for updates.".to_string(),
+        );
+    }
+    let running = hoocode_code_paths::VERSION.to_string();
+    let latest = block_on_fetch(fetch_latest())
+        .ok_or_else(|| "could not check for updates: are you online?".to_string())?;
+    match available_update(Some(latest.as_str()), &running, current_update_command()) {
+        Some(update) => {
+            let (title, body) = notice_text(&update);
+            let mut message = title;
+            for line in body {
+                message.push('\n');
+                message.push_str(&line);
+            }
+            Ok(message)
+        }
+        None => Ok(format!("hoocode is up to date ({running}).")),
+    }
+}
+
 /// The output of `hoocode update`.
 pub fn update_message(command: Option<&str>) -> String {
     match command {
@@ -214,27 +605,43 @@ pub fn update_message(command: Option<&str>) -> String {
     }
 }
 
-const UPDATE_USAGE: &str = "Usage: hoocode update [--help]
+const UPDATE_USAGE: &str = "Usage: hoocode update [--check] [--help]
 
-Print the command that updates hoocode. Nothing is downloaded or replaced.
+Update hoocode to the latest release.
 
-  --help, -h    Show this usage
+  (no flag)      Check for a newer release and install it
+  --check        Only check; print whether an update is available
+  --help, -h     Show this usage
 ";
 
-/// `hoocode update [--help]`. With no argument it prints the command and exits 0;
-/// `--help` / `-h` print the usage on stdout and exit 0. Any other argument is an
-/// error: `Error: Unknown option: --x`, then the usage on stderr, exit 2.
+/// `hoocode update [--check] [--help]`. With no flag it checks for a newer
+/// release and installs it: exit 0 prints what changed, exit 1 prints
+/// `Error: ...`. `--check` only reports. `--help` (or `-h`) prints the usage
+/// and exits 0. Anything else is exit 2.
 pub fn run_update_command(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    if let Some(bad) = args.iter().find(|a| !matches!(a.as_str(), "--help" | "-h")) {
-        let _ = writeln!(err, "Error: Unknown option: {bad}\n\n{UPDATE_USAGE}");
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        let _ = out.write_all(UPDATE_USAGE.as_bytes());
+        return 0;
+    }
+    if let Some(unknown) = args.iter().find(|arg| arg.as_str() != "--check") {
+        let _ = write!(err, "Error: Unknown option: {unknown}\n\n{UPDATE_USAGE}");
         return 2;
     }
-    if args.is_empty() {
-        let _ = out.write_all(update_message(current_update_command()).as_bytes());
+    let result = if args.iter().any(|arg| arg == "--check") {
+        check_update_message()
     } else {
-        let _ = out.write_all(UPDATE_USAGE.as_bytes());
+        perform_update()
+    };
+    match result {
+        Ok(message) => {
+            let _ = writeln!(out, "{message}");
+            0
+        }
+        Err(error) => {
+            let _ = writeln!(err, "Error: {error}");
+            1
+        }
     }
-    0
 }
 
 /// `<agent dir>/version-check.json`.
@@ -448,6 +855,17 @@ mod tests {
             InstallMethod::Bun
         );
         assert_eq!(
+            install_method(
+                Path::new("/home/u/.cache/hoocode/0.2.56/x86_64-unknown-linux-musl/hoocode"),
+                curl
+            ),
+            InstallMethod::Pip
+        );
+        assert_eq!(
+            install_method(Path::new("/home/u/.cache/hoocode/hoocode"), curl),
+            InstallMethod::Other
+        );
+        assert_eq!(
             install_method(Path::new("/usr/local/bin/hoocode"), curl),
             InstallMethod::Other
         );
@@ -461,6 +879,7 @@ mod tests {
         );
         assert_eq!(update_command(InstallMethod::Npm), Some(NPM_UPDATE_COMMAND));
         assert_eq!(update_command(InstallMethod::Bun), Some(BUN_UPDATE_COMMAND));
+        assert_eq!(update_command(InstallMethod::Pip), Some(PIP_UPDATE_COMMAND));
         assert_eq!(update_command(InstallMethod::Other), None);
         assert!(CURL_UPDATE_COMMAND.ends_with("kolisachint.github.io/hoocode/install.sh | sh"));
     }
@@ -474,15 +893,223 @@ mod tests {
         assert!(update_message(None).contains("tool you installed it with"));
     }
 
+    /// `HOOCODE_OFFLINE=1` for one test, restored afterwards. The offline
+    /// checks run before any network, so these paths need no mocks.
+    struct EnvGuard {
+        key: &'static str,
+        previous: Option<String>,
+    }
+
+    impl EnvGuard {
+        fn set(key: &'static str, value: &str) -> Self {
+            let previous = std::env::var(key).ok();
+            std::env::set_var(key, value);
+            Self { key, previous }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            match &self.previous {
+                Some(value) => std::env::set_var(self.key, value),
+                None => std::env::remove_var(self.key),
+            }
+        }
+    }
+
     #[test]
-    fn update_without_arguments_prints_the_command() {
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        assert_eq!(run_update_command(&[], &mut out, &mut err), 0);
+    fn update_reports_offline_without_touching_the_network() {
+        let _offline = EnvGuard::set("HOOCODE_OFFLINE", "1");
+        for args in [&[][..], &["--check".to_string()][..]] {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            assert_eq!(run_update_command(args, &mut out, &mut err), 1);
+            assert!(out.is_empty());
+            let text = String::from_utf8(err).unwrap();
+            assert!(text.contains("offline mode"), "{text}");
+        }
+    }
+
+    #[test]
+    fn release_download_urls_follow_the_github_layout() {
         assert_eq!(
-            String::from_utf8(out).unwrap(),
-            update_message(current_update_command())
+            release_asset_name("x86_64-unknown-linux-musl"),
+            "hoocode-x86_64-unknown-linux-musl.tar.gz"
         );
-        assert!(err.is_empty());
+        assert_eq!(
+            release_asset_url("0.2.56", "aarch64-apple-darwin"),
+            "https://github.com/kolisachint/hoocode/releases/download/v0.2.56/hoocode-aarch64-apple-darwin.tar.gz"
+        );
+        assert_eq!(
+            release_asset_url("v0.2.56", "aarch64-apple-darwin"),
+            release_asset_url("0.2.56", "aarch64-apple-darwin")
+        );
+        assert_eq!(
+            release_sums_url("0.2.56"),
+            "https://github.com/kolisachint/hoocode/releases/download/v0.2.56/SHA256SUMS"
+        );
+        if let Some(target) = current_target() {
+            assert!(KNOWN_TARGETS.contains(&target), "{target}");
+        }
+    }
+
+    #[test]
+    fn update_plan_picks_the_mechanism() {
+        // Same or newer: nothing to do, whatever the method.
+        for method in [
+            InstallMethod::Curl,
+            InstallMethod::Npm,
+            InstallMethod::Bun,
+            InstallMethod::Pip,
+            InstallMethod::Other,
+        ] {
+            assert_eq!(
+                plan_update("0.2.56", "0.2.56", method, Some("t")),
+                UpdatePlan::UpToDate
+            );
+            assert_eq!(
+                plan_update("0.2.57", "0.2.56", method, Some("t")),
+                UpdatePlan::UpToDate
+            );
+        }
+        // Curl and direct installs swap the binary; without a prebuilt
+        // binary only words are offered.
+        assert_eq!(
+            plan_update("0.2.55", "0.2.56", InstallMethod::Curl, Some("t")),
+            UpdatePlan::ReplaceBinary { target: "t" }
+        );
+        assert_eq!(
+            plan_update("0.2.55", "0.2.56", InstallMethod::Other, Some("t")),
+            UpdatePlan::ReplaceBinary { target: "t" }
+        );
+        assert_eq!(
+            plan_update("0.2.55", "0.2.56", InstallMethod::Curl, None),
+            UpdatePlan::Manual
+        );
+        assert_eq!(
+            plan_update("0.2.55", "0.2.56", InstallMethod::Other, None),
+            UpdatePlan::Manual
+        );
+        // Package managers reinstall through themselves.
+        for method in [InstallMethod::Npm, InstallMethod::Bun, InstallMethod::Pip] {
+            assert_eq!(
+                plan_update("0.2.55", "0.2.56", method, Some("t")),
+                UpdatePlan::PackageManager(method)
+            );
+        }
+    }
+
+    #[test]
+    fn each_package_manager_has_its_command() {
+        assert_eq!(
+            package_manager_command(InstallMethod::Npm),
+            Some((&["npm"][..], &["install", "-g", "hoocode@latest"][..]))
+        );
+        assert_eq!(
+            package_manager_command(InstallMethod::Bun),
+            Some((&["bun"][..], &["add", "-g", "hoocode@latest"][..]))
+        );
+        assert_eq!(
+            package_manager_command(InstallMethod::Pip),
+            Some((&["pip", "pip3"][..], &["install", "-U", "hoocode"][..]))
+        );
+        assert_eq!(package_manager_command(InstallMethod::Curl), None);
+        assert_eq!(package_manager_command(InstallMethod::Other), None);
+        // Nothing to spawn without a manager.
+        assert!(run_package_manager_update(InstallMethod::Curl)
+            .unwrap_err()
+            .contains("no package manager"));
+    }
+
+    #[test]
+    fn sha256_matches_install_sh_rules() {
+        // The well-known SHA-256 of the empty string.
+        let empty_hash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        let sums = format!("{empty_hash}  hoocode-x.tar.gz\n");
+        assert_eq!(verify_sha256(b"", &sums, "hoocode-x.tar.gz"), Ok(()));
+        // BSD-style `*` markers match too.
+        let sums = format!("{empty_hash} *hoocode-x.tar.gz\n");
+        assert_eq!(verify_sha256(b"", &sums, "hoocode-x.tar.gz"), Ok(()));
+        let err = verify_sha256(b"x", &sums, "hoocode-x.tar.gz").unwrap_err();
+        assert!(err.contains("checksum mismatch"), "{err}");
+        let err = verify_sha256(b"", "abc def\n", "hoocode-x.tar.gz").unwrap_err();
+        assert!(
+            err.contains("not listed in the release SHA256SUMS"),
+            "{err}"
+        );
+    }
+
+    /// A gzipped tar holding `files` (`name` in, bytes out).
+    fn test_archive(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut tar_data = Vec::new();
+        {
+            let mut builder = tar::Builder::new(&mut tar_data);
+            for (name, contents) in files {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(contents.len() as u64);
+                header.set_mode(0o755);
+                header.set_cksum();
+                builder.append_data(&mut header, name, *contents).unwrap();
+            }
+            builder.finish().unwrap();
+        }
+        let mut gz = Vec::new();
+        {
+            let mut encoder = flate2::write::GzEncoder::new(&mut gz, flate2::Compression::fast());
+            encoder.write_all(&tar_data).unwrap();
+            encoder.finish().unwrap();
+        }
+        gz
+    }
+
+    #[test]
+    fn extraction_reads_only_the_release_binary() {
+        let target = "x86_64-unknown-linux-musl";
+        let archive = test_archive(&[
+            ("hoocode-x86_64-unknown-linux-musl/README.md", b"docs"),
+            (&format!("hoocode-{target}/hoocode"), b"new-binary-bytes"),
+        ]);
+        assert_eq!(
+            extract_binary_from_archive(&archive, target).unwrap(),
+            b"new-binary-bytes"
+        );
+        let archive = test_archive(&[("other/hoocode", b"x")]);
+        let err = extract_binary_from_archive(&archive, target).unwrap_err();
+        assert!(err.contains("did not contain"), "{err}");
+        let err = extract_binary_from_archive(b"not a gzip", target).unwrap_err();
+        assert!(err.contains("bad archive"), "{err}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn replace_binary_at_swaps_an_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("hoocode");
+        std::fs::write(&exe, b"old").unwrap();
+        let script = b"#!/bin/sh\necho hoocode 9.9.9\n";
+        let out = replace_binary_at(&exe, script).unwrap();
+        assert_eq!(out, exe);
+        assert_eq!(std::fs::read(&exe).unwrap(), script);
+        assert!(!dir.path().join(".hoocode.new").exists());
+        // A replacement that cannot start is refused and the old file stays.
+        let before = std::fs::read(&exe).unwrap();
+        let err = replace_binary_at(&exe, b"not an executable").unwrap_err();
+        assert!(err.contains("does not run"), "{err}");
+        assert_eq!(std::fs::read(&exe).unwrap(), before);
+        assert!(!dir.path().join(".hoocode.new").exists());
+    }
+
+    #[test]
+    fn package_manager_output_keeps_the_tail() {
+        let stdout = (1..=20)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into_bytes();
+        let tail = command_output_tail(&stdout, b"warn: something\n");
+        assert!(tail.contains("line 20"), "{tail}");
+        assert!(tail.contains("warn: something"), "{tail}");
+        assert!(!tail.contains("line 1\n"), "{tail}");
+        assert_eq!(command_output_tail(b"", b""), "");
     }
 
     #[test]
