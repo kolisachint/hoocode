@@ -413,3 +413,14 @@ impl SuspendOps for SuspendUi<'_> {
         Err("not supported".into())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_takes_an_optional_check_flag() {
+        assert!(BuiltinCommand::Update.with_args());
+        assert_eq!(BuiltinCommand::lookup("update"), Some(BuiltinCommand::Update));
+    }
+}
