@@ -539,11 +539,156 @@ fn os_dark_mode() -> Option<bool> {
     )
 }
 
-/// No OS-appearance API outside macOS: the caller falls back to the
+/// The OS appearance, as `Some(dark)`: `None` when it cannot be read.
+/// On Linux the freedesktop appearance is read first (`gsettings`
+/// `color-scheme`, then the `org.freedesktop.appearance color-scheme`
+/// portal); anything else falls through to the `COLORFGBG` heuristic.
+#[cfg(target_os = "linux")]
+fn os_dark_mode() -> Option<bool> {
+    if let Some(dark) = linux_gsettings_dark_mode() {
+        return Some(dark);
+    }
+    if let Some(dark) = linux_portal_dark_mode() {
+        return Some(dark);
+    }
+    None
+}
+
+/// `gsettings get org.gnome.desktop.interface color-scheme` prints
+/// `'prefer-dark'`, `'prefer-light'` or `'default'` (GNOME 42+); older
+/// desktops only have the `gtk-theme` name, where a `dark` in the name
+/// means dark mode (e.g. `Adwaita-dark`). A missing `gsettings` binary
+/// or an unparsable value is `None`.
+#[cfg(target_os = "linux")]
+fn linux_gsettings_dark_mode() -> Option<bool> {
+    let scheme = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+        .output()
+        .ok()?;
+    if scheme.status.success() {
+        let stdout = String::from_utf8_lossy(&scheme.stdout);
+        if let Some(dark) = parse_gsettings_color_scheme(&stdout) {
+            return Some(dark);
+        }
+    }
+    let theme = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "gtk-theme"])
+        .output()
+        .ok()?;
+    if !theme.status.success() {
+        return None;
+    }
+    parse_gtk_theme(&String::from_utf8_lossy(&theme.stdout))
+}
+
+/// The freedesktop settings portal (`org.freedesktop.appearance
+/// color-scheme`): `0` is no preference, `1` prefers dark, `2` prefers
+/// light. Read with `busctl` (systemd) or `gdbus`; no preference or an
+/// unreadable bus is `None` so the caller falls back to `COLORFGBG`.
+#[cfg(target_os = "linux")]
+fn linux_portal_dark_mode() -> Option<bool> {
+    const DEST: &str = "org.freedesktop.portal.Desktop";
+    const PATH: &str = "/org/freedesktop/portal/desktop";
+    let busctl = std::process::Command::new("busctl")
+        .args([
+            "--user",
+            "call",
+            DEST,
+            PATH,
+            "org.freedesktop.portal.Settings",
+            "Read",
+            "ss",
+            "org.freedesktop.appearance",
+            "color-scheme",
+        ])
+        .output()
+        .ok();
+    if let Some(output) = busctl.filter(|o| o.status.success()) {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if let Some(dark) = parse_portal_color_scheme(&stdout) {
+            return Some(dark);
+        }
+    }
+    let gdbus = std::process::Command::new("gdbus")
+        .args([
+            "call",
+            "--session",
+            "--dest",
+            DEST,
+            "--object-path",
+            PATH,
+            "--method",
+            "org.freedesktop.portal.Settings.Read",
+            "org.freedesktop.appearance",
+            "color-scheme",
+        ])
+        .output()
+        .ok()?;
+    if !gdbus.status.success() {
+        return None;
+    }
+    parse_portal_color_scheme(&String::from_utf8_lossy(&gdbus.stdout))
+}
+
+/// No OS-appearance API on this platform: the caller falls back to the
 /// `COLORFGBG` heuristic.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn os_dark_mode() -> Option<bool> {
     None
+}
+
+/// Parse `gsettings get org.gnome.desktop.interface color-scheme` output
+/// (`'prefer-dark'`, `'prefer-light'`, `'default'`): `None` when it names
+/// neither side.
+pub fn parse_gsettings_color_scheme(output: &str) -> Option<bool> {
+    let lower = output.to_lowercase();
+    if lower.contains("prefer-dark") {
+        Some(true)
+    } else if lower.contains("prefer-light") || lower.contains("default") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Parse `gsettings get org.gnome.desktop.interface gtk-theme` output
+/// (e.g. `'Adwaita-dark'`): a `dark` in the quoted name means dark mode.
+/// Empty output is `None`.
+pub fn parse_gtk_theme(output: &str) -> Option<bool> {
+    let name = output.trim().trim_matches('\'').trim_matches('"').trim();
+    if name.is_empty() {
+        return None;
+    }
+    Some(name.to_lowercase().contains("dark"))
+}
+
+/// Parse an `org.freedesktop.appearance color-scheme` portal reply
+/// (`busctl` prints `v v u <n>`, `gdbus` prints `(<<uint32 <n>>,)`):
+/// `1` is dark, `2` is light, `0` (no preference) and anything else is
+/// `None` so the caller falls through to `COLORFGBG`.
+pub fn parse_portal_color_scheme(output: &str) -> Option<bool> {
+    let mut last: Option<u32> = None;
+    let mut current = String::new();
+    for ch in output.chars() {
+        if ch.is_ascii_digit() {
+            current.push(ch);
+        } else if !current.is_empty() {
+            if let Ok(value) = current.parse::<u32>() {
+                last = Some(value);
+            }
+            current.clear();
+        }
+    }
+    if !current.is_empty() {
+        if let Ok(value) = current.parse::<u32>() {
+            last = Some(value);
+        }
+    }
+    match last? {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
+    }
 }
 
 /// `resolveAutoTheme`: the concrete theme an auto settings value means right
