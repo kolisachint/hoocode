@@ -119,6 +119,7 @@ mod task_panel;
 mod test_support;
 mod transcript;
 mod tree;
+mod update;
 
 use self::task_panel::{superseded_quit, EndShift, QuitJobs};
 use self::{auth::*, chrome::*, commands::*, dialogs::*, input::*, models::*, transcript::*};

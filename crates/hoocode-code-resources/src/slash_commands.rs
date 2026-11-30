@@ -117,6 +117,10 @@ pub const BUILTIN_SLASH_COMMANDS: &[BuiltinSlashCommand] = &[
         description: "Reload keybindings, skills, prompts, and themes",
     },
     BuiltinSlashCommand {
+        name: "update",
+        description: "Update hoocode to the latest release: /update, /update --check",
+    },
+    BuiltinSlashCommand {
         name: "quit",
         description: "Quit hoocode",
     },

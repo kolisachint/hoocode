@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: `/update` installs the latest release (2026-11-30)
+- **`/update` in a session and `hoocode update` in the shell now update instead of printing the command.** Curl and direct installs download the release archive for the platform, check it against the release's `SHA256SUMS` and atomically swap it over the running binary (the copy is run first, as `install.sh` does); npm, bun and pip installs reinstall through their own package manager. `--check` only reports whether an update is available. No Windows build ships yet, so there an update is still words, not bytes. The install-method detection also covers the pip launcher's cached binary.
+
 ### Added: detached sessions (2026-11-25)
 - **`SessionSpawn`**: the model can hand work to a fresh session with its own context. You approve a brief (Goal, Decisions, Dead ends, Next step) and see what will run unattended (your `auto_allow`). The session runs on its own in this folder, outlives hoocode and returns nothing; the task panel's Detached tab shows it as running, parked, done or failed with `hoocode --session <path>`. A detached session cannot start another one, and stops itself after 200 turns or 4 hours.
 - **Parked calls**: a call the detached session needs approval for stops the run. Opening the session asks: yes, no, or approve and detach (`d`). A call whose file changed in between is not run, and the model is told.

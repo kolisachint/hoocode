@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Startup version check and the `hoocode update` command for the hoocode coding agent"
+description = "Startup version check and self-update (`hoocode update`, `/update`) for the hoocode coding agent"
 
 [package.metadata.hoocode]
 publish = false
@@ -18,9 +18,13 @@ doctest = false
 [dependencies]
 hoocode-ai-util = { workspace = true }
 hoocode-code-paths = { workspace = true }
+hoocode-runtime = { workspace = true }
+flate2 = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
+tar = "0.4"
 tokio = { version = "1", features = ["rt"] }
 
 [dev-dependencies]

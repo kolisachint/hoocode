@@ -49,6 +49,7 @@ pub(super) enum BuiltinCommand {
     Clone,
     Cd,
     Reload,
+    Update,
     Export,
     Import,
     Subagent,
@@ -88,6 +89,7 @@ impl BuiltinCommand {
             "clone" => Self::Clone,
             "cd" => Self::Cd,
             "reload" => Self::Reload,
+            "update" => Self::Update,
             "export" => Self::Export,
             "import" => Self::Import,
             "subagent" => Self::Subagent,
@@ -111,6 +113,7 @@ impl BuiltinCommand {
             | Self::Model
             | Self::Copy
             | Self::Cd
+            | Self::Update
             | Self::Mcp
             | Self::Plugin
             | Self::Export
@@ -168,6 +171,7 @@ impl Mode {
             BuiltinCommand::Clone => self.handle_clone_command(),
             BuiltinCommand::Cd => self.handle_change_directory(text),
             BuiltinCommand::Reload => self.handle_reload_command(),
+            BuiltinCommand::Update => self.handle_update_command(text),
             BuiltinCommand::Export => self.handle_export_command(text),
             BuiltinCommand::Import => self.handle_import_command(text),
             BuiltinCommand::Subagent => self.handle_subagent_command(text),
