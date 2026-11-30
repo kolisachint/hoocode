@@ -56,3 +56,32 @@ fn set_theme_with_auto_leaves_a_concrete_current_name() {
         "current theme is not concrete: {current}"
     );
 }
+
+#[test]
+fn gsettings_color_scheme_parsing() {
+    assert_eq!(parse_gsettings_color_scheme("'prefer-dark'\n"), Some(true));
+    assert_eq!(
+        parse_gsettings_color_scheme("'prefer-light'\n"),
+        Some(false)
+    );
+    assert_eq!(parse_gsettings_color_scheme("'default'\n"), Some(false));
+    assert_eq!(parse_gsettings_color_scheme(""), None);
+}
+
+#[test]
+fn gtk_theme_parsing() {
+    assert_eq!(parse_gtk_theme("'Adwaita-dark'\n"), Some(true));
+    assert_eq!(parse_gtk_theme("'Adwaita'\n"), Some(false));
+    assert_eq!(parse_gtk_theme(""), None);
+}
+
+#[test]
+fn portal_color_scheme_parsing() {
+    // `busctl` and `gdbus` replies: 1 is dark, 2 is light, 0 no preference.
+    assert_eq!(parse_portal_color_scheme("v v u 1"), Some(true));
+    assert_eq!(parse_portal_color_scheme("v v u 2"), Some(false));
+    assert_eq!(parse_portal_color_scheme("v v u 0"), None);
+    assert_eq!(parse_portal_color_scheme("(<<uint32 1>>,)\n"), Some(true));
+    assert_eq!(parse_portal_color_scheme("(<<uint32 2>>,)\n"), Some(false));
+    assert_eq!(parse_portal_color_scheme(""), None);
+}
