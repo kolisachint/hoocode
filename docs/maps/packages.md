@@ -96,7 +96,7 @@ in those tables; the generator keeps each crate's Status by name.
 | Crate | Does | Used by | src / tests lines | Status |
 |---|---|---|---|---|
 | `home` | The user's home directory and `~` display: one policy for every hoocode crate | 11 | 153 / 0 | keep |
-| `runtime` | Threads, runtimes, blocking pool, channels, watchdog and memory limits for the hoocode process: the only crate that builds them | 22 | 2330 / 1325 | keep |
+| `runtime` | Threads, runtimes, blocking pool, channels, watchdog and memory limits for the hoocode process: the only crate that builds them | 23 | 2330 / 1325 | keep |
 
 ### AI: models, providers, logins (`ai-*`)
 
@@ -169,7 +169,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `code-tools` | Coding tools for the hoocode coding agent | 4 | 1259 / 0 | keep |
 | `code-tools-fs` | File tools for the hoocode coding agent: read (with read-dedup) | 4 | 3463 / 2553 | keep |
 | `code-tools-optin` | Opt-in tools for the hoocode coding agent: TodoWrite, AskUserQuestion and the plugin tools | 3 | 970 / 1140 | keep |
-| `code-update` | Startup version check and self-update (`hoocode update`, `/update`) for the hoocode coding agent | 2 | 1195 / 0 | keep |
+| `code-update` | Startup version check and self-update (`hoocode update`, `/update`) for the hoocode coding agent | 2 | 1189 / 0 | keep |
 | `code-wasm` | WASM extension host for the hoocode coding agent: runs internal-tier plugin components (hoocode:extension@0.1.0) in wasmtime with per-call instances, limits and a gated wasi:http | 1 | 2994 / 742 | keep |
 
 ### Coding agent UI (`code-tui-*`)
