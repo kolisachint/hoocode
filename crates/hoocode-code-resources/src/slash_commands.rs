@@ -122,7 +122,7 @@ pub const BUILTIN_SLASH_COMMANDS: &[BuiltinSlashCommand] = &[
     },
     BuiltinSlashCommand {
         name: "quit",
-        description: "Quit hoocode",
+        description: "Quit hoocode (exit)",
     },
     BuiltinSlashCommand {
         name: "subagent",
