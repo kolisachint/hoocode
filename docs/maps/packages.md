@@ -179,7 +179,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `code-tui-app` | The coding agent's interactive mode on the hoocode TUI | 1 | 28601 / 8547 | keep |
 | `code-tui-keybindings` | The coding agent's keyboard map: app keybindings, keybindings.json loading and hint text | 4 | 2031 / 2374 | keep |
 | `code-tui-selectors` | The coding agent's pickers and dialogs on the hoocode TUI | 1 | 9640 / 6289 | keep |
-| `code-tui-theme` | Color themes for the hoocode coding agent's interactive mode | 6 | 2896 / 3354 | keep |
+| `code-tui-theme` | Color themes for the hoocode coding agent's interactive mode | 6 | 3042 / 3383 | keep |
 | `code-tui-widgets` | The coding agent's chat transcript widgets on the hoocode TUI | 2 | 14726 / 11918 | keep |
 
 ### TUI library (`tui-*`)
