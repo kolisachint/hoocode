@@ -72,11 +72,11 @@ jobs:
           ref: main
           # main's ruleset rejects direct pushes; on a personal repo only a
           # repository admin can bypass it, and GITHUB_TOKEN has no role. So the
-          # push uses RELEASE_TOKEN (the owner's fine-grained token, Contents:
-          # write on this repo) when it is set. Pushes with it start workflows:
+          # push uses GH_TOKEN (the owner's token, as in models-sync.yml; needs
+          # Contents: write on this repo) when it is set. Pushes with it start workflows:
           # release-tag.yml refuses the bot's "Release vX" commit, so no double
           # release.
-          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.GH_TOKEN || secrets.GITHUB_TOKEN }}
           # The "git push origin HEAD:main" step below uses these persisted
           # credentials (v7 keeps them in an includeIf file, removed post-job).
           persist-credentials: true
