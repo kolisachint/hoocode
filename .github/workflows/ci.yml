@@ -301,7 +301,9 @@ jobs:
 
   ci-ok:
     # The one required check. Skipped jobs (a docs-only PR skips the compile
-    # jobs) pass; a failed or cancelled job fails this.
+    # jobs) pass; any other result than success or skipped fails this, which
+    # includes cancelled and "abandoned" (a job that never got a runner, seen
+    # on macos-latest 2026-12-03).
     needs: [changes, fmt, clippy, test, test-macos, doc, test-layout, guards, firewall]
     if: always()
     runs-on: ubuntu-latest
@@ -310,7 +312,7 @@ jobs:
     steps:
       - name: Every gate passed or was skipped
         run: |
-          bad=$(jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key' <<< "$NEEDS")
+          bad=$(jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key' <<< "$NEEDS")
           if [ -n "$bad" ]; then
             echo "gates not green: $bad"
             exit 1
