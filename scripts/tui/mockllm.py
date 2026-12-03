@@ -34,6 +34,25 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 CHUNK_DELAY_S = 0.01
 
+# Session auto-naming (RT-39) sends a system prompt that starts with this sentence
+# (NAMING_SYSTEM_PROMPT in crates/hoocode-code-agent-session/src/auto_name.rs:18).
+# The mock answers it with a fixed name and does not consume a scripted turn, so the
+# scripts stay in step with the app's real model calls.
+NAMING_MARKER = "You name coding sessions."
+NAMING_REPLY = "mock-session"
+
+
+def is_naming_request(body: dict) -> bool:
+    for msg in body.get("messages") or []:
+        if not isinstance(msg, dict) or msg.get("role") not in ("system", "developer"):
+            continue
+        content = msg.get("content")
+        if isinstance(content, list):
+            content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+        if isinstance(content, str) and NAMING_MARKER in content:
+            return True
+    return False
+
 
 class State:
     def __init__(self, turns: list[dict], log_path: str | None, chunk_size: int) -> None:
@@ -97,6 +116,10 @@ def make_handler(state: State):
 
             if not self.path.rstrip("/").endswith("/chat/completions"):
                 self._json(404, {"error": f"unsupported path {self.path}"})
+                return
+
+            if is_naming_request(body):
+                self._stream({"text": NAMING_REPLY}, body)
                 return
 
             turn = state.next_turn()
