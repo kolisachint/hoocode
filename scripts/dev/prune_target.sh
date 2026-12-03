@@ -140,6 +140,11 @@ GIB = 1024 ** 3
 # built at the fetch time. 0 when there was no fetch.
 FETCH_STAMP = os.path.join(target, "dev-cache.commit")
 fetched_at = os.path.getmtime(FETCH_STAMP) if os.path.isfile(FETCH_STAMP) else 0.0
+
+
+def fetched_for(profile):
+    # dev_cache.sh fetches only the debug profile.
+    return fetched_at if profile == "debug" else 0.0
 EXCLUDED = {"tui-goldens", "subagent-evals", "perf", "codex-schema"}
 AREAS = ("deps", ".fingerprint", "build", "incremental")
 # deps file: [lib]<crate>-<16 hex>[.suffix]; the crate name has no hyphens.
@@ -212,7 +217,7 @@ def scan_deps(path, profile, cutoff):
     for u in units.values():
         if u["name"].startswith("cortex"):
             reason = "cortex"
-        elif max(u["newest"], fetched_at) < cutoff:
+        elif max(u["newest"], fetched_for(profile)) < cutoff:
             reason = "old"
         else:
             continue
@@ -237,7 +242,7 @@ def scan_named_dirs(path, profile, area, cutoff):
             continue
         if m.group(1).startswith("cortex"):
             reason = "cortex"
-        elif max(newest, fetched_at) < cutoff:
+        elif max(newest, fetched_for(profile)) < cutoff:
             reason = "old"
         else:
             continue
@@ -272,7 +277,7 @@ def scan_build(path, profile, cutoff):
         if m:
             if m.group(1).startswith("cortex"):
                 reason = "cortex"
-            elif max(newest, fetched_at) < cutoff:
+            elif max(newest, fetched_for(profile)) < cutoff:
                 reason = "old"
             else:
                 continue
@@ -292,7 +297,7 @@ def scan_build(path, profile, cutoff):
             csize, cnewest = walk(c.path, cst)
             if e.name.startswith("cortex"):
                 reason = "cortex"
-            elif max(cnewest, fetched_at) < cutoff:
+            elif max(cnewest, fetched_for(profile)) < cutoff:
                 reason = "old"
             else:
                 continue

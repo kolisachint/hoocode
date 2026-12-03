@@ -79,6 +79,9 @@ cmd_pack() {
   has_units "$tgt" || die "no compiled units under $tgt/debug to pack"
   k="$(key)"
   sha="$(git -C "$REPO" rev-parse HEAD)" || die "cannot read HEAD in $REPO"
+  # dev-cache.commit must name the sources the units were built from.
+  [[ -z "$(git -C "$REPO" status --porcelain --untracked-files=no)" ]] ||
+    die "tracked files differ from HEAD; pack only a clean checkout"
   printf '%s\n' "$sha" >"$tgt/dev-cache.commit"
   mkdir -p "$outdir"
   tarball="$outdir/$k.tar"
@@ -182,87 +185,140 @@ fetch_asset() {
     return 0
   fi
   echo "dev_cache: stream failed or sha256 mismatch for $name (status ${st[*]:-none})" >&2
-  # Remove what a failed extraction left; the dirs were empty or absent.
+  # Remove what a failed extraction left; the dirs were empty or absent, and
+  # cargo's locks are held, so no build wrote there meanwhile.
   rm -rf "$tgt/debug/deps" "$tgt/debug/build" "$tgt/debug/.fingerprint" "$tgt/dev-cache.commit"
   return 1
 }
 
-# EN-31 mtime plan. Args: repo, sha. Prints the number of changed paths and sets
-# mtimes: tracked files not changed since sha get 2000-01-01 UTC, changed paths
-# that exist get the current time. Changed = diff sha..HEAD, plus every path in
-# the working tree status (staged, unstaged, untracked; both names of a rename).
+# EN-31 mtime step. Args: repo, sha ("" when the cache commit is not
+# available), pack time (mtime of the archive's dev-cache.commit, epoch s).
+# Changed = diff sha..HEAD plus every path in the working tree status (staged,
+# unstaged, untracked; both names of a rename or copy). Changed paths get NEW =
+# max(now, pack time + 2), so they are newer than every unpacked unit even with
+# clock skew; then the other tracked files get 2000-01-01 UTC. Changed paths are
+# touched first, and the status is read again afterwards to catch files edited
+# while the step ran. With no sha, or on any error, every tracked and untracked
+# file gets NEW (every crate rebuilds: never a stale unit). Prints "<n>" or
+# "all <n>".
 mtime_plan() {
-  python3 -I - "$1" "$2" <<'PY'
+  python3 -I - "$1" "$2" "$3" <<'PY'
+import errno
 import os
 import subprocess
 import sys
+import time
 
-repo, sha = sys.argv[1], sys.argv[2]
+repo, sha, packed = sys.argv[1], sys.argv[2], float(sys.argv[3] or 0)
+root = os.fsencode(repo)
+OLD = 946684800  # 2000-01-01 00:00:00 UTC
+NEW = max(time.time(), packed + 2)
 
 
 def git(*args):
-    return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True).stdout
+    # --no-optional-locks: no index refresh write, so a concurrent `git add`
+    # or `git commit` in the session never meets our index.lock.
+    return subprocess.run(["git", "--no-optional-locks", "-C", repo, *args],
+                          check=True, capture_output=True).stdout
 
 
-changed = set()
-for p in git("diff", "--no-renames", "--name-only", "-z", sha, "HEAD").split(b"\0"):
-    if p:
-        changed.add(p)
-# Porcelain v1 -z: "XY path"; a rename (R in X or Y) is followed by the original path.
-entries = git("status", "--porcelain", "-z", "--untracked-files=all").split(b"\0")
-i = 0
-while i < len(entries):
-    e = entries[i]
-    i += 1
-    if len(e) < 4:
-        continue
-    changed.add(e[3:])
-    if b"R" in e[:2]:
-        if i < len(entries) and entries[i]:
-            changed.add(entries[i])
+def split(out):
+    return [p for p in out.split(b"\0") if p]
+
+
+def status_paths():
+    paths = set()
+    # Porcelain v1 -z: "XY path"; a rename or copy is followed by its source path.
+    entries = git("status", "--porcelain", "-z", "--untracked-files=all").split(b"\0")
+    i = 0
+    while i < len(entries):
+        e = entries[i]
         i += 1
+        if len(e) < 4:
+            continue
+        paths.add(e[3:])
+        if b"R" in e[:2] or b"C" in e[:2]:
+            if i < len(entries) and entries[i]:
+                paths.add(entries[i])
+            i += 1
+    return paths
 
-root = os.fsencode(repo)
-OLD = 946684800  # 2000-01-01 00:00:00 UTC
-for p in git("ls-files", "-z").split(b"\0"):
-    if not p or p in changed:
-        continue
-    path = os.path.join(root, p)
-    if os.path.lexists(path):
-        os.utime(path, (OLD, OLD), follow_symlinks=False)
-for p in changed:
-    path = os.path.join(root, p)
-    if os.path.lexists(path):
-        os.utime(path, None, follow_symlinks=False)
-print(len(changed))
+
+def changed_set():
+    return set(split(git("diff", "--no-renames", "--name-only", "-z", sha, "HEAD"))) | status_paths()
+
+
+def stamp(p, t):
+    try:
+        os.utime(os.path.join(root, p), (t, t), follow_symlinks=False)
+    except OSError as ex:
+        if ex.errno != errno.ENOENT:  # deleted meanwhile: cargo sees it missing
+            raise
+
+
+def all_new():
+    paths = set(split(git("ls-files", "-z"))) | status_paths()
+    for p in paths:
+        stamp(p, NEW)
+    print("all", len(paths))
+
+
+if not sha:
+    all_new()
+    sys.exit(0)
+try:
+    changed = changed_set()
+    for p in changed:
+        stamp(p, NEW)
+    for p in split(git("ls-files", "-z")):
+        if p not in changed:
+            stamp(p, OLD)
+    # Edited while we ran: read the state again and stamp what is new.
+    for _ in range(3):
+        extra = changed_set() - changed
+        if not extra:
+            break
+        for p in extra:
+            stamp(p, NEW)
+        changed |= extra
+    else:
+        raise RuntimeError("working tree still changing")
+    print(len(changed))
+except Exception:
+    all_new()
 PY
 }
 
-# EN-31: called by fetch after a fresh unpack, and by `mtimes`. Args: target dir,
-# key, optional suffix for the line. Prints exactly one line and returns 0. Touches nothing when the cache
-# commit is missing or cannot be fetched. Finally touches dev-cache.commit so its
-# mtime records the fetch time (prune_target.sh reads it).
+# EN-31: called by fetch after a fresh unpack (under cargo's locks), and by
+# `mtimes`. Args: target dir, key, optional suffix for the line. Prints exactly
+# one line and returns 0. Finally touches dev-cache.commit so its mtime records
+# the fetch time (prune_target.sh reads it).
 set_mtimes() {
-  local tgt="$1" key="$2" extra="${3:-}" sha="" avail=0 n="" s7="unknown"
+  local tgt="$1" key="$2" extra="${3:-}" sha="" avail=0 n="" s7="unknown" packed=0
   if [[ -s "$tgt/dev-cache.commit" ]]; then
     sha="$(tr -d '[:space:]' <"$tgt/dev-cache.commit")"
+    packed="$(stat -c %Y "$tgt/dev-cache.commit" 2>/dev/null || echo 0)"
   fi
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || sha=""
   if [[ -n "$sha" ]]; then
     s7="${sha:0:7}"
-    if git -C "$REPO" cat-file -e "$sha^{commit}" 2>/dev/null ||
-      git -C "$REPO" fetch -q --depth=1 origin "$sha" 2>/dev/null; then
+    if git -C "$REPO" cat-file -e "$sha^{commit}" 2>/dev/null; then
       avail=1
+    elif [[ "$(git -C "$REPO" rev-parse --is-shallow-repository 2>/dev/null)" == "true" ]]; then
+      # --depth only in a shallow clone: in a full clone it would make it shallow.
+      git -C "$REPO" fetch -q --depth=1 origin "$sha" 2>/dev/null && avail=1
+    else
+      git -C "$REPO" fetch -q origin "$sha" 2>/dev/null && avail=1
     fi
   fi
-  if ((avail)); then
-    n="$(mtime_plan "$REPO" "$sha" 2>/dev/null)" || n=""
-  fi
-  if [[ -n "$n" ]]; then
-    echo "dev_cache: hit $key, $n files changed since $s7$extra"
-  else
-    echo "dev_cache: hit $key, cache commit $s7 not available, every file treated as changed$extra"
-  fi
+  ((avail)) || sha=""
+  n="$(mtime_plan "$REPO" "$sha" "$packed" 2>/dev/null)" || n=""
+  case "$n" in
+    "" | all*)
+      echo "dev_cache: hit $key, cache commit $s7 not available or the mtime step failed, every file treated as changed$extra"
+      ;;
+    *) echo "dev_cache: hit $key, $n files changed since $s7$extra" ;;
+  esac
   touch -c "$tgt/dev-cache.commit" 2>/dev/null || true
 }
 
@@ -285,6 +341,19 @@ cmd_fetch() {
     return 0
   fi
   start="$(date +%s)"
+  # Hold cargo's build and artifact locks while the target is being filled, so
+  # a cargo command started meanwhile waits ("Blocking waiting for file lock").
+  mkdir -p "$tgt/debug" 2>/dev/null || true
+  if command -v flock >/dev/null 2>&1; then
+    exec 7>"$tgt/debug/.cargo-build-lock" 8>"$tgt/debug/.cargo-lock" &&
+      flock -x 7 && flock -x 8 || true
+  fi
+  # A build that held the locks first may have filled the target: keep it.
+  if has_units "$tgt"; then
+    exec 7>&- 8>&- 2>/dev/null || true
+    rm -rf "$tmp"
+    return 0
+  fi
   if fetch_asset "$name" "$tmp" "$tgt" 2>/dev/null; then
     secs=$(($(date +%s) - start))
     bytes="$(cat "$tmp/bytes")"
@@ -298,6 +367,7 @@ cmd_fetch() {
     echo "dev_cache: miss $k, building from source"
   fi
   rm -rf "$tmp"
+  exec 7>&- 8>&- 2>/dev/null || true
   return 0
 }
 

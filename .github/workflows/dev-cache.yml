@@ -2,8 +2,9 @@ name: dev-cache
 
 # Prebuilt dev dependency cache for cloud sessions (EN-16, EN-31,
 # docs/design/README.md Engineering). Builds the workspace's test and clippy
-# units with the session's paths and settings, packs all of target/debug
-# (hoocode units and test binaries included) and records the commit in
+# units with the session's paths and settings, packs every unit under
+# target/debug (build/, plus deps/ and .fingerprint/ on an older cargo; hoocode
+# units and test binaries included) and records the commit in
 # dev-cache.commit (scripts/dev/dev_cache.sh pack), and publishes it to the
 # rolling prerelease `dev-cache`. Sessions download the asset at start
 # (scripts/dev/dev_cache.sh fetch) and rebuild only crates changed since that
@@ -104,7 +105,8 @@ jobs:
           fi
           rel_id="$(gh api "repos/$repo/releases/tags/$tag" --jq .id)"
 
-          for name in "$key.tar.zst" "$key.tar.zst.sha256" "$key.tar.gz" "$key.tar.gz.sha256"; do
+          for f in dist/"$key".tar.*; do
+            name="$(basename "$f")"
             # Replace an asset of the same name (a re-run for the same key).
             for id in $(gh api --paginate "repos/$repo/releases/$rel_id/assets" \
                 --jq ".[] | select(.name == \"$name\") | .id"); do
