@@ -36,18 +36,18 @@ Ordered. Items with no trigger, or a met one. The approved performance order is 
 
 Plan, numbers and phases: [README.md, Engineering, Build speed](README.md#how-it-works). Each step records numbers A, B and C before and after.
 
-B1. [EN-29](README.md#open) Container toolchain at session start (S). P0.
-B2. [EN-28](README.md#open) Baselines for numbers A, B and C (S). P0.
-B3. [EN-16](README.md#open) Prebuilt dependency cache `dev-cache` for cloud sessions; step 0 proves cargo reuses the units (M). P1.
-B4. [EN-17](README.md#open) sccache on the GitHub Actions cache in CI (S). P1.
-B5. [EN-24](README.md#open) Skip Rust jobs on docs-only changes (S). P4, cheap, can go early.
-B6. [EN-18](README.md#open) Drop aws-lc; ring is the one crypto provider (M). P2.
-B7. [EN-20](README.md#open) Workspace dependencies and feature unification (S). P2.
-B8. [EN-19](README.md#open) One HTTP stack, reqwest 0.13 (S). P2.
-B9. [EN-21](README.md#open) Lift the provider registry out of the agent layer (M). P3.
-B10. [EN-22](README.md#open) Take the TUI off the subagent engine (M, Haiku subagent). P3.
-B11. [EN-23](README.md#open) Merge three tiny crates (S). P3.
-B12. [EN-27](README.md#open) Release: one macOS leg per arch (S). P4.
+B1. [EN-29](README.md#open) Container toolchain at session start (S). P0. Done 2026-12-03.
+B2. [EN-28](README.md#open) Baselines for numbers A, B and C (S). P0. Done 2026-12-03.
+B3. [EN-16](README.md#open) Prebuilt dependency cache `dev-cache` for cloud sessions; step 0 proves cargo reuses the units (M). P1. Built 2026-12-03.
+B4. [EN-17](README.md#open) sccache on the GitHub Actions cache in CI (S). P1. Built 2026-12-03.
+B5. [EN-24](README.md#open) Skip Rust jobs on docs-only changes (S). P4, cheap, can go early. Built 2026-12-03.
+B6. [EN-18](README.md#open) Drop aws-lc; ring is the one crypto provider (M). P2. Blocked by rmcp.
+B7. [EN-20](README.md#open) Workspace dependencies and feature unification (S). P2. Built 2026-12-03 (unification itself waits on cargo).
+B8. [EN-19](README.md#open) One HTTP stack, reqwest 0.13 (S). P2. Not taken: trust-store decision.
+B9. [EN-21](README.md#open) Lift the provider registry out of the agent layer (M). P3. Partly built; agent-session edges next.
+B10. [EN-22](README.md#open) Take the TUI off the subagent engine (M, Haiku subagent). P3. Needs a design.
+B11. [EN-23](README.md#open) Merge three tiny crates (S). P3. Built 2026-12-03.
+B12. [EN-27](README.md#open) Release: one macOS leg per arch (S). P4. Built 2026-12-03.
 B13. [EN-25](README.md#open) Build tests once, run in two partitions, only if `test` is still over 150 s (S). P4.
 B14. [EN-5](README.md#open) Re-measure, decide mold; then [EN-30](README.md#open) fewer test binaries if linking still dominates (M). P5.
 
@@ -98,7 +98,8 @@ B14. [EN-5](README.md#open) Re-measure, decide mold; then [EN-30](README.md#open
 
 | ID | Question | Recommended answer |
 |---|---|---|
-| [EN-26](README.md#open) | Stop re-running CI on every push to `main` (require up-to-date PR branches, keep the nightly run)? | Yes |
+| [EN-22](README.md#open) | TUI off the subagent engine: tui-app passes a snapshot to the widgets, or move the run-tail engine and inbox read model down? | Snapshot from tui-app (no shared statics in the widgets) |
+| [EN-19](README.md#open) | Default trust set if reqwest moves to 0.13: OS store plus bundled roots, or bundled only? | Bundled only; OS roots stay opt-in |
 | [EN-6](README.md#open) | Add a doctest step to CI, or drop the doctest rule? | Add the step for the crates that have doctests |
 | [EN-9](README.md#open) | Fix `hoocode update` to print the command for the install method now? | Yes, now |
 | [EN-11](README.md#open) | Build for Windows? | No. Wait until a user asks |
