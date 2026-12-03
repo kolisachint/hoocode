@@ -9,7 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0] - 2026-12-03
 
-The first stable release. It is 0.2.57 with a new version number; everything below has shipped since 0.2.0.
+### Changed: first stable release
+- **hoocode is 1.0.0.** It is 0.2.57 with a new version number; nothing else changes. The sections below list what shipped between 0.2.0 and 0.2.57.
+
+## [0.2.57] - 2026-11-30
+
+Everything that shipped from 0.2.1 to 0.2.57.
 
 ### Added: `/update` installs the latest release (2026-11-30)
 - **`/update` in a session and `hoocode update` in the shell now update instead of printing the command.** Curl and direct installs download the release archive for the platform, check it against the release's `SHA256SUMS` and atomically swap it over the running binary (the copy is run first, as `install.sh` does); npm, bun and pip installs reinstall through their own package manager. `--check` only reports whether an update is available. No Windows build ships yet, so there an update is still words, not bytes. The install-method detection also covers the pip launcher's cached binary.
