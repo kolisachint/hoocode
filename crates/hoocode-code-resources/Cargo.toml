@@ -20,14 +20,14 @@ doctest = false
 hoocode-agent-harness = { workspace = true }
 hoocode-agent-types = { workspace = true }
 hoocode-code-paths = { workspace = true }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-ignore = "0.4"
+serde = { workspace = true }
+serde_json = { workspace = true }
+ignore = { workspace = true }
 hoocode-home = { workspace = true }
 hoocode-runtime = { workspace = true }
-glob = "0.3"
-sha2 = "0.11"
+glob = { workspace = true }
+sha2 = { workspace = true }
 hoocode-code-settings = { workspace = true }
 
 [dev-dependencies]
-tempfile = "3"
+tempfile = { workspace = true }

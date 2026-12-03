@@ -23,12 +23,12 @@ hoocode-code-tool-api = { workspace = true }
 hoocode-code-tools-fs = { workspace = true }
 hoocode-code-tool-bash = { workspace = true }
 hoocode-code-tool-search = { workspace = true }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-regex-lite = "0.1"
-glob = "0.3"
-ignore = "0.4"
-walkdir = "2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+regex-lite = { workspace = true }
+glob = { workspace = true }
+ignore = { workspace = true }
+walkdir = { workspace = true }
 
 [dev-dependencies]
 hoocode-code-prompts = { workspace = true }

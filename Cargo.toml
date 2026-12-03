@@ -186,6 +186,70 @@ hoocode-tui-util = { path = "crates/hoocode-tui-util" }
 
 hoocode-runtime = { path = "crates/hoocode-runtime" }
 
+# Third-party dependencies (EN-20): one version and one feature set per crate.
+# Crates take them with `dep = { workspace = true }`; crate-local keys are `optional` and dev-only features.
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+async-trait = "0.1"
+base64 = "0.23"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+crossterm = "0.29"
+dirs = "7"
+eventsource-stream = "0.2"
+fancy-regex = { version = "0.19", features = ["perf-dfa-full"] }
+flate2 = "1"
+futures-executor = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["async-await-macro", "sink", "std"] }
+glob = "0.3"
+grep-matcher = "0.1"
+grep-regex = "0.1"
+grep-searcher = "0.1"
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+ignore = "0.4"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+insta = "1"
+jsonschema = { version = "0.60", default-features = false }
+jsonwebtoken = { version = "11", default-features = false, features = ["aws_lc_rs", "use_pem"] }
+libc = "0.2"
+memory-stats = "1"
+once_cell = "1"
+process-wrap = { version = "10", default-features = false, features = ["job-object", "process-group", "process-session", "tokio1"] }
+rand = "0.10"
+ratatui-core = { version = "0.1", default-features = false }
+ratatui-widgets = { version = "0.3", default-features = false }
+rcgen = "0.14"
+regex = "1"
+regex-lite = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "stream"] }
+rmcp = { version = "3.5.1", default-features = false, features = ["auth", "client", "reqwest", "transport-async-rw", "transport-streamable-http-client-reqwest"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+rustls-native-certs = "0.8"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+serde_yaml_ng = "0.10"
+sha1_smol = "1"
+sha2 = "0.11"
+signal-hook = "0.4"
+tar = "0.4"
+tempfile = "3"
+thread-priority = "3"
+tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = "0.26"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+tokio-util = { version = "0.7", default-features = false }
+unicode-normalization = "0.1"
+unicode-segmentation = "1"
+unicode-width = "0.2"
+url = "2"
+uuid = { version = "1", features = ["v4", "v7"] }
+vt100 = "0.18"
+walkdir = "2"
+webpki-roots = "1"
+windows-sys = { version = "0.59", features = ["Win32_System_Console"] }
+
 # WASM extension host (the only crate that links wasmtime; see docs/design/plugins.md).
 wasmtime = { version = "=48.0.9", default-features = false, features = ["std", "runtime", "cranelift", "component-model", "async", "parallel-compilation"] }
 wasmtime-wasi = { version = "=48.0.9", default-features = false, features = ["p2"] }

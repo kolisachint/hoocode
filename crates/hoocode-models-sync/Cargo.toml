@@ -21,9 +21,9 @@ path = "src/main.rs"
 
 [dependencies]
 # Blocking client: the sync is one GET and one file write, no async runtime needed.
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
-serde = { version = "1", features = ["derive"] }
+reqwest = { workspace = true }
+serde = { workspace = true }
 # preserve_order keeps headers, compat and thinkingLevelMap in the order the file has them.
 # float_roundtrip: exact float parsing, so prices like 0.19999999999999998 are not
 # rounded to 0.2 on rewrite (the default parser is not always correctly rounded).
-serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+serde_json = { workspace = true }

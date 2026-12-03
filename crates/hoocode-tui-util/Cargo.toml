@@ -17,9 +17,9 @@ publish = true
 doctest = false
 
 [dependencies]
-fancy-regex = { version = "0.19", features = ["perf-dfa-full"] }
-unicode-width = "0.2"
-unicode-segmentation = "1"
+fancy-regex = { workspace = true }
+unicode-width = { workspace = true }
+unicode-segmentation = { workspace = true }
 
 # Byte-index slices of text are a panic risk on multi-byte input (see docs/design/reliability.md, 1.5).
 [lints.clippy]

@@ -19,13 +19,13 @@ doctest = false
 [dependencies]
 hoocode-runtime = { workspace = true }
 hoocode-ai-types = { workspace = true }
-futures-executor = "0.3"
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
-tokio = { version = "1", features = ["rt-multi-thread"] }
-serde_json = { version = "1", optional = true }
+futures-executor = { workspace = true }
+futures-util = { workspace = true }
+tokio = { workspace = true }
+serde_json = { workspace = true, optional = true }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { workspace = true }
 
 [features]
 testing = ["dep:serde_json"]

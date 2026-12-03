@@ -21,24 +21,24 @@ hoocode-ai-types = { workspace = true }
 hoocode-ai-util = { workspace = true }
 hoocode-code-paths = { workspace = true }
 hoocode-runtime = { workspace = true }
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-http = "1"
-serde_json = "1"
-sha2 = "0.11"
+chrono = { workspace = true }
+http = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
 wasmtime = { workspace = true }
 wasmtime-wasi = { workspace = true }
 wasmtime-wasi-http = { workspace = true }
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time"] }
+tokio = { workspace = true }
 # The connect-to-checked-address send path (src/connect.rs): hyper http1 client
 # over a TCP or tokio-rustls stream, with the Host header kept as the original.
-hyper = { version = "1", features = ["client", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
-http-body-util = "0.1"
-rustls = "0.23"
-tokio-rustls = "0.26"
-webpki-roots = "1"
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+http-body-util = { workspace = true }
+rustls = { workspace = true, default-features = true }
+tokio-rustls = { workspace = true }
+webpki-roots = { workspace = true }
 
 [dev-dependencies]
-tempfile = "3"
+tempfile = { workspace = true }
 # Test-only: a CA and a leaf certificate for the local https send-path test.
-rcgen = "0.14"
+rcgen = { workspace = true }
