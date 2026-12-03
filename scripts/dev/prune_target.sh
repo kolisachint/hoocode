@@ -8,7 +8,9 @@
 # Options:
 #   --apply           delete (default is a dry run)
 #   --days N          deps units, .fingerprint and build entries whose newest
-#                     file is older than N days are removed (default 3)
+#                     file is older than N days are removed (default 3).
+#                     Units unpacked by dev_cache.sh fetch count as built at the
+#                     fetch time (mtime of <target>/dev-cache.commit).
 #   --inc-cap-gb N    if incremental/ is over N GB, keep only the newest session
 #                     per unit; if still over, delete all of incremental/
 #                     (default 5)
@@ -31,7 +33,9 @@ Usage: scripts/dev/prune_target.sh [options]
 
   --apply           delete (default is a dry run)
   --days N          remove deps units, .fingerprint and build entries whose
-                    newest file is older than N days (default 3)
+                    newest file is older than N days (default 3).
+                    Units unpacked by dev_cache.sh fetch count as built at the
+                    fetch time (mtime of <target>/dev-cache.commit).
   --inc-cap-gb N    incremental/ over N GB keeps only the newest session per
                     unit; still over, delete all of incremental/ (default 5)
   --target DIR      target dir (default: $CARGO_TARGET_DIR or <repo>/target)
@@ -129,6 +133,10 @@ quiet = sys.argv[5] == "1"
 if_over = sys.argv[6]
 
 GIB = 1024 ** 3
+# Units unpacked by dev_cache.sh fetch keep their CI mtimes, so they count as
+# built at the fetch time. 0 when there was no fetch.
+FETCH_STAMP = os.path.join(target, "dev-cache.commit")
+fetched_at = os.path.getmtime(FETCH_STAMP) if os.path.isfile(FETCH_STAMP) else 0.0
 EXCLUDED = {"tui-goldens", "subagent-evals", "perf", "codex-schema"}
 AREAS = ("deps", ".fingerprint", "build", "incremental")
 # deps file: [lib]<crate>-<16 hex>[.suffix]; the crate name has no hyphens.
@@ -197,7 +205,7 @@ def scan_deps(path, profile, cutoff):
     for u in units.values():
         if u["name"].startswith("cortex"):
             reason = "cortex"
-        elif u["newest"] < cutoff:
+        elif max(u["newest"], fetched_at) < cutoff:
             reason = "old"
         else:
             continue
@@ -222,7 +230,7 @@ def scan_named_dirs(path, profile, area, cutoff):
             continue
         if m.group(1).startswith("cortex"):
             reason = "cortex"
-        elif newest < cutoff:
+        elif max(newest, fetched_at) < cutoff:
             reason = "old"
         else:
             continue
@@ -344,7 +352,11 @@ def main():
             print("Mode: APPLY. Deleting.")
         else:
             print("Mode: DRY RUN. Nothing is deleted. Add --apply to delete.")
-        print(f"Rules: older than {days} days; cortex*; incremental cap {cap_text} GB")
+        fetched_note = ""
+        if fetched_at > 0:
+            fetched_note = "; fetched units dated " + time.strftime(
+                "%Y-%m-%d %H:%M", time.localtime(fetched_at))
+        print(f"Rules: older than {days} days; cortex*; incremental cap {cap_text} GB{fetched_note}")
         print()
         groups = {}
         for a in plan:
