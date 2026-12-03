@@ -39,7 +39,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       # Every target this job builds (space-separated).
-      TARGETS: ${{ matrix.targets || matrix.target }}
+      TARGETS: ${{ matrix.target }}
+      # Every leg is a native cargo build on its own runner (no cross or container).
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
     permissions:
       contents: write
     strategy:
@@ -51,11 +55,11 @@ jobs:
             os: ubuntu-latest
           - target: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
-          # Both macOS targets on one arm64 runner (x86_64 is cross-built).
-          # macOS runners are scarce: v0.2.33's two macOS jobs were never
-          # given a runner and were cancelled, so one job asks for half as many.
-          - target: apple-darwin
-            targets: aarch64-apple-darwin x86_64-apple-darwin
+          # Two macOS legs, run in parallel on macos-latest (arm64). The x86_64
+          # leg is cross-built on the arm64 runner, so it is not run (see Smoke test).
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
             os: macos-latest
           # No Windows build: it was the slowest leg of every release.
 
@@ -63,6 +67,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || env.TAG }}
+
+      - uses: mozilla-actions/sccache-action@v0.0.9
 
       - name: Toolchain (rust-toolchain.toml)
         shell: bash
@@ -84,6 +90,7 @@ jobs:
         with:
           key: ${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-targets: false
 
       - name: Build binary
         shell: bash
@@ -138,6 +145,10 @@ jobs:
         with:
           name: hoocode-${{ matrix.target }}
           path: dist/*.tar.gz
+
+      - name: sccache stats
+        if: always()
+        run: sccache --show-stats
 
   checksums:
     # One SHA256SUMS file covering every archive, for installers to verify.

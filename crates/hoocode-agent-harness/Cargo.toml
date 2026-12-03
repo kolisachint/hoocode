@@ -20,18 +20,18 @@ doctest = false
 hoocode-agent-types = { workspace = true }
 hoocode-runtime = { workspace = true }
 hoocode-ai-types = { workspace = true }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-chrono = { version = "0.4", default-features = false, features = ["std"] }
-regex = "1"
-uuid = { version = "1", features = ["v4"] }
-tokio = { version = "1", features = ["fs", "process", "io-util", "time", "macros", "rt"] }
-futures-util = { version = "0.3", default-features = false }
-ignore = "0.4"
-serde_yaml_ng = "0.10"
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+regex = { workspace = true }
+uuid = { workspace = true }
+tokio = { workspace = true }
+futures-util = { workspace = true }
+ignore = { workspace = true }
+serde_yaml_ng = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc = { workspace = true }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "process", "time"] }
+tokio = { workspace = true }

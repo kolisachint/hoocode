@@ -17,7 +17,7 @@ publish = false
 doctest = false
 
 [dependencies]
-chrono = "0.4"
+chrono = { workspace = true, default-features = true }
 hoocode-ai-models = { workspace = true }
 hoocode-ai-types = { workspace = true }
 hoocode-code-agent-session = { workspace = true }
@@ -39,12 +39,12 @@ hoocode-tui-keys = { workspace = true }
 hoocode-tui-ratatui = { workspace = true }
 hoocode-tui-render = { workspace = true }
 hoocode-tui-util = { workspace = true }
-serde_json = "1"
+serde_json = { workspace = true }
 
 [dev-dependencies]
 # Component goldens (`assert_golden!`, tests/golden/<crate>/).
 hoocode-tui-render = { workspace = true, features = ["golden"] }
-tempfile = "3"
+tempfile = { workspace = true }
 
 # Byte-index slices of text are a panic risk on multi-byte input (see docs/design/reliability.md, 1.5).
 [lints.clippy]

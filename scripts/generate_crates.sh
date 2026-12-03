@@ -32,7 +32,6 @@ declare -a CRATES=(
 
     "hoocode-code-config|Configuration for the hoocode coding agent|code|leaf"
     "hoocode-code-main|Main entry point for the hoocode coding agent|code|leaf"
-    "hoocode-code-print|Output formatting for the hoocode coding agent|code|leaf"
     "hoocode-code-prompts|Prompt templates for the hoocode coding agent|code|leaf"
     "hoocode-code-resources|Resource management for the hoocode coding agent|code|leaf"
     "hoocode-code-rpc|RPC mode for the hoocode coding agent|code|leaf"
@@ -41,7 +40,6 @@ declare -a CRATES=(
     "hoocode-code-tools|Coding tools for the hoocode coding agent|code|leaf"
 
     "hoocode-tui-components|UI components for the hoocode TUI|tui|leaf"
-    "hoocode-tui-editing|Text editing primitives for the hoocode TUI|tui|leaf"
     "hoocode-tui-fuzzy|Fuzzy matching for the hoocode TUI|tui|leaf"
     "hoocode-tui-images|Terminal image rendering for the hoocode TUI|tui|leaf"
     "hoocode-tui-keys|Keyboard handling for the hoocode TUI|tui|leaf"

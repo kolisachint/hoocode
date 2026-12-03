@@ -1,6 +1,6 @@
 # Design docs
 
-Status (2026-11-17): Start here. Seven area docs, one plan. Engineering rules below are in force. Open items: EN-1 to EN-15.
+Status (2026-12-03): Start here. Seven area docs, one plan. Engineering rules below are in force. Open items: EN-1 to EN-30. The build speed plan (EN-16 to EN-30) is the user's priority.
 
 ## What hoocode is and how these docs work
 
@@ -67,7 +67,7 @@ Sizes: S is about a session, M a few, L many. Open IDs use the area prefix (EN- 
 
 ## Engineering
 
-Status (2026-11-06): Built: the done bar, the CI jobs and guards, the release pipeline and four shipped channels. Open: EN-1 to EN-15 below.
+Status (2026-12-03): Built: the done bar, the CI jobs and guards, the release pipeline and four shipped channels. Build speed plan (EN-16 to EN-30): P0, P1 and most of P2 to P4 built 2026-12-03; EN-18, EN-19 and EN-22 are blocked or need a design; EN-25 and EN-30 wait on their gates. Open: EN-1 to EN-30 below.
 
 ### Principles
 
@@ -112,11 +112,57 @@ Status (2026-11-06): Built: the done bar, the CI jobs and guards, the release pi
 - Environments: cloud sessions are Linux x86_64, 4 vCPU, 15 GB, ephemeral, with a fixed disk. Local is macOS arm64. CI is GitHub-hosted; the repo is public, so runner minutes are free.
 - Local macOS setup (manual, once): allow the terminal in Gatekeeper developer mode; exclude `target/` in Spotlight; set rust-analyzer `targetDir = true`; keep the default linker.
 
+**Build speed: baseline (measured 2026-12-03)**
+
+| Measure | Value | How |
+|---|---|---|
+| Cold dev build of the binary | 150 s wall on 4 vCPU, 557 units, 553 s of unit time. hoocode crates are 112 s of it | `cargo build -p hoocode-code-main --timings`, stable 1.97 (the pinned 1.100.0 had no working cargo in the container) |
+| Slowest units | aws-lc-sys build script 51 s; cranelift-codegen 29 s; regex-automata 16 s; wasmtime 14 s; rmcp 12 s; wasmtime-environ 11 s; wasmtime-wasi 10 s; hoocode-code-agent-session 9.5 s; hoocode-code-tui-app 8.2 s | same |
+| Critical path | aws-lc-sys → aws-lc-rs → rustls → rustls-platform-verifier → reqwest 0.13 → rmcp → hoocode-agent-mcp → the hoocode chain. About 73 s pass before a hoocode crate on it starts | same |
+| Crate graph | 78 crates, 365 internal edges, longest chain 14 crates to `hoocode-code-main`: main → cli → tui-app → tui-selectors → tui-widgets → subagents → permissions → modes → agent-session → agent-compaction → ai-registry → provider-google-gemini-cli → provider-google → ai-stream → ai-types | `crates/*/Cargo.toml` |
+| Third-party | 567 `Cargo.lock` entries. Two majors of reqwest (0.12 direct in 12 crates, 0.13 from rmcp), rand, getrandom (three), base64, sha2, hashbrown, pem, syn (2 and 3) | `cargo tree --duplicates` |
+| Feature sets | Third-party deps are declared per crate, not in `[workspace.dependencies]`; tokio features differ per crate. A `-p <crate>` build can resolve other features than a workspace build and rebuild shared deps | `Cargo.toml` |
+| PR CI wall time | About 4 min, set by `test` (median 228 s; its nextest step 190 to 364 s). clippy 48 s (140 s cold), doc 50 s, test-macos 40 s, the rest under 20 s | 7 `ci.yml` runs, GitHub REST |
+| Release | apple-darwin leg 788 s (both arches built one after the other on one runner); x86_64-musl 323 s; aarch64-musl 237 s; npm 310 s | release run 47043853244 |
+| Cloud session start | `target/` starts empty, so every session builds from cold. On 2026-12-03 the warm-up failed: the 1.100.0 toolchain had no working cargo | `target/warmup.log` |
+| Duplicated CI work | clippy, test and doc keep separate caches; a push to `main` re-runs CI on code the PR already passed; tui-parity and the evals each build the binary with their own cache | `ci.yml`, `tui-parity.yml` |
+
+**Build speed: the plan (designed and mostly built 2026-12-03)**
+
+Three numbers define build speed. Record each before and after every step (Principle: measure before tuning).
+
+| Number | Today | Target |
+|---|---|---|
+| A. Cloud session start to first `nextest -p` run | 201 s cold warm-up to all test binaries built (2026-12-03, after the toolchain fix) | under 60 s. With `dev-cache` only hoocode crates compile: the proof compiled 78 hoocode units and no third-party unit |
+| B. PR CI wall time | about 4 min | under 2 min 30 s; docs-only PRs under 30 s |
+| C. Edit a mid-graph crate, then `nextest run -p <crate>` | 37 s after touching `hoocode-agent-types` (`-p hoocode-code-subagents --no-run`). A `-p` build after a workspace build recompiled 35 third-party crates (tokio, reqwest, rmcp, ratatui and others), 33 s. After EN-20: 14 | fewer crates rebuilt and linked; set the number after EN-5 |
+
+"Move the crates online, then download them" means compiled output is built once, stored online and downloaded. Source is not enough: a crate registry hands out source, and cargo still compiles it. Two stores, both free, neither needs a secret:
+
+| Store | Holds | Read by | Item |
+|---|---|---|---|
+| A rolling GitHub prerelease `dev-cache` on this public repo | Compiled third-party units for Linux x86_64 dev builds, keyed by `rustc -V` and the `Cargo.lock` hash | Cloud sessions, at session start | EN-16 |
+| The GitHub Actions cache through sccache (`SCCACHE_GHA_ENABLED`) | Every compiled unit, third-party and hoocode, per rustc invocation | Every CI job and branch | EN-17 |
+
+Phases, in order. Each phase ends green and is measured.
+
+| Phase | Items | Moves |
+|---|---|---|
+| P0 Fix and measure | EN-29, EN-28, EN-16 step 0 | A working toolchain at session start; baselines for A, B and C; proof that cargo reuses downloaded units |
+| P1 Download, do not compile | EN-16, EN-17 | A and B |
+| P2 Cut heavy units | EN-18, EN-19, EN-20 | A, B and C: aws-lc off the critical path, one HTTP stack, no feature-set rebuilds |
+| P3 Reshape the graph | EN-21, EN-22, EN-23 | C: fewer rebuilds and links after an edit |
+| P4 Reshape CI | EN-24, EN-25, EN-26, EN-27 | B and release time |
+| P5 Re-measure | EN-5, EN-30 | Decide mold and test-binary changes on the new numbers |
+
 **Session hooks (`.claude/settings.json`, SessionStart)**
 
-1. `scripts/dev/ensure_nextest.sh` installs cargo-nextest if it is missing (binstall, then the prebuilt tarball, then `cargo install --locked`). It exits 0 on failure.
-2. `scripts/dev/prune_target.sh --apply --if-over 15 --quiet`. When `target/` is over 15 GB, it deletes dependency units, fingerprints and build entries older than 3 days and stale units under the pre-rename names. An oversized incremental cache keeps only the newest session.
-3. `scripts/dev/warm_up.sh` starts a detached `nextest --no-run` build and returns at once. It is skipped when a stamp (`Cargo.lock` plus `rustc -V`) younger than 3 days matches, when free disk is under 8 GB, or with `HOOCODE_WARMUP=0`. While it runs it holds cargo's build lock, so cargo commands wait.
+One hook command runs four scripts in order (hooks in one group run in parallel, so they are chained). Timeout 1200 s.
+
+1. `scripts/dev/ensure_toolchain.sh` reinstalls the pinned toolchain when `cargo -V` fails (each rustup call under `timeout`). It exits 0 on failure.
+2. `scripts/dev/ensure_nextest.sh` installs cargo-nextest if it is missing (binstall, then the prebuilt tarball, then `cargo install --locked`). It exits 0 on failure.
+3. `scripts/dev/prune_target.sh --apply --if-over 15 --quiet`. When `target/` is over 15 GB, it deletes dependency units, fingerprints and build entries older than 3 days and stale units under the pre-rename names. An oversized incremental cache keeps only the newest session. Fetched dev-cache units carry CI mtimes, so after 3 days a prune can remove them; they are then rebuilt from source.
+4. `scripts/dev/warm_up.sh` returns at once and, in the background, first runs `scripts/dev/dev_cache.sh fetch` (EN-16: when `target/debug/deps` is empty, download the `dev-cache` asset for this rustc and the third-party part of `Cargo.lock`; zstd if installed, else gzip; `HOOCODE_DEVCACHE=0` opts out), then a `nextest --no-run` build. It is skipped when a stamp (`Cargo.lock` plus `rustc -V`) younger than 3 days matches, when free disk is under 8 GB, or with `HOOCODE_WARMUP=0`. While it runs it holds cargo's build lock, so cargo commands wait.
 
 The Stop hook (clippy per touched crate) and the PostToolUse hook (rustfmt) are not wired (EN-1).
 
@@ -189,6 +235,14 @@ Not shipped: Windows (no build; the npm main package is `os`-gated), crates.io (
 | 2026-10-19 | CI wiring applied: the `guards` job, the goldens workflow and the macOS PR job |
 | 2026-10-29 | Release profile: thin LTO, one codegen unit, stripped symbols, unwind kept (built 2026-10-30) |
 | 2026-11-04 | Plain words only in TUI text. `scripts/ci/plain_words.sh` runs in the CI `guards` job (EN-8, since 2026-11-11) |
+| 2026-12-03 | Build speed is three measured numbers: A cloud session start to first test, B PR CI wall time, C edit to `nextest -p`. Every build-speed change records them before and after |
+| 2026-12-03 | "Crates online" means compiled output, not source. hoocode crates are not published to crates.io or a private registry for speed: cargo compiles downloaded source again, and hoocode crates are only 112 s of 553 s unit time. Compiled units are stored online and downloaded instead: the `dev-cache` prerelease for cloud sessions (EN-16) and sccache on the GitHub Actions cache in CI (EN-17) |
+| 2026-12-03 | sccache is allowed in CI with the GitHub Actions cache backend. It needs no bucket and no secret, so the old reason for not using it does not hold in CI. A remote sccache bucket for dev machines is still not done |
+| 2026-12-03 | One TLS crypto provider: ring. aws-lc-rs and aws-lc-sys are banned once EN-18 lands; the dependency firewall lists them |
+| 2026-12-03 | Restructure by moving dependency edges, not by adding crates (the 2026-09-29 rule holds). Merging a tiny crate into its only dependent is allowed |
+| 2026-12-03 | wasmtime stays always on (2026-11-17). Its compile cost is paid by the caches (EN-16, EN-17), not by a feature flag |
+| 2026-12-03 | `main` is covered by PR CI plus the nightly run; CI no longer runs on push to `main`. The one required check is `ci-ok`, which passes when every gate passed or was skipped (user, EN-26) |
+| 2026-12-03 | reqwest stays on 0.12 for hoocode's own clients until the default trust set is decided. OS roots stay opt-in (`--use-system-ca`) |
 
 ### Open
 
@@ -208,12 +262,30 @@ Not shipped: Windows (no build; the npm main package is `os`-gated), crates.io (
 | EN-13 | Subagent fast evals on PRs | S | User decides | Today they run nightly and by hand only. Run them on PRs that touch `hoocode-code-subagents` |
 | EN-14 | Point code comments and config at the seven design docs | S | None | 93 files under `crates/`, `scripts/` and `clippy.toml` still name removed docs (`concurrency.md`, `reliability.md`, `plugins.md`, `mcp.md`, `tui-*`, `themes-keybindings*`, `decisions-*`, `archive/`, `migration/tui-parity`). Find them with `grep -rnE "docs/design/[a-z0-9-]+\.md\|archive/\|migration/tui-parity" crates scripts clippy.toml`. Map: concurrency, reliability, performance, perf-short-sessions to `runtime.md`; mcp, web-tools, semantic-search, scheduler-and-loop, extras, scoped-models, rpc-approvals, app-server to `agent.md`; plugins, extension-runtime to `plugins.md`; subagent-* to `subagents.md`; tui-*, mission-control, themes-keybindings*, footer, radar to `tui.md`; build-speed, distribution, naming-and-paths to `README.md`. Comment text only, no behaviour change. Also fix the reversed comment at `code-tui-widgets/tests/it/tool_rows.rs:3` and the dead `TOOL_NAMES` comment at `code-tui-selectors/src/settings_selector.rs:650` |
 | EN-15 | Drop dead `archive/` entries from `scripts/ci/no_cortex.sh` | S | None | Remove the four `:(exclude)archive/...` allowlist lines and the stale "staged (not yet applied)" header line. The guard passes without them |
+| EN-16 | Built 2026-12-03 (`scripts/dev/dev_cache.sh`, `dev-cache.yml`, called from `warm_up.sh`). Assets come in zstd and gzip, since the cloud image has no zstd. First real hit needs the workflow to run on `main`. Prebuilt dependency cache for cloud sessions (`dev-cache`) | M | Step 0 first: prove cargo reuses the units | A new workflow `dev-cache.yml` runs nightly and on every `Cargo.lock` or `rust-toolchain.toml` change on `main`. It runs on `ubuntu-latest` with the session's exact paths and settings: checkout at `/home/user/hoocode`, `CARGO_HOME=/root/.cargo`, the pinned toolchain, the dev profile, the same `CARGO_INCREMENTAL` as sessions. It runs `cargo nextest run --workspace --no-run` and `cargo clippy --workspace --all-targets`, then drops every hoocode unit (they change daily) and packs `target/debug/{deps,build,.fingerprint}` with zstd as `dev-cache-<rustc version>-<Cargo.lock sha256 first 16>.tar.zst`, plus a `.sha256`. It uploads to a rolling prerelease `dev-cache` and keeps the newest 3 assets. Size budget 1.5 GB compressed (the GitHub limit is 2 GB per asset). Session start: `scripts/dev/warm_up.sh` computes the key, downloads the matching asset without a token (the repo is public), checks the sha256, extracts it into an empty `target/`, then starts the existing warm-up, which now compiles only hoocode crates. Any miss, size or checksum failure falls back to today's cold path and logs one line. Step 0: build, pack, extract in a fresh container, then `cargo build`; it must report only hoocode crates compiling. If cargo rebuilds the third-party units (fingerprints hold absolute paths or mtimes), stop and record why. Needs EN-29 first. The environment may need the GitHub release-asset download host allowed; check with `get_environment` when it is built. macOS (local dev) is out of scope: its paths differ and it keeps a warm `target/` |
+| EN-17 | Built 2026-12-03. Keep-or-revert check after 10 PR runs. sccache on the GitHub Actions cache in CI | S | None | `mozilla-actions/sccache-action`, `SCCACHE_GHA_ENABLED=true`, `RUSTC_WRAPPER=sccache` in clippy, test, test-macos, doc, the evals, tui-parity, fuzz and binaries. `CARGO_INCREMENTAL=0` already holds, which sccache needs. Keep `Swatinem/rust-cache` for `~/.cargo` only (`cache-targets: false`). Gain: a PR that touches 3 crates gets cache hits for the other 75, which rust-cache cannot give (it caches only third-party units, and only per job key). Watch the 10 GB per-repo cache limit; one key prefix per OS. Keep it only if the `test` job median drops by at least 25% over 10 runs and the hit rate (`sccache --show-stats`, printed at job end) is over 80% |
+| EN-18 | Blocked 2026-12-03: rmcp 3.11.0 depends on reqwest 0.13 with default features, and its default TLS is rustls with aws-lc-rs. Trigger: rmcp lets dependents turn reqwest defaults off (upstream issue to open). Drop aws-lc: ring as the one crypto provider | M | None | Today aws-lc-sys comes in through rustls (the reqwest 0.13 default, from rmcp) and jsonwebtoken (hoocode-ai-provider-google). Set ring everywhere: rustls `default-features = false` with `ring`; reqwest without its aws-lc default; jsonwebtoken `rust_crypto`; tokio-tungstenite and rustls-platform-verifier with ring. Read the feature names from the exact locked versions (rmcp 3.11.0, reqwest 0.12.28 and 0.13.5, jsonwebtoken 11.1.0), not from memory. If rmcp forces aws-lc, open an upstream issue and keep rmcp's reqwest on the smallest feature set until it is fixed. Done when `cargo tree -i aws-lc-sys` is empty and the firewall bans it. Gain: the 51 s build script and the C and cmake toolchain leave the critical path; the musl cross builds also get simpler |
+| EN-19 | Not taken 2026-12-03: reqwest 0.13 `rustls` trusts the OS store by default (rustls-platform-verifier). That would bypass the opt-in `--use-system-ca` and could fail on systems without CA files (static musl binary). Trigger: a decision on the default trust set. One HTTP stack: reqwest 0.13 only | S | After EN-18 | Move the 12 direct reqwest 0.12 users to 0.13, the version rmcp uses. The HTTP adapter crate in `scripts/ci/dep-firewall.json` is the only place that changes behaviour. Then work down `cargo tree --duplicates`: bump hoocode's own direct deps where upstream allows (rand, base64, sha2, getrandom). Do not fork or patch upstream crates for this |
+| EN-20 | Built 2026-12-03: 61 third-party deps in `[workspace.dependencies]`, feature graph unchanged. `[resolver] feature-unification` is unstable in cargo 1.100 (ignored without `-Z`); third-party rebuilds on a `-p` build dropped from 35 to 14. Trigger for the rest: cargo stabilises feature unification. One feature set: workspace dependencies and workspace feature unification | S | None | Move every third-party dependency to `[workspace.dependencies]` with its features stated once; crates use `dep.workspace = true`. Turn on cargo's workspace feature unification (`[resolver] feature-unification = "workspace"` in a new `.cargo/config.toml`) if cargo 1.100 has it stable; check the cargo book for that version first. If it is not stable, the workspace table alone narrows the drift. Gain: `cargo check -p`, `clippy -p` and `nextest run -p`, the agent loop's commands, reuse the units a workspace build made instead of rebuilding tokio, serde and friends with another feature set. This replaces cargo-hakari, which stays on Not doing |
+| EN-21 | Partly built 2026-12-03: `hoocode-agent-compaction` takes a `SimpleStreamFn` from the caller; the registry is a dev-dependency there. `hoocode-code-agent-session` still uses the registry (`services.rs` default stream fn, `auto_name.rs`, `session.rs` cleanup), so the longest chain is still 14. Next: inject those three from `hoocode-code-cli`. Lift the provider registry out of the agent layer | M | After EN-28 (baseline C) | `hoocode-agent-compaction` uses `hoocode-ai-registry` only for `complete_simple`, at two call sites (`src` lines 313 and 542). Take the completion function from the caller instead (a `complete` argument or a trait object built on `hoocode-ai-stream` types). Check every other path into the registry with `cargo tree -i hoocode-ai-registry -e normal`. After the move, the registry, the 7 provider crates and the OAuth crates sit beside the agent stack and meet it only in `hoocode-code-cli`. The longest chain drops from 14 to about 10 crates, providers compile in parallel with the agent layer, and a provider edit no longer rebuilds agent-session, permissions, subagents, the tui crates and their test binaries |
+| EN-22 | Needs a design (2026-12-03): tui-widgets also uses `live::tail` and `live::is_running` (the RunTail engine with its statics) and `SubagentInbox` records, which depend on `SubagentPool` and `TaskResult`. Choose: tui-app passes a snapshot into the widgets, or move the engine and inbox read model down. Take the TUI off the subagent engine | M | After EN-21 | `hoocode-code-tui-widgets` uses only `live::{settled_steps, run_for_tool_call, SettledStep}` and `inbox::subagent_inbox` from `hoocode-code-subagents`. Move these read-only views (data types and pure functions over the ledger) into the existing lower crate that owns the ledger records, or have `hoocode-code-tui-app` pass them in. No new crate. Then a change to subagents (393 touches in 90 days) no longer rebuilds tui-widgets, tui-selectors and their test binaries, and the subagent engine builds in parallel with the TUI. Done by a Haiku subagent (TUI rule) |
+| EN-23 | Built 2026-12-03: `hoocode_tui_components::editing`, `hoocode_code_cli::print`, `hoocode_ai_models::catalog`. 78 to 75 crates. Merge tiny crates into their one dependent | S | None | `hoocode-tui-editing` (303 lines, 1 dependent) into `hoocode-tui-components`; `hoocode-code-print` (297, 1) into `hoocode-code-cli`; `hoocode-ai-models-catalog` (24 lines, data only) into `hoocode-ai-models`. 78 to 75 crates, up to 6 fewer test binaries to link. Keep the public paths with a `pub mod` in the target crate. Same commit: `docs/maps/packages.md`, the firewall list, `[package.metadata.hoocode] publish`. Not merged: `hoocode-home` (11 dependents), `hoocode-tui-glyphs` (3, none main), `hoocode-ai-sse` (2) |
+| EN-24 | Built 2026-12-03 with `ci-ok`. Skip Rust jobs on docs-only changes | S | None | A first `changes` job diffs against the base. When only `docs/**`, `*.md` outside `crates/`, or `.github/ISSUE_TEMPLATE/**` changed, clippy, test, test-macos and doc are skipped. A final `ci-ok` job needs every job and passes when they passed or were skipped; branch protection requires only `ci-ok`. fmt, guards and test-layout still run (seconds). Design sessions are docs-only, so their PRs finish in under 30 s |
+| EN-25 | Build tests once, run them in parallel | S | After EN-17, only if `test` is still over 150 s | Step 0: split the `test` job time into compile and run (`nextest run --no-run`, then the run). If run time is over 90 s: one `build-tests` job runs `cargo nextest archive --workspace --archive-file nextest.tar.zst` and uploads it; two `test` jobs download it and run `--partition hash:1/2` and `hash:2/2` with no compile. If compile dominates, stop: EN-17 and P3 are the fix |
+| EN-26 | Built 2026-12-03: `push: main` removed. The user turns on branch protection for `main` requiring `ci-ok`. CI on `main` only when the PR result does not cover it | S | User decides (recommend yes) | Today every push to `main` re-runs all of CI on code the PR just passed. Proposed: require pull request branches to be up to date before merging, drop the `push: main` trigger, and keep the nightly run (04:17 UTC) on `main`. `release.yml` still calls CI as its gate when asked. Risk: two PRs merged the same day are tested together only by the nightly run; the up-to-date rule makes that rare |
+| EN-27 | Built 2026-12-03. The per-target non-release artifact is now named `hoocode-<triple>`. Release: one macOS leg per arch | S | Next edit to `binaries.yml` | The apple-darwin leg builds both arches one after the other on one runner (788 s, the longest release job). Split it into two matrix legs that run in parallel, `aarch64-apple-darwin` and `x86_64-apple-darwin`, both on `macos-latest` (arm64; x86_64 as a cross target). The lipo or packaging step, if any, moves to the checksums job. With EN-17, the release legs also reuse compiled units across releases |
+| EN-28 | Done 2026-12-03: numbers A, B and C in the plan table. Baselines for numbers A, B and C | S | None (first step of P0) | A: a fresh cloud session, time from start to the first `cargo nextest run -p hoocode-ai-types` passing. B: median wall time of the last 10 PR runs of `ci.yml`. C: touch `hoocode-agent-types/src/lib.rs` (21 dependents), then time `cargo nextest run -p hoocode-code-subagents --no-run`; also `hoocode-ai-types` (35 dependents). Record the numbers with the date in the baseline table above |
+| EN-29 | Built 2026-12-03: first SessionStart hook. Container toolchain at session start | S | None (part of P0) | The 1.100.0 toolchain came without a working cargo on 2026-12-03, so the warm-up failed and every cargo command needed `+stable`. Add `scripts/dev/ensure_toolchain.sh` to the SessionStart hook before the warm-up: if `cargo -V` fails, run the reinstall from `docs/backlog.md`. Exit 0 on failure, like `ensure_nextest.sh`. Better still, put the toolchain install in the cloud environment's setup script, so the container starts with it |
+| EN-30 | Fewer test binaries to link | M | After EN-5, only if linking is over 30% of an incremental `nextest --no-run` | Each crate can have two test binaries: the lib unit tests and `tests/it`. Options in order: mold on Linux (EN-5); fold `tests/it` of very small crates into unit tests; `test = false` on crates whose lib has no unit tests, so no empty binary is linked. Measure each; keep only what moves number C |
 
 ### Not doing
 
 - Copying code, schemas or generated types from non-MIT projects.
 - `anyhow` or `thiserror`.
-- sccache, until there is a remote bucket and its credentials are set as environment secrets.
+- A remote sccache bucket for dev machines, until there is a bucket and its credentials are set as environment secrets. CI uses sccache on the GitHub Actions cache (EN-17); cloud sessions use the `dev-cache` download (EN-16).
+- Publishing hoocode crates to crates.io or a private registry to speed up builds: cargo compiles downloaded source again. Compiled output is shared instead (EN-16, EN-17).
+- A cargo feature that builds without wasmtime. The caches pay its cost.
+- A crypto provider other than ring once EN-18 lands.
 - cargo-hakari (no measured thrash), bacon in the agent loop (it contends for the build lock), rust-analyzer in `rust-toolchain.toml`, the Cranelift backend, nightly `-Z threads`, a `CARGO_BUILD_JOBS` cap (until OOM during linking).
 - wasmtime outside its owner crate.
 - More crate splits for build speed.

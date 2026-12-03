@@ -1,11 +1,13 @@
 //! LLM model registry for hoocode AI.
 //!
-//! The catalog itself is data in `hoocode-ai-models-catalog`; this crate keeps the
+//! The catalog itself is data in the `catalog` module (`data/`); this crate keeps the
 //! lookup logic. Providers and each provider's models keep the catalog's order
 //! (`getProviders()` / `getModels()` iterate insertion order).
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
+
+pub mod catalog;
 
 pub use hoocode_ai_types::Model;
 
@@ -18,7 +20,7 @@ struct Registry {
 fn registry() -> &'static Registry {
     static REGISTRY: OnceLock<Registry> = OnceLock::new();
     REGISTRY.get_or_init(|| {
-        let models: Vec<Model> = serde_json::from_str(hoocode_ai_models_catalog::MODELS_JSON)
+        let models: Vec<Model> = serde_json::from_str(crate::catalog::MODELS_JSON)
             .expect("the embedded model catalog matches the Model shape");
         build_registry(models)
     })

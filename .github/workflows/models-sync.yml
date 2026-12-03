@@ -1,7 +1,7 @@
 name: Models sync
 
 # Weekly refresh of the model catalog from models.dev (crates/hoocode-models-sync).
-# The tool rewrites crates/hoocode-ai-models-catalog/data/models.json; this
+# The tool rewrites crates/hoocode-ai-models/data/models.json; this
 # workflow opens a PR with that change and the report as its body. Nothing is
 # merged or pushed to main by the bot.
 
@@ -26,13 +26,19 @@ env:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
     steps:
       - uses: actions/checkout@v7
+      - uses: mozilla-actions/sccache-action@v0.0.9
       - name: Toolchain (rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: models-sync
+          cache-targets: false
       - name: Sync models.dev into the catalog
         # The report goes to RUNNER_TEMP, not the repo, so it is not committed.
         run: |
@@ -53,5 +59,7 @@ jobs:
           body-path: ${{ runner.temp }}/report.md
           commit-message: "chore(models): sync catalog from models.dev"
           # Only the catalog file: the tool writes nothing else.
-          add-paths: crates/hoocode-ai-models-catalog/data/models.json
+          add-paths: crates/hoocode-ai-models/data/models.json
           delete-branch: true
+      - run: sccache --show-stats
+        if: always()

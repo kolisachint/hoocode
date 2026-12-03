@@ -18,40 +18,26 @@ doctest = false
 [dependencies]
 hoocode-runtime = { workspace = true }
 # Only this crate depends on rmcp (migration/dep-firewall.json).
-rmcp = { version = "3.5.1", default-features = false, features = [
-    "client",
-    "auth",
-    "reqwest",
-    "transport-async-rw",
-    "transport-streamable-http-client-reqwest",
-] }
+rmcp = { workspace = true }
 # The client only uses the rmcp transports it needs: stdio is built here (see
 # stdio.rs) on the async read/write transport, so child-process support is not enabled.
-tokio = { version = "1", features = ["sync", "time", "process", "net", "io-util"] }
-tokio-util = { version = "0.7", default-features = false }
-serde_json = "1"
-http = "1"
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+serde_json = { workspace = true }
+http = { workspace = true }
 # Must match the reqwest rmcp uses (its error type is named in client.rs).
 reqwest = { version = "0.13", default-features = false }
-async-trait = "0.1"
+async-trait = { workspace = true }
 
 [dev-dependencies]
 # echo_helper.rs (the tier C echo fixture example) polls its parent with kill(pid, 0).
-libc = "0.2"
-rmcp = { version = "3.5.1", default-features = false, features = [
-    "client",
-    "server",
-    "elicitation",
-    "transport-io",
-    "transport-child-process",
-    "transport-streamable-http-server",
-    "transport-streamable-http-client-reqwest",
-] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-std", "sync", "time", "process"] }
-hyper = { version = "1", features = ["server", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio", "service"] }
-http-body-util = "0.1"
-bytes = "1"
-url = "2"
-sha2 = "0.11"
-base64 = "0.23"
+libc = { workspace = true }
+rmcp = { workspace = true, features = ["server", "elicitation", "transport-io", "transport-child-process", "transport-streamable-http-server"] }
+tokio = { workspace = true }
+hyper = { workspace = true, features = ["server"] }
+hyper-util = { workspace = true, features = ["service"] }
+http-body-util = { workspace = true }
+bytes = { workspace = true }
+url = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }

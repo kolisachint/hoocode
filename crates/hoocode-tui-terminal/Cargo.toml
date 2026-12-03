@@ -17,16 +17,16 @@ publish = true
 doctest = false
 
 [dependencies]
-crossterm = "0.29"
+crossterm = { workspace = true }
 hoocode-runtime = { workspace = true }
 hoocode-tui-util = { workspace = true }
 hoocode-tui-keys = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_System_Console"] }
+windows-sys = { workspace = true }
 
 # Byte-index slices of text are a panic risk on multi-byte input (see docs/design/reliability.md, 1.5).
 [lints.clippy]

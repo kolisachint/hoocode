@@ -22,16 +22,16 @@ hoocode-code-paths = { workspace = true }
 hoocode-code-plugins = { workspace = true }
 hoocode-runtime = { workspace = true }
 # CSPRNG for agent tokens (rand::fill) and sha256 of downloads.
-rand = "0.10"
+rand = { workspace = true }
 # 0.12 to match hoocode-ai-util: the download client comes from its
 # proxy/CA-aware http_client_builder().
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
-serde_json = "1"
-sha2 = "0.11"
-tokio = { version = "1", features = ["fs", "process", "sync", "time"] }
+reqwest = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
 # CancellationToken for cancellable tier C calls (mirrors hoocode-agent-mcp).
-tokio-util = { version = "0.7", default-features = false }
+tokio-util = { workspace = true }
 
 [dev-dependencies]
-tempfile = "3"
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread"] }
+tempfile = { workspace = true }
+tokio = { workspace = true }

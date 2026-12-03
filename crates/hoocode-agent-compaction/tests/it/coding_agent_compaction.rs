@@ -642,7 +642,7 @@ async fn compaction_sends_the_opencode_go_session_header() {
     let options = SummarizeOptions {
         api_key: Some("sk-test".into()),
         session_id: Some("go-session-456".into()),
-        ..Default::default()
+        ..summarize_options()
     };
     let result = compact(&preparation, &model, None, &options).await.unwrap();
     assert_eq!(result.summary, "summary");
@@ -710,7 +710,7 @@ async fn compaction_omits_the_header_without_a_session_id() {
     };
     let options = SummarizeOptions {
         api_key: Some("sk-test".into()),
-        ..Default::default()
+        ..summarize_options()
     };
     let result = compact(&preparation, &model, None, &options).await.unwrap();
     assert_eq!(result.summary, "summary");
@@ -726,6 +726,18 @@ async fn compaction_omits_the_header_without_a_session_id() {
 
 /// The model and options for the live run; panics, naming the variable, when
 /// the token is not set (a run with `--ignored` must not pass untested).
+/// The provider registry's `streamSimple`, as the session passes it.
+fn summarize_options() -> SummarizeOptions {
+    SummarizeOptions {
+        api_key: None,
+        headers: None,
+        session_id: None,
+        signal: None,
+        thinking_level: None,
+        stream_fn: std::sync::Arc::new(hoocode_ai_registry::stream_simple),
+    }
+}
+
 fn live_options() -> (hoocode_ai_types::Model, SummarizeOptions) {
     let token = std::env::var("ANTHROPIC_OAUTH_TOKEN")
         .ok()
@@ -740,7 +752,7 @@ fn live_options() -> (hoocode_ai_types::Model, SummarizeOptions) {
         model,
         SummarizeOptions {
             api_key: Some(token),
-            ..Default::default()
+            ..summarize_options()
         },
     )
 }

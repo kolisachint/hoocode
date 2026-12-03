@@ -6,6 +6,7 @@
 mod autocomplete;
 mod box_component;
 mod color;
+pub mod editing;
 mod editor;
 mod frame;
 mod image;

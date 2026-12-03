@@ -22,8 +22,8 @@ hoocode-code-cli = { workspace = true }
 [dev-dependencies]
 hoocode-code-plugins = { workspace = true }
 hoocode-code-session = { workspace = true }
-insta = "1"
-regex = "1"
-serde = "1"
-serde_json = { version = "1", features = ["preserve_order"] }
-tempfile = "3"
+insta = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }

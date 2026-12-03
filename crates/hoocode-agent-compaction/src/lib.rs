@@ -22,5 +22,5 @@ pub use compaction::{
 };
 pub use utils::{
     compute_file_lists, create_file_ops, extract_file_ops_from_message, format_file_operations,
-    serialize_conversation, FileOperations, SUMMARIZATION_SYSTEM_PROMPT,
+    serialize_conversation, FileOperations, SimpleStreamFn, SUMMARIZATION_SYSTEM_PROMPT,
 };

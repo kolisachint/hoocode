@@ -299,7 +299,7 @@ A quit (Ctrl+D, Ctrl+C twice, `/quit`, or a fatal session error) with shell jobs
 | Syntax highlighting (highlight.js 10.7.3 grammars) | `tui-highlight` |
 | Images (Kitty, iTerm2) | `tui-images` |
 | ANSI-aware width, wrap, truncate | `tui-util` |
-| Kill ring, undo | `tui-editing` |
+| Kill ring, undo | `tui-components` (`editing`) |
 | Fuzzy match | `tui-fuzzy` |
 | Themes (built-in and JSON), colours | `code-tui-theme`. Colour roles and rules: `crates/hoocode-code-tui-theme/color-semantics.json` (checked by `tests/it/color_semantics.rs`) |
 

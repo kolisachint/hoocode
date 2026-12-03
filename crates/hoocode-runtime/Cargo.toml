@@ -17,10 +17,10 @@ publish = false
 doctest = false
 
 [dependencies]
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time"] }
-libc = "0.2"
-memory-stats = "1"
-thread-priority = "3"
+tokio = { workspace = true }
+libc = { workspace = true }
+memory-stats = { workspace = true }
+thread-priority = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-signal-hook = "0.4"
+signal-hook = { workspace = true }

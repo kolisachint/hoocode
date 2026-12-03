@@ -17,8 +17,8 @@ publish = false
 doctest = false
 
 [dependencies]
-eventsource-stream = "0.2"
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
+eventsource-stream = { workspace = true }
+futures-util = { workspace = true }
 
 [dev-dependencies]
-futures-executor = "0.3"
+futures-executor = { workspace = true }

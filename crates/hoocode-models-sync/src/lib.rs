@@ -1,6 +1,6 @@
 //! Maps models.dev (`https://models.dev/api.json`) onto hoocode's model catalog.
 //!
-//! The committed `crates/hoocode-ai-models-catalog/data/models.json` is the
+//! The committed `crates/hoocode-ai-models/data/models.json` is the
 //! baseline, and the output keeps its shape and order:
 //!
 //! - An entry hoocode already has keeps what models.dev cannot tell us (`api`,

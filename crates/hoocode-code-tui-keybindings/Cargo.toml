@@ -21,13 +21,13 @@ hoocode-code-paths = { workspace = true }
 hoocode-code-tui-theme = { workspace = true }
 hoocode-tui-keys = { workspace = true }
 hoocode-tui-render = { workspace = true }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 hoocode-tui-render = { workspace = true, features = ["golden"] }
 hoocode-tui-util = { workspace = true }
-regex = "1"
-tempfile = "3"
+regex = { workspace = true }
+tempfile = { workspace = true }
 
 # Byte-index slices of text are a panic risk on multi-byte input (see docs/design/reliability.md, 1.5).
 [lints.clippy]

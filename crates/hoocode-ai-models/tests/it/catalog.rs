@@ -8,6 +8,15 @@ use hoocode_ai_types::{
 };
 use serde_json::json;
 
+#[test]
+fn catalog_files_are_json_arrays() {
+    use hoocode_ai_models::catalog::{IMAGE_MODELS_JSON, MODELS_JSON};
+    for data in [MODELS_JSON, IMAGE_MODELS_JSON] {
+        assert!(data.trim_start().starts_with('['));
+        assert!(data.trim_end().ends_with(']'));
+    }
+}
+
 fn model(provider: &str, id: &str) -> &'static Model {
     get_model(provider, id).unwrap_or_else(|| panic!("{provider}/{id} is in the catalog"))
 }

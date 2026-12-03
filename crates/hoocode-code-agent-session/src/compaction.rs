@@ -4,6 +4,8 @@
 //! The `session_before_compact` / `session_compact` extension hooks come with
 //! the extension runtime (12.3).
 
+use std::sync::Arc;
+
 use hoocode_agent_compaction::{
     compact, prepare_compaction, should_compact, CompactionPreparation, CompactionResult,
     CompactionSettings, SummarizeOptions,
@@ -144,6 +146,8 @@ impl AgentSession {
         mission_range: Option<(usize, usize)>,
     ) -> Result<Applied, String> {
         let options = SummarizeOptions {
+            // The provider registry's `streamSimple`, as summaries always used.
+            stream_fn: Arc::new(hoocode_ai_registry::stream_simple),
             api_key: Some(api_key),
             headers,
             // OpenCode Go routes on x-opencode-session, which the summary

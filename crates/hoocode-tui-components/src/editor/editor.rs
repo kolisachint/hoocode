@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::time::{Duration, Instant};
 
-use hoocode_tui_editing::{KillPushOptions, KillRing, UndoStack};
+use crate::editing::{KillPushOptions, KillRing, UndoStack};
 use hoocode_tui_keys::{decode_printable_key, get_keybindings, matches_key, KeybindingsManager};
 use hoocode_tui_render::{Component, CURSOR_MARKER};
 use hoocode_tui_util::js_regex::{is_js_space, js_trim};

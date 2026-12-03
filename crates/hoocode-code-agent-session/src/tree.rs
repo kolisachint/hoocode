@@ -2,6 +2,8 @@
 //! session tree in the same session file (unlike fork), optionally
 //! summarizing the abandoned branch at the new position.
 
+use std::sync::Arc;
+
 use hoocode_agent_compaction::{
     collect_entries_for_branch_summary, generate_branch_summary, BranchEntrySource,
     GenerateBranchSummaryOptions,
@@ -158,6 +160,8 @@ impl AgentSession {
             let reserve_tokens = self.settings().branch_summary_settings().reserve_tokens;
             let options = GenerateBranchSummaryOptions {
                 model,
+                // The provider registry's `streamSimple`, as summaries always used.
+                stream_fn: Arc::new(hoocode_ai_registry::stream_simple),
                 api_key: Some(api_key),
                 headers,
                 // OpenCode Go routes on x-opencode-session, which the branch
