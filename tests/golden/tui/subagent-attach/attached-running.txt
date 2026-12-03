@@ -25,6 +25,6 @@
 
 
 
-«bg=#1e1e2a;fg=#e5e5e7»   «bg=#1e1e2a;fg=#5cc8bb»◉«bg=#1e1e2a;fg=#e5e5e7» «bg=#1e1e2a;fg=#4ec9b0»general-purpose«bg=#1e1e2a;fg=#e5e5e7»  Compute a product  «bg=#1e1e2a;fg=#989898»<DUR> · mock-model · 4h00m left
-«fg=#989898»▸ READ-ONLY · this agent's own log · Escape back to the session
-«» «fg=#5cc8bb»◉«fg=#989898» working · <DUR> · esc stop«<masked: session name>»  <session> · mock-model                                                 
+«bg=#303043;fg=#e5e5e7»   «bg=#303043;fg=#5cc8bb»◉«bg=#303043;fg=#e5e5e7» «bg=#303043;fg=#4ec9b0»general-purpose«bg=#303043;fg=#e5e5e7»  Compute a product  «bg=#303043;fg=#a7a7a7»<DUR> · mock-model · 4h00m left
+«fg=#a7a7a7»▸ READ-ONLY · this agent's own log · Escape back to the session
+«» «fg=#5cc8bb»◉«fg=#a7a7a7» working · <DUR> · esc stop«<masked: session name>»  <session> · mock-model                                                 

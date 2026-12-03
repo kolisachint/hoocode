@@ -19,22 +19,22 @@
 
 
 
-«fg=#989898» Resources«» «fg=#989898»▸
+«fg=#a7a7a7» Resources«» «fg=#a7a7a7»▸
 
-«bg=#2a2a36;fg=#5cc8bb» › «bg=#2a2a36;fg=#e5e5e7»edit the app«bg=#2a2a36»                                                                                    
+«bg=#393949;fg=#5cc8bb» › «bg=#393949;fg=#e5e5e7»edit the app«bg=#393949»                                                                                    
 
-«» «fg=#b5bd68»●«» «bold;fg=#e5e5e7»Edit«» «fg=#e5e5e7»src/app.ts«»  «fg=#989898»+2 −2 ▸
-«»    «fg=#989898» 1 export function greet(name: string): string {
-«»    «fg=#d58181»-«fg=#989898»2    return `hello ${name}`;
-«»    «fg=#b5bd68»+«fg=#989898»2    return `Hello, ${name}!`;
-«»    «fg=#989898» 3 }
-«»    «fg=#989898» 4 
-«»    «fg=#989898»… 3 more lines
+«» «fg=#b5bd68»●«» «bold;fg=#e5e5e7»Edit«» «fg=#e5e5e7»src/app.ts«»  «fg=#a7a7a7»+2 −2 ▸
+«»    «fg=#a7a7a7» 1 export function greet(name: string): string {
+«»    «fg=#dc9494»-«fg=#a7a7a7»2    return `hello ${name}`;
+«»    «fg=#b5bd68»+«fg=#a7a7a7»2    return `Hello, ${name}!`;
+«»    «fg=#a7a7a7» 3 }
+«»    «fg=#a7a7a7» 4 
+«»    «fg=#a7a7a7»… 3 more lines
 
 «» Editing.
 
-«» «fg=#b5bd68»●«» «bold;fg=#e5e5e7»Write«» «fg=#e5e5e7»tools/util.py«»  «fg=#989898»+12 ▸
+«» «fg=#b5bd68»●«» «bold;fg=#e5e5e7»Write«» «fg=#e5e5e7»tools/util.py«»  «fg=#a7a7a7»+12 ▸
 
 «» Edited src/app.ts and wrote tools/util.py.
-«bg=#2a2a36;fg=#e5e5e7» «bg=#2a2a36;fg=#5cc8bb»›«bg=#2a2a36» «bg=#2a2a36;inverse» 
-«» «fg=#b5bd68»●«fg=#989898» done · <DUR> · 240 tokens«<masked: session name>»  <session> · mock-model                                                
+«bg=#393949;fg=#e5e5e7» «bg=#393949;fg=#5cc8bb»›«bg=#393949» «bg=#393949;inverse» 
+«» «fg=#b5bd68»●«fg=#a7a7a7» done · <DUR> · 240 tokens«<masked: session name>»  <session> · mock-model                                                
