@@ -9,6 +9,13 @@ name: dev-cache
 # rolling prerelease `dev-cache`. Sessions download the asset at start
 # (scripts/dev/dev_cache.sh fetch) and rebuild only crates changed since that
 # commit.
+#
+# Two hosts. `pack` builds for cloud sessions (Linux, CARGO_HOME /root/.cargo).
+# `pack-macos` builds for the user's Mac and runs only when the repository
+# variable DEV_CACHE_MAC_CARGO_HOME is set to that Mac's CARGO_HOME (for
+# example /Users/<name>/.cargo): cargo's fingerprints hold the absolute
+# registry path, so a cache only hits under the CARGO_HOME it was built with.
+# The two jobs publish independently.
 
 on:
   schedule:
@@ -83,49 +90,49 @@ jobs:
         run: |
           mkdir -p dist
           scripts/dev/dev_cache.sh pack dist/
-          scripts/dev/dev_cache.sh key > dist/key.txt
-          git rev-parse HEAD > dist/commit.txt
 
       - name: Publish to the dev-cache prerelease
         working-directory: /home/user/hoocode
+        run: scripts/dev/dev_cache.sh publish dist/
+
+  pack-macos:
+    name: Build and publish the dev cache (macOS)
+    if: vars.DEV_CACHE_MAC_CARGO_HOME != ''
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CARGO_TERM_COLOR: never
+      CARGO_HOME: ${{ vars.DEV_CACHE_MAC_CARGO_HOME }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # The repo path does not matter (measured), CARGO_HOME does: give the
+      # runner user the Mac's CARGO_HOME path. rustup's proxies stay in the
+      # runner's ~/.cargo/bin, which is on PATH.
+      - name: Set up CARGO_HOME like the Mac
         run: |
-          set -euo pipefail
-          tag=dev-cache
-          repo="$GITHUB_REPOSITORY"
-          key="$(cat dist/key.txt)"
-          commit="$(cat dist/commit.txt)"
+          sudo mkdir -p "$CARGO_HOME/bin"
+          sudo chown -R "$USER" "$CARGO_HOME"
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
 
-          if ! gh api "repos/$repo/releases/tags/$tag" >/dev/null 2>&1; then
-            gh api -X POST "repos/$repo/releases" \
-              -f tag_name="$tag" \
-              -f target_commitish=main \
-              -f name="$tag" \
-              -f body='Prebuilt dev dependency cache. Not a release.' \
-              -F prerelease=true
-          fi
-          rel_id="$(gh api "repos/$repo/releases/tags/$tag" --jq .id)"
+      - name: Install the pinned toolchain
+        run: cargo --version && rustc -vV
 
-          for f in dist/"$key".tar.*; do
-            name="$(basename "$f")"
-            # Replace an asset of the same name (a re-run for the same key).
-            for id in $(gh api --paginate "repos/$repo/releases/$rel_id/assets" \
-                --jq ".[] | select(.name == \"$name\") | .id"); do
-              gh api -X DELETE "repos/$repo/releases/assets/$id"
-            done
-            gh api -X POST \
-              -H "Content-Type: application/octet-stream" \
-              "https://uploads.github.com/repos/$repo/releases/$rel_id/assets?name=$name" \
-              --input "dist/$name" >/dev/null
-          done
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
 
-          # Keep the newest 12 assets (3 keys x zst, gz and their sums); delete the rest.
-          gh api --paginate "repos/$repo/releases/$rel_id/assets" \
-            --jq '.[] | [.created_at, .id] | @tsv' \
-            | sort -r | tail -n +13 | cut -f2 \
-            | while read -r id; do
-                gh api -X DELETE "repos/$repo/releases/assets/$id"
-              done
+      - name: Build test units
+        run: cargo nextest run --workspace --locked --no-run
 
-          gh api -X PATCH "repos/$repo/releases/$rel_id" \
-            -f body="Prebuilt dev cache. Not a release. Latest: $key built from $commit."
-          echo "published $key from $commit"
+      - name: Build clippy units
+        run: cargo clippy --workspace --all-targets --locked
+
+      - name: Pack the dev cache
+        run: |
+          mkdir -p dist
+          scripts/dev/dev_cache.sh pack dist/
+
+      - name: Publish to the dev-cache prerelease
+        run: scripts/dev/dev_cache.sh publish dist/

@@ -6,7 +6,14 @@
 # build/<package>/<hash>/{fingerprint,out}), and deps/ and .fingerprint/ where an
 # older cargo made them; plus dev-cache.commit (the commit it
 # was built from). It is a GitHub prerelease asset (`dev-cache`), unpacked at
-# cloud session start. Keyed by rustc version and Cargo.lock.
+# session start. Keyed by host, rustc version, CARGO_HOME and Cargo.lock.
+#
+# Hosts: x86_64-unknown-linux-gnu (cloud sessions) and aarch64-apple-darwin
+# (the user's Mac). Cargo's fingerprints hold the absolute path of registry
+# sources, so a cache only hits under the same CARGO_HOME it was built with
+# (measured 2026-12-03: another CARGO_HOME rebuilt every unit; another repo
+# path or RUSTUP_HOME rebuilt none). That is why CARGO_HOME is in the key.
+# The script runs on bash 3.2 and BSD tools (macOS) as well as GNU.
 #
 # Fetch (EN-31): after a fresh unpack, the mtimes of the checkout are set so that
 # only crates whose files changed since dev-cache.commit are rebuilt. Unchanged
@@ -15,13 +22,19 @@
 # by mtime.
 #
 # Subcommands:
-#   key                      print dev-cache-<rustc version>-<Cargo.lock sha256, 16 hex>
+#   key                      print dev-cache-<host>-<rustc version>-<CARGO_HOME sha256,
+#                            8 hex>-<Cargo.lock sha256, 16 hex>
+#   publish <outdir>         upload <outdir>/<key>.tar.* to the `dev-cache` prerelease
+#                            (CI; needs gh and GH_TOKEN), keep this host's newest 3
+#                            keys, and set this host's line in the release notes
 #   pack <outdir>            write <outdir>/<key>.tar.gz and, when zstd is installed,
 #                            <key>.tar.zst, each with a .sha256, from the target dir.
 #                            The gzip copy serves sessions without zstd
 #   unpack <file> <target>   verify the sha256 next to <file>, then extract into <target>
-#   fetch                    session start: downloads and extracts in one stream, then
-#                            checks the sha256, then sets mtimes (EN-31). Always exits 0.
+#   fetch                    session start, only when the target holds no units:
+#                            downloads and extracts in one stream (zstd if installed and
+#                            published, else gzip), checks the sha256, then sets mtimes
+#                            (EN-31). Always exits 0.
 #   mtimes                   run the fetch mtime step on the target dir (testing)
 #
 # Env: CARGO_TARGET_DIR (default <repo>/target), HOOCODE_DEVCACHE=0 disables fetch,
@@ -43,9 +56,30 @@ target_dir() {
   printf '%s\n' "$t"
 }
 
+# Portable helpers: GNU coreutils on Linux, BSD tools on macOS.
+sha256_stdin() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1
+}
+sha256_line() { # "<hash>  <name>" for file $1 in the current dir, like sha256sum
+  printf '%s  %s\n' "$(sha256_stdin <"$1")" "$1"
+}
+file_size() { wc -c <"$1" | tr -d ' '; }
+file_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
+
+host_triple() { (cd "$REPO" && rustc -vV) | sed -n 's/^host: //p'; }
+
+cargo_home() {
+  local h="${CARGO_HOME:-$HOME/.cargo}"
+  case $h in /*) ;; *) h="$PWD/$h" ;; esac
+  printf '%s\n' "${h%/}"
+}
+
 key() {
-  local rustc_ver lock_hash
+  local rustc_ver lock_hash host home_hash
   rustc_ver="$(cd "$REPO" && rustc -V | awk '{print $2}')"
+  host="$(host_triple)"
+  [[ -n "$rustc_ver" && -n "$host" ]] || return 1
+  home_hash="$(printf '%s' "$(cargo_home)" | sha256_stdin | cut -c1-8)"
   # Hash only third-party entries (those with a `source`): a release bumps
   # the workspace versions in Cargo.lock, which must not change the key.
   lock_hash="$(awk '
@@ -53,8 +87,8 @@ key() {
     { blk = blk $0 "\n" }
     /^source = / { ext = 1 }
     END { if (blk != "" && ext) printf "%s", blk }
-  ' "$REPO/Cargo.lock" | sha256sum | cut -c1-16)"
-  printf 'dev-cache-%s-%s\n' "$rustc_ver" "$lock_hash"
+  ' "$REPO/Cargo.lock" | sha256_stdin | cut -c1-16)"
+  printf 'dev-cache-%s-%s-%s-%s\n' "$host" "$rustc_ver" "$home_hash" "$lock_hash"
 }
 
 # True when the target already holds compiled units (either cargo layout).
@@ -85,7 +119,8 @@ cmd_pack() {
   printf '%s\n' "$sha" >"$tgt/dev-cache.commit"
   mkdir -p "$outdir"
   tarball="$outdir/$k.tar"
-  tar -C "$tgt" -cf "$tarball" "${members[@]}" .rustc_info.json dev-cache.commit
+  # COPYFILE_DISABLE: macOS tar would add ._ AppleDouble files.
+  COPYFILE_DISABLE=1 tar -C "$tgt" -cf "$tarball" "${members[@]}" .rustc_info.json dev-cache.commit
   # The stamp marks a fetched target (prune_target.sh reads it): not this one.
   rm -f "$tgt/dev-cache.commit"
   gz="gzip"
@@ -104,12 +139,12 @@ cmd_pack() {
   rm -f "$tarball"
   # GitHub's asset limit is 2 GiB; fail well below it.
   for f in "${written[@]}"; do
-    size_bytes="$(stat -c %s "$f")"
+    size_bytes="$(file_size "$f")"
     ((size_bytes <= max_bytes)) || die "$f is $size_bytes bytes, over the 1.8 GiB budget: split into two assets (third-party, hoocode) or drop the clippy units"
   done
-  (cd "$outdir" && sha256sum "$k.tar.gz" >"$k.tar.gz.sha256")
+  (cd "$outdir" && sha256_line "$k.tar.gz" >"$k.tar.gz.sha256")
   if [[ -n "$out" ]]; then
-    (cd "$outdir" && sha256sum "$k.tar.zst" >"$k.tar.zst.sha256")
+    (cd "$outdir" && sha256_line "$k.tar.zst" >"$k.tar.zst.sha256")
   fi
   local sizes="$(du -h "$outdir/$k.tar.gz" | cut -f1) gzip"
   if [[ -n "$out" ]]; then
@@ -124,7 +159,8 @@ unpack_file() {
   dir="$(cd "$(dirname "$file")" && pwd)" || return 1
   base="$(basename "$file")"
   [[ -f "$dir/$base.sha256" ]] || { echo "dev_cache: missing $dir/$base.sha256" >&2; return 1; }
-  (cd "$dir" && sha256sum -c --status "$base.sha256") || { echo "dev_cache: sha256 mismatch for $file" >&2; return 1; }
+  [[ "$(awk 'NR == 1 { print $1; exit }' "$dir/$base.sha256")" == "$(sha256_stdin <"$dir/$base")" ]] ||
+    { echo "dev_cache: sha256 mismatch for $file" >&2; return 1; }
   mkdir -p "$dest" || return 1
   case "$base" in
     *.tar.zst) zstd -q -d -c "$file" | tar -C "$dest" -xf - ;;
@@ -170,12 +206,12 @@ fetch_asset() {
   rm -f "$tmp/got" "$tmp/bytes"
   if [[ "$name" == *.tar.zst ]]; then
     curl -fsSL --retry 2 --max-time 600 "$RELEASE_URL/$name" |
-      tee >(sha256sum | cut -d' ' -f1 >"$tmp/got") >(wc -c >"$tmp/bytes") |
+      tee >(sha256_stdin >"$tmp/got") >(wc -c | tr -d ' ' >"$tmp/bytes") |
       zstd -q -d -c | tar -C "$tgt" -xf -
     st=("${PIPESTATUS[@]}")
   else
     curl -fsSL --retry 2 --max-time 600 "$RELEASE_URL/$name" |
-      tee >(sha256sum | cut -d' ' -f1 >"$tmp/got") >(wc -c >"$tmp/bytes") |
+      tee >(sha256_stdin >"$tmp/got") >(wc -c | tr -d ' ' >"$tmp/bytes") |
       tar -C "$tgt" -xzf -
     st=("${PIPESTATUS[@]}")
   fi
@@ -297,7 +333,7 @@ set_mtimes() {
   local tgt="$1" key="$2" extra="${3:-}" sha="" avail=0 n="" s7="unknown" packed=0
   if [[ -s "$tgt/dev-cache.commit" ]]; then
     sha="$(tr -d '[:space:]' <"$tgt/dev-cache.commit")"
-    packed="$(stat -c %Y "$tgt/dev-cache.commit" 2>/dev/null || echo 0)"
+    packed="$(file_mtime "$tgt/dev-cache.commit")"
   fi
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || sha=""
   if [[ -n "$sha" ]]; then
@@ -333,9 +369,10 @@ cmd_fetch() {
     echo "dev_cache: miss (no rustc), building from source"
     return 0
   fi
-  # zstd is smaller and faster to unpack; gzip is always there.
-  name="$k.tar.gz"
-  command -v zstd >/dev/null 2>&1 && name="$k.tar.zst"
+  # zstd is smaller and faster to unpack; gzip is always published, zstd only
+  # where the builder has it, so gzip is the fallback.
+  local -a names=("$k.tar.gz")
+  command -v zstd >/dev/null 2>&1 && names=("$k.tar.zst" "$k.tar.gz")
   if ! tmp="$(mktemp -d 2>/dev/null)"; then
     echo "dev_cache: miss $k (no temp dir), building from source"
     return 0
@@ -344,9 +381,16 @@ cmd_fetch() {
   # Hold cargo's build and artifact locks while the target is being filled, so
   # a cargo command started meanwhile waits ("Blocking waiting for file lock").
   mkdir -p "$tgt/debug" 2>/dev/null || true
-  if command -v flock >/dev/null 2>&1; then
-    exec 7>"$tgt/debug/.cargo-build-lock" 8>"$tgt/debug/.cargo-lock" &&
+  # macOS has no flock(1): python3 takes the same flock(2) lock on the inherited
+  # fd, and the lock stays held by this shell's open fd after python exits.
+  if exec 7>"$tgt/debug/.cargo-build-lock" 8>"$tgt/debug/.cargo-lock"; then
+    if command -v flock >/dev/null 2>&1; then
       flock -x 7 && flock -x 8 || true
+    else
+      python3 -I -c 'import fcntl, sys
+for fd in sys.argv[1:]:
+    fcntl.flock(int(fd), fcntl.LOCK_EX)' 7 8 2>/dev/null || true
+    fi
   fi
   # A build that held the locks first may have filled the target: keep it.
   if has_units "$tgt"; then
@@ -354,15 +398,18 @@ cmd_fetch() {
     rm -rf "$tmp"
     return 0
   fi
-  if fetch_asset "$name" "$tmp" "$tgt" 2>/dev/null; then
+  local got=""
+  for name in "${names[@]}"; do
+    if fetch_asset "$name" "$tmp" "$tgt" 2>/dev/null; then
+      got="$name"
+      break
+    fi
+  done
+  if [[ -n "$got" ]]; then
     secs=$(($(date +%s) - start))
     bytes="$(cat "$tmp/bytes")"
-    if command -v numfmt >/dev/null 2>&1; then
-      size="$(numfmt --to=iec "$bytes")"
-    else
-      size="$bytes bytes"
-    fi
-    set_mtimes "$tgt" "$k" " ($name, $size, ${secs}s)" || true
+    size="$(awk -v b="$bytes" 'BEGIN { printf "%.1fM", b / 1048576 }')"
+    set_mtimes "$tgt" "$k" " ($got, $size, ${secs}s)" || true
   else
     echo "dev_cache: miss $k, building from source"
   fi
@@ -371,11 +418,56 @@ cmd_fetch() {
   return 0
 }
 
+# CI only. Uploads <outdir>/<key>.tar.* (from pack) to the `dev-cache`
+# prerelease, replacing assets of the same name; deletes this host's assets
+# beyond the newest 12 (3 keys x zst and gz with their sums); sets this host's
+# line "<host>: <key> built from <commit>" in the release notes. Each host
+# prunes only its own assets, so the Linux and macOS jobs can run together.
+cmd_publish() {
+  local outdir="${1:?usage: dev_cache.sh publish <outdir>}"
+  local repo="${GITHUB_REPOSITORY:-kolisachint/hoocode}" tag=dev-cache
+  local k host commit rel_id f name id body
+  k="$(key)" || die "cannot compute the key"
+  host="$(host_triple)"
+  commit="$(git -C "$REPO" rev-parse HEAD)"
+  ls "$outdir/$k".tar.* >/dev/null 2>&1 || die "no $outdir/$k.tar.* to publish"
+  if ! gh api "repos/$repo/releases/tags/$tag" >/dev/null 2>&1; then
+    # The other host's job may create it at the same time: ignore that failure.
+    gh api -X POST "repos/$repo/releases" -f tag_name="$tag" -f target_commitish=main \
+      -f name="$tag" -f body='Prebuilt dev cache. Not a release.' -F prerelease=true >/dev/null || true
+  fi
+  rel_id="$(gh api "repos/$repo/releases/tags/$tag" --jq .id)" || die "no $tag release"
+  for f in "$outdir/$k".tar.*; do
+    name="$(basename "$f")"
+    for id in $(gh api --paginate "repos/$repo/releases/$rel_id/assets" \
+      --jq ".[] | select(.name == \"$name\") | .id"); do
+      gh api -X DELETE "repos/$repo/releases/assets/$id"
+    done
+    gh api -X POST -H "Content-Type: application/octet-stream" \
+      "https://uploads.github.com/repos/$repo/releases/$rel_id/assets?name=$name" \
+      --input "$f" >/dev/null
+  done
+  gh api --paginate "repos/$repo/releases/$rel_id/assets" \
+    --jq ".[] | select(.name | startswith(\"dev-cache-$host-\")) | [.created_at, .id] | @tsv" |
+    sort -r | tail -n +13 | cut -f2 |
+    while read -r id; do
+      gh api -X DELETE "repos/$repo/releases/assets/$id"
+    done
+  # Release notes: a header line, then one line per host.
+  body="$(gh api "repos/$repo/releases/$rel_id" --jq '.body // ""' |
+    awk -v h="$host: " 'index($0, h) != 1 && $0 ~ /^[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+(-[a-z0-9_]+)?: /')"
+  body="$(printf '%s\n%s: %s built from %s\n' "$body" "$host" "$k" "$commit" | sed '/^$/d' | sort)"
+  gh api -X PATCH "repos/$repo/releases/$rel_id" \
+    -f body="$(printf 'Prebuilt dev cache. Not a release. Latest key per host:\n\n%s\n' "$body")" >/dev/null
+  echo "dev_cache: published $k from $commit"
+}
+
 case "${1:-}" in
   key) key ;;
   pack) shift; cmd_pack "$@" ;;
   unpack) shift; cmd_unpack "$@" ;;
   fetch) cmd_fetch || true ;;
+  publish) shift; cmd_publish "$@" ;;
   mtimes) set_mtimes "$(target_dir)" "$(key 2>/dev/null || echo unknown)" ;;
-  *) die "usage: dev_cache.sh {key|pack <outdir>|unpack <file> <targetdir>|fetch|mtimes}" ;;
+  *) die "usage: dev_cache.sh {key|pack <outdir>|publish <outdir>|unpack <file> <targetdir>|fetch|mtimes}" ;;
 esac
