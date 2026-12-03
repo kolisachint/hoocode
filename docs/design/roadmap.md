@@ -1,6 +1,6 @@
 # Roadmap
 
-Status (2026-12-03): one plan for all areas. Build speed (EN-16 to EN-30, designed 2026-12-03) is the user's priority and sits at the top of Next. Then PL-17 (tool identity, option D). It replaces the core, TUI, and themes and keybindings plans. 112 open rows in the area docs' Open tables, 12 of them marked Done. This plan lists 37 next, 13 need a user decision, 51 deferred behind a trigger or gate.
+Status (2026-12-03): one plan for all areas. Build speed (EN-16 to EN-31, designed 2026-12-03) is the user's priority and sits at the top of Next. Then PL-17 (tool identity, option D). It replaces the core, TUI, and themes and keybindings plans. 112 open rows in the area docs' Open tables, 12 of them marked Done. This plan lists 37 next, 13 need a user decision, 51 deferred behind a trigger or gate.
 
 Rule: when the user asks to implement, ask which item first. The top of Next is the recommendation.
 
@@ -50,6 +50,7 @@ B11. [EN-23](README.md#open) Merge three tiny crates (S). P3. Built 2026-12-03.
 B12. [EN-27](README.md#open) Release: one macOS leg per arch (S). P4. Built 2026-12-03.
 B13. [EN-25](README.md#open) Build tests once, run in two partitions, only if `test` is still over 150 s (S). P4.
 B14. [EN-5](README.md#open) Re-measure, decide mold; then [EN-30](README.md#open) fewer test binaries if linking still dominates (M). P5.
+B15. [EN-31](README.md#open) `dev-cache` also holds hoocode units and test binaries, with content-aware mtimes; a session rebuilds only crates changed since the cache commit (M). P1. Built 2026-12-03.
 
 ### Now
 
