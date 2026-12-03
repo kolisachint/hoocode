@@ -56,6 +56,58 @@ target_dir() {
   printf '%s\n' "$t"
 }
 
+# Cargo's own view of the build dir (where units live) and the artifact dir,
+# so a target-dir or build-dir set in a cargo config is honoured. Prints two
+# lines; falls back to target_dir() for both.
+cargo_dirs() {
+  local out
+  if out="$(cd "$REPO" && cargo metadata --no-deps --format-version 1 --offline 2>/dev/null |
+    python3 -I -c 'import json, sys
+d = json.load(sys.stdin)
+t = d["target_directory"]
+print(d.get("build_directory") or t)
+print(t)' 2>/dev/null)" && [[ -n "$out" ]]; then
+    printf '%s\n' "$out"
+  else
+    target_dir
+    target_dir
+  fi
+}
+
+# True when the build dir holds units outside debug/ (release, another target
+# triple, a tool's own profile). The mtime step would make those look fresh
+# against sources changed since they were built, so fetch leaves such a dir alone.
+other_units() {
+  local d
+  while IFS= read -r d; do
+    case "$d" in "$1/debug/"*) continue ;; esac
+    [[ -n "$(ls -A "$d" 2>/dev/null)" ]] && return 0
+  done < <(find "$1" -mindepth 2 -maxdepth 3 -type d \( -name build -o -name deps -o -name .fingerprint \) 2>/dev/null)
+  return 1
+}
+
+# Takes an exclusive flock on each fd given, waiting at most 30 s in all.
+# macOS has no flock(1): python3 takes the same flock(2) lock on the inherited
+# fd, and the lock stays held by this shell's open fd after python exits.
+lock_fds() {
+  if command -v flock >/dev/null 2>&1; then
+    local fd
+    for fd in "$@"; do flock -x -w 30 "$fd" || return 1; done
+  else
+    python3 -I -c 'import fcntl, sys, time
+end = time.time() + 30
+for fd in sys.argv[1:]:
+    while True:
+        try:
+            fcntl.flock(int(fd), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.time() > end:
+                sys.exit(1)
+            time.sleep(0.2)' "$@" 2>/dev/null
+  fi
+}
+
 # Portable helpers: GNU coreutils on Linux, BSD tools on macOS.
 sha256_stdin() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1
@@ -104,7 +156,7 @@ cmd_pack() {
   local outdir="${1:?usage: dev_cache.sh pack <outdir>}"
   local tgt k sha tarball gz out="" max_bytes=$((1800 * 1024 * 1024)) size_bytes f
   local -a written
-  tgt="$(target_dir)"
+  tgt="$(cargo_dirs | sed -n 1p)"
   local -a members=()
   local d
   for d in debug/build debug/deps debug/.fingerprint; do
@@ -338,13 +390,17 @@ set_mtimes() {
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || sha=""
   if [[ -n "$sha" ]]; then
     s7="${sha:0:7}"
-    if git -C "$REPO" cat-file -e "$sha^{commit}" 2>/dev/null; then
+    # 7>&- 8>&-: git (and a gc it might leave running) must not inherit
+    # cargo's locks.
+    if git -C "$REPO" cat-file -e "$sha^{commit}" 2>/dev/null 7>&- 8>&-; then
       avail=1
-    elif [[ "$(git -C "$REPO" rev-parse --is-shallow-repository 2>/dev/null)" == "true" ]]; then
+    elif [[ "$(git -C "$REPO" rev-parse --is-shallow-repository 2>/dev/null 7>&- 8>&-)" == "true" ]]; then
       # --depth only in a shallow clone: in a full clone it would make it shallow.
-      git -C "$REPO" fetch -q --depth=1 origin "$sha" 2>/dev/null && avail=1
+      GIT_TERMINAL_PROMPT=0 git -C "$REPO" -c gc.autoDetach=false -c maintenance.auto=false \
+        fetch -q --depth=1 origin "$sha" 2>/dev/null 7>&- 8>&- && avail=1
     else
-      git -C "$REPO" fetch -q origin "$sha" 2>/dev/null && avail=1
+      GIT_TERMINAL_PROMPT=0 git -C "$REPO" -c gc.autoDetach=false -c maintenance.auto=false \
+        fetch -q origin "$sha" 2>/dev/null 7>&- 8>&- && avail=1
     fi
   fi
   ((avail)) || sha=""
@@ -360,9 +416,15 @@ set_mtimes() {
 
 cmd_fetch() {
   [[ "${HOOCODE_DEVCACHE:-1}" == "0" ]] && return 0
-  local tgt k tmp start secs size name bytes
-  tgt="$(target_dir)"
+  local tgt art dirs k tmp start secs size name bytes
+  dirs="$(cargo_dirs)"
+  tgt="$(printf '%s\n' "$dirs" | sed -n 1p)"
+  art="$(printf '%s\n' "$dirs" | sed -n 2p)"
   if has_units "$tgt"; then
+    return 0
+  fi
+  if other_units "$tgt"; then
+    echo "dev_cache: skipped, $tgt holds units outside debug/ that the mtime step could make look fresh"
     return 0
   fi
   if ! k="$(key 2>/dev/null)"; then
@@ -380,17 +442,13 @@ cmd_fetch() {
   start="$(date +%s)"
   # Hold cargo's build and artifact locks while the target is being filled, so
   # a cargo command started meanwhile waits ("Blocking waiting for file lock").
-  mkdir -p "$tgt/debug" 2>/dev/null || true
-  # macOS has no flock(1): python3 takes the same flock(2) lock on the inherited
-  # fd, and the lock stays held by this shell's open fd after python exits.
-  if exec 7>"$tgt/debug/.cargo-build-lock" 8>"$tgt/debug/.cargo-lock"; then
-    if command -v flock >/dev/null 2>&1; then
-      flock -x 7 && flock -x 8 || true
-    else
-      python3 -I -c 'import fcntl, sys
-for fd in sys.argv[1:]:
-    fcntl.flock(int(fd), fcntl.LOCK_EX)' 7 8 2>/dev/null || true
-    fi
+  # A build already running (rust-analyzer, say) gets 30 s, then this is a miss.
+  mkdir -p "$tgt/debug" "$art/debug" 2>/dev/null || true
+  if ! exec 7>"$tgt/debug/.cargo-build-lock" 8>"$art/debug/.cargo-lock" || ! lock_fds 7 8; then
+    exec 7>&- 8>&- 2>/dev/null || true
+    rm -rf "$tmp"
+    echo "dev_cache: miss $k (cargo's lock is busy), building from source"
+    return 0
   fi
   # A build that held the locks first may have filled the target: keep it.
   if has_units "$tgt"; then
@@ -453,12 +511,18 @@ cmd_publish() {
     while read -r id; do
       gh api -X DELETE "repos/$repo/releases/assets/$id"
     done
-  # Release notes: a header line, then one line per host.
-  body="$(gh api "repos/$repo/releases/$rel_id" --jq '.body // ""' |
-    awk -v h="$host: " 'index($0, h) != 1 && $0 ~ /^[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+(-[a-z0-9_]+)?: /')"
-  body="$(printf '%s\n%s: %s built from %s\n' "$body" "$host" "$k" "$commit" | sed '/^$/d' | sort)"
-  gh api -X PATCH "repos/$repo/releases/$rel_id" \
-    -f body="$(printf 'Prebuilt dev cache. Not a release. Latest key per host:\n\n%s\n' "$body")" >/dev/null
+  # Release notes: a header line, then one line per host. The other host's job
+  # may write at the same time, so check the line afterwards and retry.
+  local line="$host: $k built from $commit" try
+  for try in 1 2 3 4 5; do
+    body="$(gh api "repos/$repo/releases/$rel_id" --jq '.body // ""' | tr -d '\r' |
+      awk -v h="$host: " 'index($0, h) != 1 && $0 ~ /^[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+(-[a-z0-9_]+)?: /')"
+    body="$(printf '%s\n%s\n' "$body" "$line" | sed '/^$/d' | sort)"
+    gh api -X PATCH "repos/$repo/releases/$rel_id" \
+      -f body="$(printf 'Prebuilt dev cache. Not a release. Latest key per host:\n\n%s\n' "$body")" >/dev/null
+    sleep $((try * 3))
+    gh api "repos/$repo/releases/$rel_id" --jq '.body // ""' | tr -d '\r' | grep -qxF "$line" && break
+  done
   echo "dev_cache: published $k from $commit"
 }
 
@@ -468,6 +532,6 @@ case "${1:-}" in
   unpack) shift; cmd_unpack "$@" ;;
   fetch) cmd_fetch || true ;;
   publish) shift; cmd_publish "$@" ;;
-  mtimes) set_mtimes "$(target_dir)" "$(key 2>/dev/null || echo unknown)" ;;
+  mtimes) set_mtimes "$(cargo_dirs | sed -n 1p)" "$(key 2>/dev/null || echo unknown)" ;;
   *) die "usage: dev_cache.sh {key|pack <outdir>|publish <outdir>|unpack <file> <targetdir>|fetch|mtimes}" ;;
 esac
