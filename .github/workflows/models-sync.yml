@@ -26,13 +26,18 @@ env:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
     steps:
       - uses: actions/checkout@v7
+      - uses: mozilla-actions/sccache-action@v0.0.9
       - name: Toolchain (rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: models-sync
+          cache-targets: false
       - name: Sync models.dev into the catalog
         # The report goes to RUNNER_TEMP, not the repo, so it is not committed.
         run: |
@@ -55,3 +60,5 @@ jobs:
           # Only the catalog file: the tool writes nothing else.
           add-paths: crates/hoocode-ai-models-catalog/data/models.json
           delete-branch: true
+      - run: sccache --show-stats
+        if: always()

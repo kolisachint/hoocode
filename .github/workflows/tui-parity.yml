@@ -15,10 +15,16 @@ on:
 jobs:
   goldens:
     runs-on: ubuntu-latest
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
     steps:
       - uses: actions/checkout@v7
+      - uses: mozilla-actions/sccache-action@v0.0.9
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
       - name: Install tmux
         run: sudo apt-get update && sudo apt-get install -y tmux
       - name: Build hoocode
@@ -31,3 +37,5 @@ jobs:
         with:
           name: tui-goldens
           path: target/tui-goldens/
+      - run: sccache --show-stats
+        if: always()
