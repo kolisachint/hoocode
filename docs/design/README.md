@@ -133,7 +133,7 @@ Three numbers define build speed. Record each before and after every step (Princ
 
 | Number | Today | Target |
 |---|---|---|
-| A. Cloud session start to first `nextest -p` run | 201 s cold warm-up to all test binaries built (2026-12-03, after the toolchain fix) | under 60 s. With `dev-cache` only hoocode crates compile: the proof compiled 78 hoocode units and no third-party unit. EN-31 (2026-12-03, step 0 in this container): unpack 24 s + mtime step 0.1 s + first `nextest run -p hoocode-ai-types` 5.5 s = 31 s, plus the download (1.1 GB gzip at about 34 MB/s, about 33 s, overlapped with the unpack by streaming) |
+| A. Cloud session start to first `nextest -p` run | 201 s cold warm-up to all test binaries built (2026-12-03, after the toolchain fix) | under 60 s. With `dev-cache` only hoocode crates compile: the proof compiled 78 hoocode units and no third-party unit. EN-31 (2026-12-03, step 0 in this container): `dev_cache.sh fetch` streams download and extraction, 31 s for the 1.1 GB gzip at the measured 34 MB/s (mtime step 0.1 s), then the first `nextest run -p hoocode-ai-types` 5 s: about 36 s plus the hook's toolchain and nextest checks. The warm-up's workspace `nextest --no-run` then compiles 0 units (1 s) |
 | B. PR CI wall time | about 4 min | under 2 min 30 s; docs-only PRs under 30 s |
 | C. Edit a mid-graph crate, then `nextest run -p <crate>` | 37 s after touching `hoocode-agent-types` (`-p hoocode-code-subagents --no-run`). A `-p` build after a workspace build recompiled 35 third-party crates (tokio, reqwest, rmcp, ratatui and others), 33 s. After EN-20: 14 | fewer crates rebuilt and linked; set the number after EN-5 |
 

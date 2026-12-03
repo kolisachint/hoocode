@@ -20,15 +20,16 @@
 #                            <key>.tar.zst, each with a .sha256, from the target dir.
 #                            The gzip copy serves sessions without zstd
 #   unpack <file> <target>   verify the sha256 next to <file>, then extract into <target>
-#   fetch                    session start: download and unpack the matching asset,
-#                            then set mtimes (EN-31). Always exits 0.
+#   fetch                    session start: downloads and extracts in one stream, then
+#                            checks the sha256, then sets mtimes (EN-31). Always exits 0.
 #   mtimes                   run the fetch mtime step on the target dir (testing)
 #
-# Env: CARGO_TARGET_DIR (default <repo>/target), HOOCODE_DEVCACHE=0 disables fetch.
+# Env: CARGO_TARGET_DIR (default <repo>/target), HOOCODE_DEVCACHE=0 disables fetch,
+# HOOCODE_DEVCACHE_URL overrides the release download URL (testing).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-RELEASE_URL="https://github.com/kolisachint/hoocode/releases/download/dev-cache"
+RELEASE_URL="${HOOCODE_DEVCACHE_URL:-https://github.com/kolisachint/hoocode/releases/download/dev-cache}"
 
 die() {
   echo "dev_cache: $*" >&2
@@ -135,17 +136,55 @@ cmd_unpack() {
   unpack_file "$file" "$dest" || die "unpack failed: $file"
 }
 
-# Downloads into $2 (a temp dir) and unpacks into $3. Returns non-zero on any
-# failure; the caller removes the temp dir and prints the miss line.
+# Waits up to 60 s for file $1 to match the regex $2. The hash and byte-count
+# writers run as process substitutions, which the shell does not wait for.
+wait_for_file() {
+  local f="$1" re="$2" i
+  for ((i = 0; i < 600; i++)); do
+    [[ -f "$f" && "$(cat "$f")" =~ $re ]] && return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+# Downloads $name from $RELEASE_URL and extracts it into $3 in one stream: curl
+# -> tee -> (sha256 and byte count on side branches) -> decompress -> tar. $2 is
+# a temp dir; on success it holds "bytes" (the archive size). Checks the sha256
+# against $name.sha256 at the end. Returns non-zero on any failure, after
+# removing what the extraction left; the caller removes the temp dir and prints
+# the miss line. Runs inside `if` in cmd_fetch, so errexit is off here.
 fetch_asset() {
-  local name="$1" tmp="$2" tgt="$3"
+  local name="$1" tmp="$2" tgt="$3" expected s ok=1
+  local -a st
   curl -fsSL --retry 2 --max-time 600 -o "$tmp/$name.sha256" "$RELEASE_URL/$name.sha256" || return 1
-  curl -fsSL --retry 2 --max-time 600 -o "$tmp/$name" "$RELEASE_URL/$name" || return 1
-  unpack_file "$tmp/$name" "$tgt" || {
-    # Remove what a failed extraction left; the dirs were empty or absent.
-    rm -rf "$tgt/debug/deps" "$tgt/debug/build" "$tgt/debug/.fingerprint" "$tgt/dev-cache.commit"
-    return 1
-  }
+  expected="$(awk 'NR == 1 { print $1; exit }' "$tmp/$name.sha256")"
+  [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || return 1
+  case "$name" in
+    *.tar.zst | *.tar.gz) ;;
+    *) echo "dev_cache: unknown archive type: $name" >&2; return 1 ;;
+  esac
+  mkdir -p "$tgt" || return 1
+  rm -f "$tmp/got" "$tmp/bytes"
+  if [[ "$name" == *.tar.zst ]]; then
+    curl -fsSL --retry 2 --max-time 600 "$RELEASE_URL/$name" |
+      tee >(sha256sum | cut -d' ' -f1 >"$tmp/got") >(wc -c >"$tmp/bytes") |
+      zstd -q -d -c | tar -C "$tgt" -xf -
+    st=("${PIPESTATUS[@]}")
+  else
+    curl -fsSL --retry 2 --max-time 600 "$RELEASE_URL/$name" |
+      tee >(sha256sum | cut -d' ' -f1 >"$tmp/got") >(wc -c >"$tmp/bytes") |
+      tar -C "$tgt" -xzf -
+    st=("${PIPESTATUS[@]}")
+  fi
+  for s in "${st[@]}"; do ((s == 0)) || ok=0; done
+  if ((ok)) && wait_for_file "$tmp/got" '^[0-9a-f]{64}$' && wait_for_file "$tmp/bytes" '^[0-9]+$' &&
+    [[ "$(cat "$tmp/got")" == "$expected" ]]; then
+    return 0
+  fi
+  echo "dev_cache: stream failed or sha256 mismatch for $name (status ${st[*]:-none})" >&2
+  # Remove what a failed extraction left; the dirs were empty or absent.
+  rm -rf "$tgt/debug/deps" "$tgt/debug/build" "$tgt/debug/.fingerprint" "$tgt/dev-cache.commit"
+  return 1
 }
 
 # EN-31 mtime plan. Args: repo, sha. Prints the number of changed paths and sets
@@ -229,7 +268,7 @@ set_mtimes() {
 
 cmd_fetch() {
   [[ "${HOOCODE_DEVCACHE:-1}" == "0" ]] && return 0
-  local tgt k tmp start secs size name
+  local tgt k tmp start secs size name bytes
   tgt="$(target_dir)"
   if has_units "$tgt"; then
     return 0
@@ -248,7 +287,12 @@ cmd_fetch() {
   start="$(date +%s)"
   if fetch_asset "$name" "$tmp" "$tgt" 2>/dev/null; then
     secs=$(($(date +%s) - start))
-    size="$(du -h "$tmp/$name" | cut -f1)"
+    bytes="$(cat "$tmp/bytes")"
+    if command -v numfmt >/dev/null 2>&1; then
+      size="$(numfmt --to=iec "$bytes")"
+    else
+      size="$bytes bytes"
+    fi
     set_mtimes "$tgt" "$k" " ($name, $size, ${secs}s)" || true
   else
     echo "dev_cache: miss $k, building from source"
