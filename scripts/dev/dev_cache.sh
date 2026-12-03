@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Prebuilt dev dependency cache (EN-16, EN-31, docs/design/README.md Engineering).
 #
-# The cache packs all of target/debug's deps, build and .fingerprint dirs,
-# hoocode units and test binaries included, plus dev-cache.commit (the commit it
+# The cache packs every compiled unit under target/debug, hoocode units and test
+# binaries included: build/ (cargo 1.100's build-dir layout,
+# build/<package>/<hash>/{fingerprint,out}), and deps/ and .fingerprint/ where an
+# older cargo made them; plus dev-cache.commit (the commit it
 # was built from). It is a GitHub prerelease asset (`dev-cache`), unpacked at
 # cloud session start. Keyed by rustc version and Cargo.lock.
 #
@@ -54,18 +56,34 @@ key() {
   printf 'dev-cache-%s-%s\n' "$rustc_ver" "$lock_hash"
 }
 
+# True when the target already holds compiled units (either cargo layout).
+has_units() {
+  local d
+  for d in build deps .fingerprint; do
+    [[ -n "$(ls -A "$1/debug/$d" 2>/dev/null)" ]] && return 0
+  done
+  return 1
+}
+
 cmd_pack() {
   local outdir="${1:?usage: dev_cache.sh pack <outdir>}"
   local tgt k sha tarball gz out="" max_bytes=$((1800 * 1024 * 1024)) size_bytes f
   local -a written
   tgt="$(target_dir)"
-  [[ -d "$tgt/debug/deps" ]] || die "no $tgt/debug/deps to pack"
+  local -a members=()
+  local d
+  for d in debug/build debug/deps debug/.fingerprint; do
+    [[ -d "$tgt/$d" ]] && members+=("$d")
+  done
+  has_units "$tgt" || die "no compiled units under $tgt/debug to pack"
   k="$(key)"
   sha="$(git -C "$REPO" rev-parse HEAD)" || die "cannot read HEAD in $REPO"
   printf '%s\n' "$sha" >"$tgt/dev-cache.commit"
   mkdir -p "$outdir"
   tarball="$outdir/$k.tar"
-  tar -C "$tgt" -cf "$tarball" debug/deps debug/build debug/.fingerprint .rustc_info.json dev-cache.commit
+  tar -C "$tgt" -cf "$tarball" "${members[@]}" .rustc_info.json dev-cache.commit
+  # The stamp marks a fetched target (prune_target.sh reads it): not this one.
+  rm -f "$tgt/dev-cache.commit"
   gz="gzip"
   command -v pigz >/dev/null 2>&1 && gz="pigz"
   "$gz" -6 -c "$tarball" >"$outdir/$k.tar.gz.partial"
@@ -213,7 +231,7 @@ cmd_fetch() {
   [[ "${HOOCODE_DEVCACHE:-1}" == "0" ]] && return 0
   local tgt k tmp start secs size name
   tgt="$(target_dir)"
-  if [[ -d "$tgt/debug/deps" && -n "$(ls -A "$tgt/debug/deps" 2>/dev/null)" ]]; then
+  if has_units "$tgt"; then
     return 0
   fi
   if ! k="$(key 2>/dev/null)"; then

@@ -20,6 +20,7 @@
 #   -h, --help        show this help
 #
 # Always removed: entries named cortex* (old crate names).
+# Handles cargo's new build-dir layout (build/<package>/<hash>/) and the old one (deps, .fingerprint, build/<name>-<hash>).
 # Never touched: anything outside <profile>/{deps,.fingerprint,build,incremental},
 #   and target/{tui-goldens,subagent-evals,perf,codex-schema}.
 # GB means 1024 x 1024 x 1024 bytes. Sizes are disk blocks, as du reports them.
@@ -44,6 +45,8 @@ Usage: scripts/dev/prune_target.sh [options]
   -h, --help        show this help
 
 Always removed: entries named cortex* (old crate names).
+Handles cargo's new build-dir layout (build/<package>/<hash>/) and the old one
+(deps, .fingerprint, build/<name>-<hash>).
 Never touched: other directories, and target/{tui-goldens,subagent-evals,
 perf,codex-schema}.
 GB means 1024^3 bytes.
@@ -143,9 +146,13 @@ AREAS = ("deps", ".fingerprint", "build", "incremental")
 UNIT_RE = re.compile(r"^(?:lib)?([A-Za-z0-9_]+)-([0-9a-f]{16})(?=[.\-]|$)")
 # .fingerprint and build entry: <package>-<16 hex>; package names may have hyphens.
 DIR_RE = re.compile(r"^(.+)-([0-9a-f]{16})$")
+# new layout: build/<package>/<16 hex>/ (the hash is the whole name).
+HASH_RE = re.compile(r"^[0-9a-f]{16}$")
 
 errors = []
 plan = []
+# (package dir, [unit dirs]) for new-layout packages; used to rmdir empties.
+pkg_dirs = []
 
 
 def gb(nbytes):
@@ -238,6 +245,64 @@ def scan_named_dirs(path, profile, area, cutoff):
     return total
 
 
+def is_new_pkg_dir(path):
+    """build/<name>/ is a new-layout package dir if it holds <16 hex> subdirs."""
+    with os.scandir(path) as it:
+        for c in it:
+            if HASH_RE.match(c.name) and c.is_dir(follow_symlinks=False):
+                return True
+    return False
+
+
+def scan_build(path, profile, cutoff):
+    # Old layout: build/<name>-<hash>/. New layout: build/<pkg>/<hash>/, where
+    # each <hash> dir is one unit. Both are handled here.
+    total = 0
+    for e in os.scandir(path):
+        try:
+            st = e.stat(follow_symlinks=False)
+        except OSError as ex:
+            errors.append(f"cannot stat {e.path}: {ex.strerror}")
+            continue
+        size, newest = walk(e.path, st)
+        total += size
+        if not stat.S_ISDIR(st.st_mode):
+            continue
+        m = DIR_RE.match(e.name)
+        if m:
+            if m.group(1).startswith("cortex"):
+                reason = "cortex"
+            elif max(newest, fetched_at) < cutoff:
+                reason = "old"
+            else:
+                continue
+            add(profile, "build", reason, [e.path], size, 1)
+            continue
+        if not is_new_pkg_dir(e.path):
+            continue  # not a cargo dir: leave it alone
+        pkg_paths = []
+        for c in os.scandir(e.path):
+            try:
+                cst = c.stat(follow_symlinks=False)
+            except OSError as ex:
+                errors.append(f"cannot stat {c.path}: {ex.strerror}")
+                continue
+            if not (HASH_RE.match(c.name) and stat.S_ISDIR(cst.st_mode)):
+                continue
+            csize, cnewest = walk(c.path, cst)
+            if e.name.startswith("cortex"):
+                reason = "cortex"
+            elif max(cnewest, fetched_at) < cutoff:
+                reason = "old"
+            else:
+                continue
+            add(profile, "build", reason, [c.path], csize, 1)
+            pkg_paths.append(c.path)
+        if pkg_paths:
+            pkg_dirs.append((e.path, pkg_paths))
+    return total
+
+
 def scan_incremental(path, profile, cap):
     # Each incremental/<crate>-<hash> unit keeps its newest session.
     units = []
@@ -295,6 +360,8 @@ def scan_profile(pdir, cutoff, cap):
             before += scan_deps(e.path, profile, cutoff)
         elif is_area and e.name == "incremental":
             before += scan_incremental(e.path, profile, cap)
+        elif is_area and e.name == "build":
+            before += scan_build(e.path, profile, cutoff)
         elif is_area:
             before += scan_named_dirs(e.path, profile, e.name, cutoff)
         else:
@@ -315,6 +382,19 @@ def safe_path(path):
     return len(parts) == 2 and parts[1] == "incremental"
 
 
+def safe_rmdir(path):
+    """Remove an emptied new-layout package dir: <profile>/build/<pkg>, empty, not a link."""
+    if not safe_path(path) or os.path.islink(path) or not os.path.isdir(path):
+        return False
+    rel = os.path.relpath(path, target).split(os.sep)
+    if len(rel) != 3 or rel[1] != "build":
+        return False
+    if os.listdir(path):
+        return False
+    os.rmdir(path)
+    return True
+
+
 def main():
     cutoff = time.time() - days * 86400
     cap = inc_cap_gb * GIB
@@ -332,7 +412,10 @@ def main():
         is_profile = (
             stat.S_ISDIR(st.st_mode)
             and e.name not in EXCLUDED
-            and os.path.isdir(os.path.join(e.path, "deps"))
+            and (
+                os.path.isdir(os.path.join(e.path, "deps"))
+                or os.path.isdir(os.path.join(e.path, "build"))
+            )
         )
         if is_profile:
             profiles.append((e.name, scan_profile(e.path, cutoff, cap)))
@@ -395,6 +478,16 @@ def main():
                 errors.append(f"could not remove {p}: {ex.strerror}")
                 ok = False
         a["ok"] = ok
+
+    if apply_mode:
+        # Only packages that had planned units; safe_rmdir refuses non-empty dirs.
+        for pkg, _units in pkg_dirs:
+            try:
+                if safe_rmdir(pkg):
+                    if not quiet:
+                        print(f"Removed empty package dir {pkg}")
+            except OSError as ex:
+                errors.append(f"could not remove {pkg}: {ex.strerror}")
 
     header = f"{'Profile':<12}{'Before GB':>11}{'Freed GB':>11}{'After GB':>11}{'Removed':>10}"
     rule = "-" * len(header)
