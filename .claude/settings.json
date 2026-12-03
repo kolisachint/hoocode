@@ -5,23 +5,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/dev/ensure_toolchain.sh\"",
-            "timeout": 600
-          },
-          {
-            "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/dev/ensure_nextest.sh\"",
-            "timeout": 600
-          },
-          {
-            "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/dev/prune_target.sh\" --apply --if-over 15 --quiet || true",
-            "timeout": 120
-          },
-          {
-            "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/dev/warm_up.sh\" || true",
-            "timeout": 60
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/dev/ensure_toolchain.sh\"; bash \"$CLAUDE_PROJECT_DIR/scripts/dev/ensure_nextest.sh\"; bash \"$CLAUDE_PROJECT_DIR/scripts/dev/prune_target.sh\" --apply --if-over 15 --quiet || true; bash \"$CLAUDE_PROJECT_DIR/scripts/dev/warm_up.sh\" || true",
+            "timeout": 1200
           }
         ]
       }

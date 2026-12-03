@@ -46,9 +46,13 @@ jobs:
       # and /root/.cargo is not writable, so give the runner user that directory.
       - name: Set up CARGO_HOME like a session
         run: |
-          sudo mkdir -p /root/.cargo
+          # /root is mode 700 on runners: open it so the runner user can reach
+          # /root/.cargo.
+          sudo chmod 755 /root
+          sudo mkdir -p /root/.cargo/bin
           sudo chown -R "$USER" /root/.cargo
           echo "CARGO_HOME=/root/.cargo" >> "$GITHUB_ENV"
+          echo /root/.cargo/bin >> "$GITHUB_PATH"
 
       - name: Install zstd
         run: |

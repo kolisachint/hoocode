@@ -157,9 +157,12 @@ Phases, in order. Each phase ends green and is measured.
 
 **Session hooks (`.claude/settings.json`, SessionStart)**
 
-1. `scripts/dev/ensure_nextest.sh` installs cargo-nextest if it is missing (binstall, then the prebuilt tarball, then `cargo install --locked`). It exits 0 on failure.
-2. `scripts/dev/prune_target.sh --apply --if-over 15 --quiet`. When `target/` is over 15 GB, it deletes dependency units, fingerprints and build entries older than 3 days and stale units under the pre-rename names. An oversized incremental cache keeps only the newest session.
-3. `scripts/dev/warm_up.sh` starts a detached `nextest --no-run` build and returns at once. It is skipped when a stamp (`Cargo.lock` plus `rustc -V`) younger than 3 days matches, when free disk is under 8 GB, or with `HOOCODE_WARMUP=0`. While it runs it holds cargo's build lock, so cargo commands wait.
+One hook command runs four scripts in order (hooks in one group run in parallel, so they are chained). Timeout 1200 s.
+
+1. `scripts/dev/ensure_toolchain.sh` reinstalls the pinned toolchain when `cargo -V` fails (each rustup call under `timeout`). It exits 0 on failure.
+2. `scripts/dev/ensure_nextest.sh` installs cargo-nextest if it is missing (binstall, then the prebuilt tarball, then `cargo install --locked`). It exits 0 on failure.
+3. `scripts/dev/prune_target.sh --apply --if-over 15 --quiet`. When `target/` is over 15 GB, it deletes dependency units, fingerprints and build entries older than 3 days and stale units under the pre-rename names. An oversized incremental cache keeps only the newest session. Fetched dev-cache units carry CI mtimes, so after 3 days a prune can remove them; they are then rebuilt from source.
+4. `scripts/dev/warm_up.sh` returns at once and, in the background, first runs `scripts/dev/dev_cache.sh fetch` (EN-16: when `target/debug/deps` is empty, download the `dev-cache` asset for this rustc and the third-party part of `Cargo.lock`; zstd if installed, else gzip; `HOOCODE_DEVCACHE=0` opts out), then a `nextest --no-run` build. It is skipped when a stamp (`Cargo.lock` plus `rustc -V`) younger than 3 days matches, when free disk is under 8 GB, or with `HOOCODE_WARMUP=0`. While it runs it holds cargo's build lock, so cargo commands wait.
 
 The Stop hook (clippy per touched crate) and the PostToolUse hook (rustfmt) are not wired (EN-1).
 

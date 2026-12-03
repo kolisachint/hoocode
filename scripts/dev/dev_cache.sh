@@ -35,7 +35,14 @@ target_dir() {
 key() {
   local rustc_ver lock_hash
   rustc_ver="$(cd "$REPO" && rustc -V | awk '{print $2}')"
-  lock_hash="$(sha256sum "$REPO/Cargo.lock" | cut -c1-16)"
+  # Hash only third-party entries (those with a `source`): a release bumps
+  # the workspace versions in Cargo.lock, which must not change the key.
+  lock_hash="$(awk '
+    /^\[\[package\]\]/ { if (blk != "" && ext) printf "%s", blk; blk = ""; ext = 0 }
+    { blk = blk $0 "\n" }
+    /^source = / { ext = 1 }
+    END { if (blk != "" && ext) printf "%s", blk }
+  ' "$REPO/Cargo.lock" | sha256sum | cut -c1-16)"
   printf 'dev-cache-%s-%s\n' "$rustc_ver" "$lock_hash"
 }
 
@@ -47,13 +54,29 @@ cmd_pack() {
   command -v zstd >/dev/null 2>&1 || die "zstd is not installed"
   k="$(key)"
   mkdir -p "$outdir"
-  local tarball="$outdir/$k.tar" gz
-  # Workspace units (hoocode, hoocode_*, libhoocode_*) change daily and are
-  # left out; the rest of the dependency graph is kept.
-  tar -C "$tgt" -cf "$tarball" \
-    --exclude='debug/deps/hoocode*' --exclude='debug/deps/libhoocode*' \
-    --exclude='debug/build/hoocode*' --exclude='debug/.fingerprint/hoocode*' \
+  local tarball="$outdir/$k.tar" gz excludes max_bytes size_bytes
+  # Workspace units change daily and are left out; the rest of the dependency
+  # graph is kept. Names come from cargo metadata: package names (build and
+  # .fingerprint dirs) and target names (deps files, e.g. the `it` test
+  # binaries and the `models-sync` bin), each with `-` and `_` spellings.
+  excludes="$outdir/excludes.txt"
+  (cd "$REPO" && cargo metadata --no-deps --format-version 1 --locked) | python3 -c '
+import json, sys
+names = set()
+for p in json.load(sys.stdin)["packages"]:
+    names.add(p["name"])
+    names.update(t["name"] for t in p["targets"])
+out = set()
+for n in names:
+    for v in {n, n.replace("-", "_")}:
+        out.update({"debug/deps/%s-*" % v, "debug/deps/lib%s-*" % v,
+                    "debug/build/%s-*" % v, "debug/.fingerprint/%s-*" % v})
+out.update({"debug/deps/hoocode*", "debug/deps/libhoocode*", "debug/build/hoocode*", "debug/.fingerprint/hoocode*"})
+print("\n".join(sorted(out)))
+' >"$excludes"
+  tar -C "$tgt" -cf "$tarball" -X "$excludes" \
     debug/deps debug/build debug/.fingerprint .rustc_info.json
+  rm -f "$excludes"
   out="$outdir/$k.tar.zst"
   zstd -q -T0 -10 -f -o "$out.partial" "$tarball"
   mv -f "$out.partial" "$out"
@@ -62,6 +85,12 @@ cmd_pack() {
   "$gz" -6 -c "$tarball" >"$outdir/$k.tar.gz.partial"
   mv -f "$outdir/$k.tar.gz.partial" "$outdir/$k.tar.gz"
   rm -f "$tarball"
+  # GitHub's asset limit is 2 GiB; fail well below it.
+  max_bytes=$((1800 * 1024 * 1024))
+  for f in "$out" "$outdir/$k.tar.gz"; do
+    size_bytes="$(stat -c %s "$f")"
+    ((size_bytes <= max_bytes)) || die "$f is $size_bytes bytes, over the 1.8 GiB budget"
+  done
   (cd "$outdir" && sha256sum "$k.tar.zst" >"$k.tar.zst.sha256" && sha256sum "$k.tar.gz" >"$k.tar.gz.sha256")
   echo "dev_cache: packed $out ($(du -h "$out" | cut -f1)) and $k.tar.gz ($(du -h "$outdir/$k.tar.gz" | cut -f1))"
 }

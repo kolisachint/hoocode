@@ -21,7 +21,7 @@ path = "src/main.rs"
 
 [dependencies]
 # Blocking client: the sync is one GET and one file write, no async runtime needed.
-reqwest = { workspace = true }
+reqwest = { workspace = true, features = ["blocking"] }
 serde = { workspace = true }
 # preserve_order keeps headers, compat and thinkingLevelMap in the order the file has them.
 # float_roundtrip: exact float parsing, so prices like 0.19999999999999998 are not

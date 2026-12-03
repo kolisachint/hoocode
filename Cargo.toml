@@ -217,7 +217,7 @@ ratatui-widgets = { version = "0.3", default-features = false }
 rcgen = "0.14"
 regex = "1"
 regex-lite = "0.1"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 rmcp = { version = "3.5.1", default-features = false, features = ["auth", "client", "reqwest", "transport-async-rw", "transport-streamable-http-client-reqwest"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 rustls-native-certs = "0.8"
