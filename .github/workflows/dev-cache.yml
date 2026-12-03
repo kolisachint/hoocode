@@ -40,6 +40,10 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       CARGO_TERM_COLOR: never
+      # Runner images set CARGO_INCREMENTAL=0; sessions and the Mac use cargo's
+      # default (on). It is part of the profile hash of workspace units, so a
+      # mismatch rebuilt every hoocode unit (measured 2026-12-03).
+      CARGO_INCREMENTAL: "1"
     steps:
       - uses: actions/checkout@v7
 
@@ -103,6 +107,10 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       CARGO_TERM_COLOR: never
+      # Runner images set CARGO_INCREMENTAL=0; sessions and the Mac use cargo's
+      # default (on). It is part of the profile hash of workspace units, so a
+      # mismatch rebuilt every hoocode unit (measured 2026-12-03).
+      CARGO_INCREMENTAL: "1"
       CARGO_HOME: ${{ vars.DEV_CACHE_MAC_CARGO_HOME }}
     steps:
       - uses: actions/checkout@v7
