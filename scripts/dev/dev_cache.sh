@@ -1,18 +1,26 @@
 #!/usr/bin/env bash
-# Prebuilt dev dependency cache (EN-16, docs/design/README.md Engineering).
+# Prebuilt dev dependency cache (EN-16, EN-31, docs/design/README.md Engineering).
 #
-# Third-party units compiled in CI are packed as a GitHub prerelease asset
-# (`dev-cache`) and unpacked at cloud session start, so a session compiles
-# only hoocode-* crates. Keyed by rustc version and Cargo.lock.
+# The cache packs all of target/debug's deps, build and .fingerprint dirs,
+# hoocode units and test binaries included, plus dev-cache.commit (the commit it
+# was built from). It is a GitHub prerelease asset (`dev-cache`), unpacked at
+# cloud session start. Keyed by rustc version and Cargo.lock.
+#
+# Fetch (EN-31): after a fresh unpack, the mtimes of the checkout are set so that
+# only crates whose files changed since dev-cache.commit are rebuilt. Unchanged
+# tracked files get a fixed old mtime; changed files (diff to that commit, plus
+# uncommitted and untracked) get the current time. Cargo marks path crates stale
+# by mtime.
 #
 # Subcommands:
 #   key                      print dev-cache-<rustc version>-<Cargo.lock sha256, 16 hex>
-#   pack <outdir>            write <outdir>/<key>.tar.zst and <key>.tar.gz, each with a
-#                            .sha256, from the target dir. The gzip copy serves
-#                            sessions without zstd (the cloud image has none)
+#   pack <outdir>            write <outdir>/<key>.tar.gz and, when zstd is installed,
+#                            <key>.tar.zst, each with a .sha256, from the target dir.
+#                            The gzip copy serves sessions without zstd
 #   unpack <file> <target>   verify the sha256 next to <file>, then extract into <target>
-#   fetch                    session start: download and unpack the matching asset.
-#                            Always exits 0. Prints one line: hit or miss.
+#   fetch                    session start: download and unpack the matching asset,
+#                            then set mtimes (EN-31). Always exits 0.
+#   mtimes                   run the fetch mtime step on the target dir (testing)
 #
 # Env: CARGO_TARGET_DIR (default <repo>/target), HOOCODE_DEVCACHE=0 disables fetch.
 set -euo pipefail
@@ -48,51 +56,44 @@ key() {
 
 cmd_pack() {
   local outdir="${1:?usage: dev_cache.sh pack <outdir>}"
-  local tgt k out tmp
+  local tgt k sha tarball gz out="" max_bytes=$((1800 * 1024 * 1024)) size_bytes f
+  local -a written
   tgt="$(target_dir)"
   [[ -d "$tgt/debug/deps" ]] || die "no $tgt/debug/deps to pack"
-  command -v zstd >/dev/null 2>&1 || die "zstd is not installed"
   k="$(key)"
+  sha="$(git -C "$REPO" rev-parse HEAD)" || die "cannot read HEAD in $REPO"
+  printf '%s\n' "$sha" >"$tgt/dev-cache.commit"
   mkdir -p "$outdir"
-  local tarball="$outdir/$k.tar" gz excludes max_bytes size_bytes
-  # Workspace units change daily and are left out; the rest of the dependency
-  # graph is kept. Names come from cargo metadata: package names (build and
-  # .fingerprint dirs) and target names (deps files, e.g. the `it` test
-  # binaries and the `models-sync` bin), each with `-` and `_` spellings.
-  excludes="$outdir/excludes.txt"
-  (cd "$REPO" && cargo metadata --no-deps --format-version 1 --locked) | python3 -c '
-import json, sys
-names = set()
-for p in json.load(sys.stdin)["packages"]:
-    names.add(p["name"])
-    names.update(t["name"] for t in p["targets"])
-out = set()
-for n in names:
-    for v in {n, n.replace("-", "_")}:
-        out.update({"debug/deps/%s-*" % v, "debug/deps/lib%s-*" % v,
-                    "debug/build/%s-*" % v, "debug/.fingerprint/%s-*" % v})
-out.update({"debug/deps/hoocode*", "debug/deps/libhoocode*", "debug/build/hoocode*", "debug/.fingerprint/hoocode*"})
-print("\n".join(sorted(out)))
-' >"$excludes"
-  tar -C "$tgt" -cf "$tarball" -X "$excludes" \
-    debug/deps debug/build debug/.fingerprint .rustc_info.json
-  rm -f "$excludes"
-  out="$outdir/$k.tar.zst"
-  zstd -q -T0 -10 -f -o "$out.partial" "$tarball"
-  mv -f "$out.partial" "$out"
+  tarball="$outdir/$k.tar"
+  tar -C "$tgt" -cf "$tarball" debug/deps debug/build debug/.fingerprint .rustc_info.json dev-cache.commit
   gz="gzip"
   command -v pigz >/dev/null 2>&1 && gz="pigz"
   "$gz" -6 -c "$tarball" >"$outdir/$k.tar.gz.partial"
   mv -f "$outdir/$k.tar.gz.partial" "$outdir/$k.tar.gz"
+  written=("$outdir/$k.tar.gz")
+  if command -v zstd >/dev/null 2>&1; then
+    out="$outdir/$k.tar.zst"
+    zstd -q -T0 -10 -f -o "$out.partial" "$tarball"
+    mv -f "$out.partial" "$out"
+    written+=("$out")
+  else
+    echo "dev_cache: zstd not installed, writing gzip only" >&2
+  fi
   rm -f "$tarball"
   # GitHub's asset limit is 2 GiB; fail well below it.
-  max_bytes=$((1800 * 1024 * 1024))
-  for f in "$out" "$outdir/$k.tar.gz"; do
+  for f in "${written[@]}"; do
     size_bytes="$(stat -c %s "$f")"
-    ((size_bytes <= max_bytes)) || die "$f is $size_bytes bytes, over the 1.8 GiB budget"
+    ((size_bytes <= max_bytes)) || die "$f is $size_bytes bytes, over the 1.8 GiB budget: split into two assets (third-party, hoocode) or drop the clippy units"
   done
-  (cd "$outdir" && sha256sum "$k.tar.zst" >"$k.tar.zst.sha256" && sha256sum "$k.tar.gz" >"$k.tar.gz.sha256")
-  echo "dev_cache: packed $out ($(du -h "$out" | cut -f1)) and $k.tar.gz ($(du -h "$outdir/$k.tar.gz" | cut -f1))"
+  (cd "$outdir" && sha256sum "$k.tar.gz" >"$k.tar.gz.sha256")
+  if [[ -n "$out" ]]; then
+    (cd "$outdir" && sha256sum "$k.tar.zst" >"$k.tar.zst.sha256")
+  fi
+  local sizes="$(du -h "$outdir/$k.tar.gz" | cut -f1) gzip"
+  if [[ -n "$out" ]]; then
+    sizes+=", $(du -h "$out" | cut -f1) zstd"
+  fi
+  echo "dev_cache: packed $k at commit ${sha:0:7} ($sizes) in $outdir"
 }
 
 # Verifies and extracts; returns non-zero on failure (no exit), so fetch can use it.
@@ -124,9 +125,88 @@ fetch_asset() {
   curl -fsSL --retry 2 --max-time 600 -o "$tmp/$name" "$RELEASE_URL/$name" || return 1
   unpack_file "$tmp/$name" "$tgt" || {
     # Remove what a failed extraction left; the dirs were empty or absent.
-    rm -rf "$tgt/debug/deps" "$tgt/debug/build" "$tgt/debug/.fingerprint"
+    rm -rf "$tgt/debug/deps" "$tgt/debug/build" "$tgt/debug/.fingerprint" "$tgt/dev-cache.commit"
     return 1
   }
+}
+
+# EN-31 mtime plan. Args: repo, sha. Prints the number of changed paths and sets
+# mtimes: tracked files not changed since sha get 2000-01-01 UTC, changed paths
+# that exist get the current time. Changed = diff sha..HEAD, plus every path in
+# the working tree status (staged, unstaged, untracked; both names of a rename).
+mtime_plan() {
+  python3 -I - "$1" "$2" <<'PY'
+import os
+import subprocess
+import sys
+
+repo, sha = sys.argv[1], sys.argv[2]
+
+
+def git(*args):
+    return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True).stdout
+
+
+changed = set()
+for p in git("diff", "--no-renames", "--name-only", "-z", sha, "HEAD").split(b"\0"):
+    if p:
+        changed.add(p)
+# Porcelain v1 -z: "XY path"; a rename (R in X or Y) is followed by the original path.
+entries = git("status", "--porcelain", "-z", "--untracked-files=all").split(b"\0")
+i = 0
+while i < len(entries):
+    e = entries[i]
+    i += 1
+    if len(e) < 4:
+        continue
+    changed.add(e[3:])
+    if b"R" in e[:2]:
+        if i < len(entries) and entries[i]:
+            changed.add(entries[i])
+        i += 1
+
+root = os.fsencode(repo)
+OLD = 946684800  # 2000-01-01 00:00:00 UTC
+for p in git("ls-files", "-z").split(b"\0"):
+    if not p or p in changed:
+        continue
+    path = os.path.join(root, p)
+    if os.path.lexists(path):
+        os.utime(path, (OLD, OLD), follow_symlinks=False)
+for p in changed:
+    path = os.path.join(root, p)
+    if os.path.lexists(path):
+        os.utime(path, None, follow_symlinks=False)
+print(len(changed))
+PY
+}
+
+# EN-31: called by fetch after a fresh unpack, and by `mtimes`. Args: target dir,
+# key, optional suffix for the line. Prints exactly one line and returns 0. Touches nothing when the cache
+# commit is missing or cannot be fetched. Finally touches dev-cache.commit so its
+# mtime records the fetch time (prune_target.sh reads it).
+set_mtimes() {
+  local tgt="$1" key="$2" extra="${3:-}" sha="" avail=0 n="" s7="unknown"
+  if [[ -s "$tgt/dev-cache.commit" ]]; then
+    sha="$(tr -d '[:space:]' <"$tgt/dev-cache.commit")"
+  fi
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || sha=""
+  if [[ -n "$sha" ]]; then
+    s7="${sha:0:7}"
+    if git -C "$REPO" cat-file -e "$sha^{commit}" 2>/dev/null ||
+      git -C "$REPO" fetch -q --depth=1 origin "$sha" 2>/dev/null; then
+      avail=1
+    fi
+  fi
+  if ((avail)); then
+    n="$(mtime_plan "$REPO" "$sha" 2>/dev/null)" || n=""
+  fi
+  if [[ -n "$n" ]]; then
+    echo "dev_cache: hit $key, $n files changed since $s7$extra"
+  else
+    echo "dev_cache: hit $key, cache commit $s7 not available, every file treated as changed$extra"
+  fi
+  touch -c "$tgt/dev-cache.commit" 2>/dev/null || true
 }
 
 cmd_fetch() {
@@ -151,7 +231,7 @@ cmd_fetch() {
   if fetch_asset "$name" "$tmp" "$tgt" 2>/dev/null; then
     secs=$(($(date +%s) - start))
     size="$(du -h "$tmp/$name" | cut -f1)"
-    echo "dev_cache: hit $name ($size, ${secs}s)"
+    set_mtimes "$tgt" "$k" " ($name, $size, ${secs}s)" || true
   else
     echo "dev_cache: miss $k, building from source"
   fi
@@ -164,5 +244,6 @@ case "${1:-}" in
   pack) shift; cmd_pack "$@" ;;
   unpack) shift; cmd_unpack "$@" ;;
   fetch) cmd_fetch || true ;;
-  *) die "usage: dev_cache.sh {key|pack <outdir>|unpack <file> <targetdir>|fetch}" ;;
+  mtimes) set_mtimes "$(target_dir)" "$(key 2>/dev/null || echo unknown)" ;;
+  *) die "usage: dev_cache.sh {key|pack <outdir>|unpack <file> <targetdir>|fetch|mtimes}" ;;
 esac

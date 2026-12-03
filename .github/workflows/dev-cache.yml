@@ -1,11 +1,13 @@
 name: dev-cache
 
-# Prebuilt dev dependency cache for cloud sessions (EN-16,
+# Prebuilt dev dependency cache for cloud sessions (EN-16, EN-31,
 # docs/design/README.md Engineering). Builds the workspace's test and clippy
-# units with the session's paths and settings, packs the third-party units
-# (scripts/dev/dev_cache.sh pack) and publishes them to the rolling prerelease
-# `dev-cache`. Sessions download the asset at start (scripts/dev/dev_cache.sh
-# fetch) and compile only hoocode-* crates.
+# units with the session's paths and settings, packs all of target/debug
+# (hoocode units and test binaries included) and records the commit in
+# dev-cache.commit (scripts/dev/dev_cache.sh pack), and publishes it to the
+# rolling prerelease `dev-cache`. Sessions download the asset at start
+# (scripts/dev/dev_cache.sh fetch) and rebuild only crates changed since that
+# commit.
 
 on:
   schedule:
@@ -75,12 +77,13 @@ jobs:
         working-directory: /home/user/hoocode
         run: cargo clippy --workspace --all-targets --locked
 
-      - name: Pack the third-party units
+      - name: Pack the dev cache
         working-directory: /home/user/hoocode
         run: |
           mkdir -p dist
           scripts/dev/dev_cache.sh pack dist/
           scripts/dev/dev_cache.sh key > dist/key.txt
+          git rev-parse HEAD > dist/commit.txt
 
       - name: Publish to the dev-cache prerelease
         working-directory: /home/user/hoocode
@@ -89,6 +92,7 @@ jobs:
           tag=dev-cache
           repo="$GITHUB_REPOSITORY"
           key="$(cat dist/key.txt)"
+          commit="$(cat dist/commit.txt)"
 
           if ! gh api "repos/$repo/releases/tags/$tag" >/dev/null 2>&1; then
             gh api -X POST "repos/$repo/releases" \
@@ -119,4 +123,7 @@ jobs:
             | while read -r id; do
                 gh api -X DELETE "repos/$repo/releases/assets/$id"
               done
-          echo "published $key"
+
+          gh api -X PATCH "repos/$repo/releases/$rel_id" \
+            -f body="Prebuilt dev cache. Not a release. Latest: $key built from $commit."
+          echo "published $key from $commit"
