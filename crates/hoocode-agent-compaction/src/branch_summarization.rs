@@ -16,8 +16,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::compaction::{estimate_tokens, response_text};
 use crate::utils::{
-    compute_file_lists, create_file_ops, extract_file_ops_from_message, format_file_operations,
-    serialize_conversation, FileOperations, SUMMARIZATION_SYSTEM_PROMPT,
+    complete_with, compute_file_lists, create_file_ops, extract_file_ops_from_message,
+    format_file_operations, serialize_conversation, FileOperations, SimpleStreamFn,
+    SUMMARIZATION_SYSTEM_PROMPT,
 };
 
 /// `BranchSummaryResult`.
@@ -58,9 +59,11 @@ pub struct CollectEntriesResult {
 }
 
 /// `GenerateBranchSummaryOptions`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct GenerateBranchSummaryOptions {
     pub model: Model,
+    /// The model call (see [`SimpleStreamFn`]).
+    pub stream_fn: SimpleStreamFn,
     pub api_key: Option<String>,
     pub headers: Option<HashMap<String, String>>,
     /// The session id, sent as `x-opencode-session` on OpenCode Go models.
@@ -309,10 +312,14 @@ pub async fn generate_branch_summary(
         max_tokens: Some(2048),
         ..Default::default()
     };
-    let response =
-        hoocode_ai_registry::complete_simple(options.model.clone(), context, stream_options)
-            .await
-            .map_err(|e| e.to_string())?;
+    let response = complete_with(
+        &options.stream_fn,
+        options.model.clone(),
+        context,
+        stream_options,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
     match response.stop_reason {
         StopReason::Aborted => {
             return Ok(BranchSummaryResult {

@@ -103,6 +103,22 @@ impl Drop for Faux {
     }
 }
 
+/// The provider registry's `streamSimple`: the faux provider registers there.
+fn stream_fn() -> SimpleStreamFn {
+    std::sync::Arc::new(hoocode_ai_registry::stream_simple)
+}
+
+fn summarize_options() -> SummarizeOptions {
+    SummarizeOptions {
+        api_key: None,
+        headers: None,
+        session_id: None,
+        signal: None,
+        thinking_level: None,
+        stream_fn: stream_fn(),
+    }
+}
+
 fn faux_model(reasoning: bool) -> (Faux, Model) {
     let id = if reasoning {
         "reasoning-model"
@@ -330,7 +346,7 @@ async fn passes_reasoning_through_generate_summary_only_for_reasoning_models_wit
         let options = SummarizeOptions {
             api_key: Some("test-key".into()),
             thinking_level: Some(level),
-            ..Default::default()
+            ..summarize_options()
         };
         generate_summary(messages, &model, 2000, None, None, &options)
             .await
@@ -384,7 +400,7 @@ async fn returns_a_compaction_result_with_file_details() {
     faux.0.set_responses(vec![summary_reply()]);
     let options = SummarizeOptions {
         api_key: Some("test-key".into()),
-        ..Default::default()
+        ..summarize_options()
     };
     let result = compact(&preparation, &model, None, &options).await.unwrap();
     assert!(!result.summary.is_empty());
@@ -407,7 +423,7 @@ async fn empty_and_failed_summaries_are_errors() {
         }
         .into(),
     ]);
-    let options = SummarizeOptions::default();
+    let options = summarize_options();
     let messages = vec![user("x")];
     assert_eq!(
         generate_summary(&messages, &model, 1000, None, None, &options)
@@ -449,7 +465,7 @@ async fn a_split_turn_gets_a_turn_prefix_summary() {
     faux.0.set_responses(vec![
         faux_assistant_message("prefix", Default::default()).into()
     ]);
-    let result = compact(&preparation, &model, None, &SummarizeOptions::default())
+    let result = compact(&preparation, &model, None, &summarize_options())
         .await
         .unwrap();
     assert_eq!(
@@ -513,6 +529,7 @@ async fn collects_and_summarizes_an_abandoned_branch() {
     .into()]);
     let options = GenerateBranchSummaryOptions {
         model,
+        stream_fn: stream_fn(),
         api_key: None,
         headers: None,
         session_id: None,

@@ -2,11 +2,38 @@
 //! summarizer, and its system prompt.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use hoocode_agent_harness::utils::output_compression::compress_general;
 use hoocode_agent_types::AgentMessage;
-use hoocode_ai_types::{Content, Message, UserContent};
+use hoocode_ai_stream::AssistantMessageEventStream;
+use hoocode_ai_types::{
+    AssistantMessage, Content, Context, Message, Model, SimpleStreamOptions, UserContent,
+};
 use serde_json::Value;
+
+/// The model call behind every summary, as `streamSimple` is. The caller
+/// supplies it, so this crate does not link the provider registry: the session
+/// passes `hoocode_ai_registry::stream_simple`, and tests pass the same.
+pub type SimpleStreamFn = Arc<
+    dyn Fn(
+            Model,
+            Context,
+            SimpleStreamOptions,
+        ) -> Result<AssistantMessageEventStream, Box<dyn std::error::Error + Send + Sync>>
+        + Send
+        + Sync,
+>;
+
+/// `completeSimple`: the final message of the stream `stream_fn` opens.
+pub(crate) async fn complete_with(
+    stream_fn: &SimpleStreamFn,
+    model: Model,
+    context: Context,
+    options: SimpleStreamOptions,
+) -> Result<AssistantMessage, Box<dyn std::error::Error + Send + Sync>> {
+    Ok(stream_fn(model, context, options)?.result().await)
+}
 
 /// `SUMMARIZATION_SYSTEM_PROMPT`.
 pub const SUMMARIZATION_SYSTEM_PROMPT: &str = "You are a context summarization assistant. Your task is to read a conversation between a user and an AI coding assistant, then produce a structured summary following the exact format specified.

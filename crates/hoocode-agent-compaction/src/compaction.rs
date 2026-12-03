@@ -17,8 +17,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::utils::{
-    compute_file_lists, create_file_ops, extract_file_ops_from_message, format_file_operations,
-    js_len, serialize_conversation, FileOperations, SUMMARIZATION_SYSTEM_PROMPT,
+    complete_with, compute_file_lists, create_file_ops, extract_file_ops_from_message,
+    format_file_operations, js_len, serialize_conversation, FileOperations, SimpleStreamFn,
+    SUMMARIZATION_SYSTEM_PROMPT,
 };
 
 /// `CompactionDetails`: what a compaction entry records about files.
@@ -486,8 +487,10 @@ Be concise. Focus on what's needed to understand the kept suffix.";
 
 /// The request knobs shared by the summarization calls (`apiKey`,
 /// `headers`, `sessionId`, `signal`, `thinkingLevel`).
-#[derive(Debug, Clone, Default)]
+#[derive(Clone)]
 pub struct SummarizeOptions {
+    /// The model call (see [`SimpleStreamFn`]).
+    pub stream_fn: SimpleStreamFn,
     pub api_key: Option<String>,
     pub headers: Option<HashMap<String, String>>,
     /// The session id, sent as `x-opencode-session` on OpenCode Go models.
@@ -539,7 +542,7 @@ async fn summarize(
         reasoning,
         ..Default::default()
     };
-    hoocode_ai_registry::complete_simple(model.clone(), context, stream_options)
+    complete_with(&options.stream_fn, model.clone(), context, stream_options)
         .await
         .map_err(|e| e.to_string())
 }

@@ -116,9 +116,9 @@ in those tables; the generator keeps each crate's Status by name.
 | `ai-provider-openai` | OpenAI provider for hoocode AI | 1 | 3478 / 808 | keep |
 | `ai-provider-openai-codex` | OpenAI Codex (ChatGPT subscription) Responses provider for hoocode AI: SSE and WebSocket transports | 1 | 2668 / 0 | keep |
 | `ai-provider-openai-responses` | OpenAI Responses API provider for hoocode AI | 2 | 2523 / 0 | keep |
-| `ai-registry` | API provider registry for hoocode AI: dispatches streams on model.api | 4 | 308 / 3078 | keep |
+| `ai-registry` | API provider registry for hoocode AI: dispatches streams on model.api | 3 | 308 / 3078 | keep |
 | `ai-sse` | Server-Sent Events decoder shared by the hoocode AI providers | 2 | 216 / 12 | keep |
-| `ai-stream` | Streaming response utilities for hoocode AI | 12 | 600 / 0 | keep |
+| `ai-stream` | Streaming response utilities for hoocode AI | 13 | 600 / 0 | keep |
 | `ai-types` | Shared types for hoocode AI | 40 | 1261 / 0 | keep |
 | `ai-util` | Shared utilities for hoocode AI: JSON repair, hash, headers, sanitization, overflow detection | 14 | 3861 / 163 | keep |
 
@@ -126,7 +126,7 @@ in those tables; the generator keeps each crate's Status by name.
 
 | Crate | Does | Used by | src / tests lines | Status |
 |---|---|---|---|---|
-| `agent-compaction` | Session compaction for hoocode agents | 3 | 1447 / 1326 | keep |
+| `agent-compaction` | Session compaction for hoocode agents | 3 | 1484 / 1355 | keep |
 | `agent-core` | Core agent runtime for hoocode agents | 2 | 2007 / 0 | keep |
 | `agent-harness` | Agent harness for hoocode agents | 6 | 3312 / 1085 | keep |
 | `agent-loop` | Agent loop for hoocode agents | 1 | 3571 / 424 | keep |
@@ -140,7 +140,7 @@ in those tables; the generator keeps each crate's Status by name.
 |---|---|---|---|---|
 | `app-server` | hoocode app-server: Codex app-server protocol over stdio and a Unix socket | 1 | 2923 / 1582 | keep |
 | `app-server-protocol` | Wire types for hoocode's app-server (Codex app-server protocol compatible) | 1 | 1260 / 0 | keep |
-| `code-agent-session` | AgentSession: the agent lifecycle shared by the hoocode run modes | 8 | 9650 / 8255 | keep |
+| `code-agent-session` | AgentSession: the agent lifecycle shared by the hoocode run modes | 8 | 9658 / 8255 | keep |
 | `code-auth` | Credential storage for the hoocode coding agent: auth.json API keys and OAuth tokens with locked refresh | 4 | 876 / 994 | keep |
 | `code-capabilities` | Capability index for the hoocode coding agent: BM25 search over loaded skills, subagents and plugins (DocSearch) | 0 | 577 / 0 | keep |
 | `code-cli` | CLI argument parsing and mode dispatch for the hoocode coding agent | 1 | 11960 / 297 | keep |

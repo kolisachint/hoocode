@@ -1401,6 +1401,7 @@ dependencies = [
  "hoocode-ai-models",
  "hoocode-ai-provider-faux",
  "hoocode-ai-registry",
+ "hoocode-ai-stream",
  "hoocode-ai-types",
  "hoocode-code-session",
  "serde",
