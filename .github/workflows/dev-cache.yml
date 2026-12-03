@@ -1,0 +1,118 @@
+name: dev-cache
+
+# Prebuilt dev dependency cache for cloud sessions (EN-16,
+# docs/design/README.md Engineering). Builds the workspace's test and clippy
+# units with the session's paths and settings, packs the third-party units
+# (scripts/dev/dev_cache.sh pack) and publishes them to the rolling prerelease
+# `dev-cache`. Sessions download the asset at start (scripts/dev/dev_cache.sh
+# fetch) and compile only hoocode-* crates.
+
+on:
+  schedule:
+    - cron: "47 2 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [Cargo.lock, rust-toolchain.toml, Cargo.toml]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dev-cache
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    name: Build and publish the dev cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+
+      # The session path: cloud sessions build in /home/user/hoocode, and cargo
+      # fingerprints can depend on the absolute path. Copy (not symlink, which
+      # would change the canonical path) so the workspace is exactly there.
+      - name: Place the checkout at /home/user/hoocode
+        run: |
+          sudo mkdir -p /home/user
+          sudo chown "$USER" /home/user
+          cp -a "$GITHUB_WORKSPACE" /home/user/hoocode
+
+      # Sessions run as root with CARGO_HOME=/root/.cargo. Runners are not root
+      # and /root/.cargo is not writable, so give the runner user that directory.
+      - name: Set up CARGO_HOME like a session
+        run: |
+          sudo mkdir -p /root/.cargo
+          sudo chown -R "$USER" /root/.cargo
+          echo "CARGO_HOME=/root/.cargo" >> "$GITHUB_ENV"
+
+      - name: Install zstd
+        run: |
+          command -v zstd >/dev/null || sudo apt-get install -y zstd
+
+      # rust-toolchain.toml pins the toolchain; cargo installs it on first use.
+      - name: Install the pinned toolchain
+        working-directory: /home/user/hoocode
+        run: cargo --version && rustc -V
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      - name: Build test units
+        working-directory: /home/user/hoocode
+        run: cargo nextest run --workspace --locked --no-run
+
+      - name: Build clippy units
+        working-directory: /home/user/hoocode
+        run: cargo clippy --workspace --all-targets --locked
+
+      - name: Pack the third-party units
+        working-directory: /home/user/hoocode
+        run: |
+          mkdir -p dist
+          scripts/dev/dev_cache.sh pack dist/
+          scripts/dev/dev_cache.sh key > dist/key.txt
+
+      - name: Publish to the dev-cache prerelease
+        working-directory: /home/user/hoocode
+        run: |
+          set -euo pipefail
+          tag=dev-cache
+          repo="$GITHUB_REPOSITORY"
+          key="$(cat dist/key.txt)"
+
+          if ! gh api "repos/$repo/releases/tags/$tag" >/dev/null 2>&1; then
+            gh api -X POST "repos/$repo/releases" \
+              -f tag_name="$tag" \
+              -f target_commitish=main \
+              -f name="$tag" \
+              -f body='Prebuilt dev dependency cache. Not a release.' \
+              -F prerelease=true
+          fi
+          rel_id="$(gh api "repos/$repo/releases/tags/$tag" --jq .id)"
+
+          for name in "$key.tar.zst" "$key.tar.zst.sha256" "$key.tar.gz" "$key.tar.gz.sha256"; do
+            # Replace an asset of the same name (a re-run for the same key).
+            for id in $(gh api --paginate "repos/$repo/releases/$rel_id/assets" \
+                --jq ".[] | select(.name == \"$name\") | .id"); do
+              gh api -X DELETE "repos/$repo/releases/assets/$id"
+            done
+            gh api -X POST \
+              -H "Content-Type: application/octet-stream" \
+              "https://uploads.github.com/repos/$repo/releases/$rel_id/assets?name=$name" \
+              --input "dist/$name" >/dev/null
+          done
+
+          # Keep the newest 12 assets (3 keys x zst, gz and their sums); delete the rest.
+          gh api --paginate "repos/$repo/releases/$rel_id/assets" \
+            --jq '.[] | [.created_at, .id] | @tsv' \
+            | sort -r | tail -n +13 | cut -f2 \
+            | while read -r id; do
+                gh api -X DELETE "repos/$repo/releases/assets/$id"
+              done
+          echo "published $key"

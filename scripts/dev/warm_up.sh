@@ -76,6 +76,10 @@ run_build() {
   export CARGO_TARGET_DIR="$TARGET"
   export CARGO_TERM_COLOR=never
 
+  # Prebuilt third-party units (EN-16). Runs here, before cargo starts, so the
+  # build never sees a half-unpacked target. Always exits 0.
+  bash "$REPO/scripts/dev/dev_cache.sh" fetch || true
+
   if cargo nextest --version >/dev/null 2>&1; then
     nice -n 10 cargo nextest run --workspace --locked --no-run
   else
