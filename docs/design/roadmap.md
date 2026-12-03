@@ -1,6 +1,6 @@
 # Roadmap
 
-Status (2026-11-19): one plan for all areas. Now starts with PL-17 (tool identity, option D). It replaces the core, TUI, and themes and keybindings plans. 112 open rows in the area docs' Open tables, 12 of them marked Done. This plan lists 37 next, 13 need a user decision, 51 deferred behind a trigger or gate.
+Status (2026-12-03): one plan for all areas. Build speed (EN-16 to EN-30, designed 2026-12-03) is the user's priority and sits at the top of Next. Then PL-17 (tool identity, option D). It replaces the core, TUI, and themes and keybindings plans. 112 open rows in the area docs' Open tables, 12 of them marked Done. This plan lists 37 next, 13 need a user decision, 51 deferred behind a trigger or gate.
 
 Rule: when the user asks to implement, ask which item first. The top of Next is the recommendation.
 
@@ -31,6 +31,25 @@ Rule: when the user asks to implement, ask which item first. The top of Next is 
 ## Next
 
 Ordered. Items with no trigger, or a met one. The approved performance order is kept (RT-1, RT-2 to RT-9, RT-10 and RT-11, rule debt RT-12 to RT-15, then RT-16). Small items from other areas are placed between them.
+
+### Build speed (user priority, 2026-12-03)
+
+Plan, numbers and phases: [README.md, Engineering, Build speed](README.md#how-it-works). Each step records numbers A, B and C before and after.
+
+B1. [EN-29](README.md#open) Container toolchain at session start (S). P0.
+B2. [EN-28](README.md#open) Baselines for numbers A, B and C (S). P0.
+B3. [EN-16](README.md#open) Prebuilt dependency cache `dev-cache` for cloud sessions; step 0 proves cargo reuses the units (M). P1.
+B4. [EN-17](README.md#open) sccache on the GitHub Actions cache in CI (S). P1.
+B5. [EN-24](README.md#open) Skip Rust jobs on docs-only changes (S). P4, cheap, can go early.
+B6. [EN-18](README.md#open) Drop aws-lc; ring is the one crypto provider (M). P2.
+B7. [EN-20](README.md#open) Workspace dependencies and feature unification (S). P2.
+B8. [EN-19](README.md#open) One HTTP stack, reqwest 0.13 (S). P2.
+B9. [EN-21](README.md#open) Lift the provider registry out of the agent layer (M). P3.
+B10. [EN-22](README.md#open) Take the TUI off the subagent engine (M, Haiku subagent). P3.
+B11. [EN-23](README.md#open) Merge three tiny crates (S). P3.
+B12. [EN-27](README.md#open) Release: one macOS leg per arch (S). P4.
+B13. [EN-25](README.md#open) Build tests once, run in two partitions, only if `test` is still over 150 s (S). P4.
+B14. [EN-5](README.md#open) Re-measure, decide mold; then [EN-30](README.md#open) fewer test binaries if linking still dominates (M). P5.
 
 ### Now
 
@@ -79,6 +98,7 @@ Ordered. Items with no trigger, or a met one. The approved performance order is 
 
 | ID | Question | Recommended answer |
 |---|---|---|
+| [EN-26](README.md#open) | Stop re-running CI on every push to `main` (require up-to-date PR branches, keep the nightly run)? | Yes |
 | [EN-6](README.md#open) | Add a doctest step to CI, or drop the doctest rule? | Add the step for the crates that have doctests |
 | [EN-9](README.md#open) | Fix `hoocode update` to print the command for the install method now? | Yes, now |
 | [EN-11](README.md#open) | Build for Windows? | No. Wait until a user asks |
@@ -98,7 +118,7 @@ Ordered. Items with no trigger, or a met one. The approved performance order is 
 | ID | Item | Trigger |
 |---|---|---|
 | [EN-4](README.md#open) | Highlight opt-level experiment | Measure with EN-5 |
-| [EN-5](README.md#open) | Re-measure the build, decide on mold | After EN-2 and EN-4 |
+| [EN-5](README.md#open) | Re-measure the build, decide on mold | After EN-2 and EN-4; also closes the build speed plan (B14) |
 | [EN-10](README.md#open) | Remove the dead `publish_crates` input | Next edit to `release.yml` |
 | [EN-12](README.md#open) | macOS signing | Users hit the browser warning, and an Apple Developer ID exists |
 | [RT-17](runtime.md#open) | `parse_streaming_json`: repair once, byte scan | Measure first (RT-16) |
