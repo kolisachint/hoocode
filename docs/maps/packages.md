@@ -18,7 +18,7 @@ code-main (bin `hoocode`)
   └─ code-cli ── parses args, picks a mode, wires the session (runtime.rs)
        ├─ interactive → code-tui-app ── code-tui-widgets, code-tui-selectors, code-tui-theme, code-modes (skip-permissions flag),
        │                                code-tui-keybindings → tui-* library
-       ├─ print / json → code-print
+       ├─ print / json → code-cli (`print`)
        ├─ rpc         → code-rpc (also how subagent children talk to the parent)
        └─ app-server  → app-server, app-server-protocol (hoobot, Codex TUI)
   all modes → code-agent-session (AgentSession: one agent's lifecycle)
@@ -72,7 +72,7 @@ Layering: `ai-*` knows nothing of agents; `agent-*` knows nothing of the coding 
 | Where a tool comes from (built-in, plugin WASM, MCP: `ToolOrigin`) and the selectors that match it (`plugin:`, `mcp:`, a name) | `agent-types` (`tool_origin.rs`); carried by `ToolDefinition` (`code-tool-api`) and `AgentTool`, and reported by `AgentEvent::ToolExecutionStart`. Names: `agent-mcp` (`naming.rs`) for MCP, `code-cli` (`ext_tools.rs`) for plugin tools; collisions: `code-agent-session` (`admit_new_tools`, `refresh_tool_registry` in `session.rs`); `--tools` matching: `tool_listed` |
 | A model provider | `ai-provider-<name>`, registered in `ai-registry` |
 | A login flow | `ai-oauth-<name>`, stored by `code-auth` |
-| The model list | `ai-models-catalog` (`data/models.json`, generated from models.dev by `hoocode-models-sync`; hand rules in `data/overrides.json`), `code-models` (models.json) |
+| The model list | `ai-models` (`catalog`, `data/models.json`, generated from models.dev by `hoocode-models-sync`; hand rules in `data/overrides.json`), `code-models` (models.json) |
 | Settings keys | `code-settings` |
 | Config paths, env prefixes | `code-paths` |
 | MCP server discovery, `mcp.json` precedence, folder and plugin trust, `/mcp` states | `code-mcp` (`config.rs`, `trust.rs`, `discover.rs`); design in [agent.md](../design/agent.md) |
@@ -103,8 +103,7 @@ in those tables; the generator keeps each crate's Status by name.
 | Crate | Does | Used by | src / tests lines | Status |
 |---|---|---|---|---|
 | `ai-env` | Environment and API key handling for hoocode AI | 8 | 343 / 0 | keep |
-| `ai-models` | LLM model registry and discovery for hoocode AI | 11 | 344 / 247 | keep |
-| `ai-models-catalog` | Model catalog data (LLM and image models) for hoocode AI, generated from models.dev | 1 | 24 / 0 | keep |
+| `ai-models` | LLM model registry and discovery for hoocode AI | 11 | 357 / 256 | keep |
 | `ai-oauth` | OAuth core for hoocode AI: types, PKCE, callback server, provider registry | 7 | 1084 / 0 | keep |
 | `ai-oauth-anthropic` | Anthropic (Claude Pro/Max) OAuth flow for hoocode AI | 1 | 544 / 0 | keep |
 | `ai-oauth-github-copilot` | GitHub Copilot OAuth device flow for hoocode AI | 1 | 675 / 0 | keep |
@@ -120,7 +119,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `ai-registry` | API provider registry for hoocode AI: dispatches streams on model.api | 4 | 308 / 3078 | keep |
 | `ai-sse` | Server-Sent Events decoder shared by the hoocode AI providers | 2 | 216 / 12 | keep |
 | `ai-stream` | Streaming response utilities for hoocode AI | 12 | 600 / 0 | keep |
-| `ai-types` | Shared types for hoocode AI | 41 | 1261 / 0 | keep |
+| `ai-types` | Shared types for hoocode AI | 40 | 1261 / 0 | keep |
 | `ai-util` | Shared utilities for hoocode AI: JSON repair, hash, headers, sanitization, overflow detection | 14 | 3861 / 163 | keep |
 
 ### Agent runtime (`agent-*`)
@@ -133,7 +132,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `agent-loop` | Agent loop for hoocode agents | 1 | 3571 / 424 | keep |
 | `agent-mcp` | MCP client for hoocode agents on rmcp: stdio and Streamable HTTP servers, tool calls with progress, caps and deadlines | 3 | 2032 / 1987 | keep |
 | `agent-session` | Session trees for hoocode agents: entry format, storage, repositories | 2 | 2414 / 0 | keep |
-| `agent-types` | Shared types for hoocode agents | 24 | 1581 / 0 | keep |
+| `agent-types` | Shared types for hoocode agents | 23 | 1581 / 0 | keep |
 
 ### Coding agent (`code-*`, `app-server*`)
 
@@ -144,7 +143,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `code-agent-session` | AgentSession: the agent lifecycle shared by the hoocode run modes | 8 | 9650 / 8255 | keep |
 | `code-auth` | Credential storage for the hoocode coding agent: auth.json API keys and OAuth tokens with locked refresh | 4 | 876 / 994 | keep |
 | `code-capabilities` | Capability index for the hoocode coding agent: BM25 search over loaded skills, subagents and plugins (DocSearch) | 0 | 577 / 0 | keep |
-| `code-cli` | CLI argument parsing and mode dispatch for the hoocode coding agent | 1 | 11662 / 0 | keep |
+| `code-cli` | CLI argument parsing and mode dispatch for the hoocode coding agent | 1 | 11960 / 297 | keep |
 | `code-main` | Main entry point for the hoocode coding agent | 0 | 6 / 3584 | the `hoocode` binary |
 | `code-mcp` | MCP server discovery and folder/plugin trust for the hoocode coding agent: mcp.json sources, precedence, trust store and /mcp states (no MCP client here) | 3 | 2031 / 0 | keep |
 | `code-media` | Image handling for the hoocode coding agent: format sniffing, resize/re-encode for model input | 3 | 1582 / 608 | keep |
@@ -154,7 +153,6 @@ in those tables; the generator keeps each crate's Status by name.
 | `code-paths` | App identity, config directories and path helpers for the hoocode coding agent | 21 | 1145 / 475 | keep |
 | `code-permissions` | Permission gate for the hoocode coding agent: per-mode tool policy from hoo-config.json and approval prompts | 4 | 2275 / 1691 | keep |
 | `code-plugins` | Plugins for the hoocode coding agent: loading Agent Plugins 1.0 and Claude plugin layouts (discovery, precedence, folder trust, and the skills and MCP servers they contribute), and installing them from git marketplaces | 5 | 5295 / 2783 | keep |
-| `code-print` | Output formatting for the hoocode coding agent | 1 | 297 / 297 | keep |
 | `code-prompts` | Prompt templates for the hoocode coding agent | 2 | 801 / 0 | keep |
 | `code-resources` | Resources for the hoocode coding agent: skills, prompt templates, slash commands, agent definitions, context files | 7 | 4474 / 3149 | keep |
 | `code-rpc` | RPC mode for the hoocode coding agent | 2 | 1585 / 1055 | keep |
@@ -186,8 +184,7 @@ in those tables; the generator keeps each crate's Status by name.
 
 | Crate | Does | Used by | src / tests lines | Status |
 |---|---|---|---|---|
-| `tui-components` | UI components for the hoocode TUI | 4 | 10775 / 7835 | keep |
-| `tui-editing` | Text editing primitives for the hoocode TUI | 1 | 303 / 0 | keep |
+| `tui-components` | UI components for the hoocode TUI | 4 | 11079 / 7835 | keep |
 | `tui-fuzzy` | Fuzzy matching for the hoocode TUI | 4 | 365 / 0 | keep |
 | `tui-glyphs` | The TUI status glyphs and their animation frames: one set for every surface | 3 | 146 / 0 | keep |
 | `tui-highlight` | Syntax highlighting for the hoocode TUI, using the highlight.js 10.7.3 engine and grammars | 1 | 2327 / 291 | keep |
@@ -217,7 +214,7 @@ later the same day (65 crates), so `ai-provider-azure` is listed below too.
 | 5 umbrellas: `hoocode`, `agent`, `ai`, `code`, `tui` | Only for crates.io, which is dropped | `ai`'s tests moved to `ai-registry` (below); `ai`'s `oauth_providers` test was dropped, as it only tested the umbrella's own install wrapper |
 | `agent-mcp` | **Kept 2026-10-14, not deleted.** It is the home of the MCP client that [agent.md](../design/agent.md) builds on rmcp | See [README.md](../design/README.md) Engineering decisions |
 | `agent-orchestrator`, `agent-tools` | hoocode SDK ports the product never calls; `code-agent-session` does the job | Nothing |
-| `ai-images` | No tool or command generates images | Not done: `ai-models-catalog`'s `IMAGE_MODELS_JSON` and `data/image-models.json` still exist and are maintained by hand (models.dev lists no image models). A follow-up. |
+| `ai-images` | No tool or command generates images | Not done: `ai-models` `catalog::IMAGE_MODELS_JSON` and `data/image-models.json` still exist and are maintained by hand (models.dev lists no image models). A follow-up. |
 | `code-extensions` | Unused WASM host; costs ~55 s per clean build | `build-speed.md` D5 no longer applies |
 
 **Moved to `ai-registry`** (`crates/hoocode-ai-registry/tests/it/`): `cache_retention`,
@@ -227,7 +224,7 @@ their `tests/data/red-circle.png`. Imports now name the leaf crates directly.
 **Azure removed (`ai-provider-azure`, 65 crates).** The decision said "Not used", and the
 provider was wired into `ai-registry` only, so it was deleted with its `azure-openai-responses`
 API, the `AZURE_OPENAI_*` env vars, the `/login` display name, the help text and the 47
-`azure-openai-responses` entries in `ai-models-catalog`. `ai-provider-openai-responses` keeps
+`azure-openai-responses` entries in `ai-models` (`catalog`). `ai-provider-openai-responses` keeps
 the shared Responses plumbing; only its doc comments mentioned Azure. The catalog now has
 1182 entries at the time. The models.dev sync (`hoocode-models-sync`) filters the Azure
 provider out (`DROPPED_PROVIDERS`), so a regeneration does not bring it back. Its

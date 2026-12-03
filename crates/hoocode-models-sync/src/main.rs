@@ -1,6 +1,6 @@
 //! `models-sync`: regenerates the hoocode model catalog from models.dev.
 //!
-//! Run from the workspace (see `crates/hoocode-ai-models-catalog/README.md`):
+//! Run from the workspace (see `crates/hoocode-ai-models/README.md`):
 //!
 //! ```text
 //! cargo run -p hoocode-models-sync --bin models-sync
@@ -89,9 +89,9 @@ fn read(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))
 }
 
-/// `crates/hoocode-ai-models-catalog/data`, found from this crate's manifest.
+/// `crates/hoocode-ai-models/data`, found from this crate's manifest.
 fn default_data_dir() -> PathBuf {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hoocode-ai-models-catalog/data");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hoocode-ai-models/data");
     dir.canonicalize().unwrap_or(dir)
 }
 

@@ -1513,15 +1513,10 @@ dependencies = [
 name = "hoocode-ai-models"
 version = "1.0.0"
 dependencies = [
- "hoocode-ai-models-catalog",
  "hoocode-ai-types",
  "serde",
  "serde_json",
 ]
-
-[[package]]
-name = "hoocode-ai-models-catalog"
-version = "1.0.0"
 
 [[package]]
 name = "hoocode-ai-oauth"
@@ -1908,7 +1903,6 @@ dependencies = [
  "hoocode-code-paths",
  "hoocode-code-permissions",
  "hoocode-code-plugins",
- "hoocode-code-print",
  "hoocode-code-prompts",
  "hoocode-code-resources",
  "hoocode-code-rpc",
@@ -2057,16 +2051,6 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
-]
-
-[[package]]
-name = "hoocode-code-print"
-version = "1.0.0"
-dependencies = [
- "hoocode-agent-types",
- "hoocode-ai-types",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -2519,7 +2503,6 @@ version = "1.0.0"
 dependencies = [
  "hoocode-home",
  "hoocode-runtime",
- "hoocode-tui-editing",
  "hoocode-tui-fuzzy",
  "hoocode-tui-images",
  "hoocode-tui-keys",
@@ -2531,10 +2514,6 @@ dependencies = [
  "unicode-segmentation",
  "vt100",
 ]
-
-[[package]]
-name = "hoocode-tui-editing"
-version = "1.0.0"
 
 [[package]]
 name = "hoocode-tui-fuzzy"

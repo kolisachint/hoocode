@@ -7,7 +7,7 @@
 //! astral-plane characters (surrogate pairs), which is an accepted,
 //! documented deviation.
 
-use hoocode_tui_editing::{KillPushOptions, KillRing, UndoStack};
+use crate::editing::{KillPushOptions, KillRing, UndoStack};
 use hoocode_tui_keys::{decode_kitty_printable, KeybindingsManager};
 use hoocode_tui_render::{Component, CURSOR_MARKER};
 use hoocode_tui_util::{is_punctuation_char, is_whitespace_char, slice_by_column, visible_width};

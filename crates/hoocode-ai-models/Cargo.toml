@@ -17,7 +17,6 @@ publish = true
 doctest = false
 
 [dependencies]
-hoocode-ai-models-catalog = { workspace = true }
 hoocode-ai-types = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

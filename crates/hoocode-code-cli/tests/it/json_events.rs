@@ -7,7 +7,7 @@ use hoocode_ai_types::{
     AssistantMessage, AssistantMessageEvent, Content, StopReason, TextContent, ThinkingContent,
     ToolCallContent, ToolResultMessage, Usage,
 };
-use hoocode_code_print::json_line;
+use hoocode_code_cli::print::json_line;
 use serde_json::json;
 
 fn line(event: &AgentEvent) -> String {

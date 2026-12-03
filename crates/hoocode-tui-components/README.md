@@ -24,3 +24,6 @@ definition lists/inline images).
 vertical cursor movement (including the sticky preferred-column algorithm),
 undo/kill-ring, prompt history, synchronous autocomplete, paste markers and a
 character-jump mode; see `src/editor/editor.rs`.
+
+Text editing primitives (`editing`): an Emacs-style kill/yank ring and a generic
+clone-on-push undo stack. They used to be the separate crate `hoocode-tui-editing`.

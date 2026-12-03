@@ -16,6 +16,7 @@ use hoocode_app_server::{ModelEntry, ScopedInfo};
 use hoocode_code_auth::AuthStorage;
 use hoocode_code_permissions::{ApprovalChannel, HeadlessClearanceRelay, HooPermissionGate};
 
+use crate::print::{json_line, text_result, PrintMode};
 use hoocode_code_agent_session::{
     create_agent_session, AgentSession, AgentSessionEvent, AgentSessionRuntime,
     AgentSessionRuntimeDiagnostic, AgentSessionServices, AutoNameMode, BaseTools, BaseToolsFactory,
@@ -25,7 +26,6 @@ use hoocode_code_models::{
     clamp_effort, match_scoped_model, parse_thinking_level, resolve_cli_model, resolve_model_scope,
     resolve_scoped_models, AuthLookup, ModelRegistry, ResolvedScoped,
 };
-use hoocode_code_print::{json_line, text_result, PrintMode};
 use hoocode_code_resources::DefaultResourceLoaderOptions;
 use hoocode_code_session::SessionManager;
 use hoocode_code_settings::{ScopedModel as ScopedEntry, Settings, SettingsManager};
@@ -38,7 +38,7 @@ use std::sync::{Arc, Mutex};
 pub enum RuntimeError {
     Setup(String),
     Agent(String),
-    Print(hoocode_code_print::PrintError),
+    Print(crate::print::PrintError),
 }
 
 impl std::fmt::Display for RuntimeError {
@@ -53,8 +53,8 @@ impl std::fmt::Display for RuntimeError {
 
 impl std::error::Error for RuntimeError {}
 
-impl From<hoocode_code_print::PrintError> for RuntimeError {
-    fn from(e: hoocode_code_print::PrintError) -> Self {
+impl From<crate::print::PrintError> for RuntimeError {
+    fn from(e: crate::print::PrintError) -> Self {
         RuntimeError::Print(e)
     }
 }

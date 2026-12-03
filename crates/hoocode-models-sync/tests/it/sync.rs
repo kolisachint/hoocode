@@ -302,7 +302,7 @@ fn numbers_are_written_like_the_committed_file() {
 fn the_committed_catalog_is_already_in_canonical_form() {
     // If this fails, the file was edited or written by something other than
     // models-sync. Regenerate it with models-sync instead.
-    let committed = include_str!("../../../hoocode-ai-models-catalog/data/models.json");
+    let committed = include_str!("../../../hoocode-ai-models/data/models.json");
     let models = parse_catalog(committed).expect("the committed catalog parses");
     assert_eq!(to_json(&models), committed);
 }

@@ -1,7 +1,7 @@
 name: Models sync
 
 # Weekly refresh of the model catalog from models.dev (crates/hoocode-models-sync).
-# The tool rewrites crates/hoocode-ai-models-catalog/data/models.json; this
+# The tool rewrites crates/hoocode-ai-models/data/models.json; this
 # workflow opens a PR with that change and the report as its body. Nothing is
 # merged or pushed to main by the bot.
 
@@ -58,7 +58,7 @@ jobs:
           body-path: ${{ runner.temp }}/report.md
           commit-message: "chore(models): sync catalog from models.dev"
           # Only the catalog file: the tool writes nothing else.
-          add-paths: crates/hoocode-ai-models-catalog/data/models.json
+          add-paths: crates/hoocode-ai-models/data/models.json
           delete-branch: true
       - run: sccache --show-stats
         if: always()

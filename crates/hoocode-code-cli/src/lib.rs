@@ -20,6 +20,7 @@ mod native_child;
 mod native_tools;
 mod plugin_command;
 mod plugin_live;
+pub mod print;
 mod runtime;
 mod session_flags;
 
@@ -29,7 +30,7 @@ pub use args::{
 };
 pub use help::{print_help, render_help};
 
-use hoocode_code_print::PrintMode;
+use crate::print::PrintMode;
 use hoocode_code_settings::SettingsManager;
 use std::io::{IsTerminal, Read, Write};
 

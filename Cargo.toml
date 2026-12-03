@@ -6,7 +6,6 @@ members = [
     "crates/hoocode-ai-env",
     "crates/hoocode-home",
     "crates/hoocode-ai-models",
-    "crates/hoocode-ai-models-catalog",
     "crates/hoocode-models-sync",
     "crates/hoocode-ai-oauth",
     "crates/hoocode-ai-oauth-anthropic",
@@ -56,7 +55,6 @@ members = [
     "crates/hoocode-code-plugins",
     "crates/hoocode-code-native",
     "crates/hoocode-code-wasm",
-    "crates/hoocode-code-print",
     "crates/hoocode-code-prompts",
     "crates/hoocode-code-resources",
     "crates/hoocode-code-rpc",
@@ -76,7 +74,6 @@ members = [
 
     # TUI namespace
     "crates/hoocode-tui-components",
-    "crates/hoocode-tui-editing",
     "crates/hoocode-tui-fuzzy",
     "crates/hoocode-tui-highlight",
     "crates/hoocode-tui-images",
@@ -107,7 +104,6 @@ rust-version = "1.95"
 hoocode-ai-env = { path = "crates/hoocode-ai-env" }
 hoocode-home = { path = "crates/hoocode-home" }
 hoocode-ai-models = { path = "crates/hoocode-ai-models" }
-hoocode-ai-models-catalog = { path = "crates/hoocode-ai-models-catalog" }
 hoocode-ai-oauth = { path = "crates/hoocode-ai-oauth" }
 hoocode-ai-oauth-anthropic = { path = "crates/hoocode-ai-oauth-anthropic" }
 hoocode-ai-oauth-github-copilot = { path = "crates/hoocode-ai-oauth-github-copilot" }
@@ -145,7 +141,6 @@ hoocode-code-task-store = { path = "crates/hoocode-code-task-store" }
 hoocode-code-tools-optin = { path = "crates/hoocode-code-tools-optin" }
 hoocode-code-main = { path = "crates/hoocode-code-main" }
 hoocode-code-media = { path = "crates/hoocode-code-media" }
-hoocode-code-print = { path = "crates/hoocode-code-print" }
 hoocode-code-models = { path = "crates/hoocode-code-models" }
 hoocode-code-auth = { path = "crates/hoocode-code-auth" }
 hoocode-code-mcp = { path = "crates/hoocode-code-mcp" }
@@ -173,7 +168,6 @@ hoocode-code-tui-widgets = { path = "crates/hoocode-code-tui-widgets" }
 hoocode-code-tui-keybindings = { path = "crates/hoocode-code-tui-keybindings" }
 hoocode-code-tui-theme = { path = "crates/hoocode-code-tui-theme" }
 hoocode-tui-components = { path = "crates/hoocode-tui-components" }
-hoocode-tui-editing = { path = "crates/hoocode-tui-editing" }
 hoocode-tui-fuzzy = { path = "crates/hoocode-tui-fuzzy" }
 hoocode-tui-highlight = { path = "crates/hoocode-tui-highlight" }
 hoocode-tui-images = { path = "crates/hoocode-tui-images" }
