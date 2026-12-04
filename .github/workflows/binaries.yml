@@ -35,7 +35,7 @@ env:
 
 jobs:
   build:
-    name: Build ${{ matrix.target }}
+    name: Build ${{ matrix.id }}
     runs-on: ${{ matrix.os }}
     env:
       # Every target this job builds (space-separated).
@@ -52,14 +52,17 @@ jobs:
         include:
           # Linux builds link musl statically, so one binary runs on any distro.
           - target: x86_64-unknown-linux-musl
+            id: x86_64-unknown-linux-musl
             os: ubuntu-latest
           - target: aarch64-unknown-linux-musl
+            id: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
-          # Two macOS legs, run in parallel on macos-latest (arm64). The x86_64
-          # leg is cross-built on the arm64 runner, so it is not run (see Smoke test).
-          - target: aarch64-apple-darwin
-            os: macos-latest
-          - target: x86_64-apple-darwin
+          # One macOS job builds both darwin targets on macos-latest (arm64):
+          # macOS runners are often not available, so a release asks for one,
+          # not two (2026-12-04). The x86_64 binary is cross-built, so it is
+          # not run (see Smoke test).
+          - target: aarch64-apple-darwin x86_64-apple-darwin
+            id: apple-darwin
             os: macos-latest
           # No Windows build: it was the slowest leg of every release.
 
@@ -88,7 +91,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.id }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-targets: false
 
@@ -143,7 +146,7 @@ jobs:
         if: github.event_name != 'release' && !inputs.upload
         uses: actions/upload-artifact@v7
         with:
-          name: hoocode-${{ matrix.target }}
+          name: hoocode-${{ matrix.id }}
           path: dist/*.tar.gz
 
       - name: sccache stats

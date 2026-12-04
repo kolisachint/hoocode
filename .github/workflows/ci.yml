@@ -7,6 +7,11 @@ name: CI
 # the single check to require in branch protection: it passes when every gate
 # passed or was skipped. There is no push trigger (EN-26): main is checked by
 # the PR that merged, and the nightly schedule covers the rest.
+#
+# macOS (test-macos) runs nightly, in release gates and by hand. On a pull
+# request it runs only when the PR carries the label ci:macos, read live from
+# the API, so adding the label and re-running works; ci-macos-label.yml does
+# that re-run when the label is added. macOS runners are often not available.
 
 on:
   pull_request:
@@ -36,8 +41,13 @@ jobs:
     # Decides whether the compile jobs run. Only a pull request whose changed
     # files are all docs can skip them. Every other event runs them.
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
+      macos: ${{ steps.macos.outputs.macos }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -64,6 +74,27 @@ jobs:
           fi
           echo "rust=$rust" >> "$GITHUB_OUTPUT"
           echo "changes: rust=$rust ($EVENT)"
+      - name: Decide whether macOS runs
+        id: macos
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Every event but a pull request runs macOS (nightly, release gates,
+          # by hand). A pull request needs the label ci:macos, read now rather
+          # than from the event, so a re-run after adding it picks it up.
+          macos=true
+          if [ "$EVENT" = pull_request ]; then
+            macos=false
+            if gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name' | grep -qx 'ci:macos'; then
+              macos=true
+            fi
+          fi
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+          echo "changes: macos=$macos ($EVENT)"
 
   fmt:
     runs-on: ubuntu-latest
@@ -129,7 +160,7 @@ jobs:
     # limits) must not come back without paying for the whole workspace on a
     # scarce runner.
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.macos == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     env:

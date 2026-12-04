@@ -1,9 +1,11 @@
 name: Release
 
-# Fast path: CI gates (parallel, via ci.yml) → bump + tag + GitHub release →
-# binaries for 4 targets in parallel, then SHA256SUMS and npm (binaries.yml).
-# crates.io publishing is deferred: publish_crates is accepted but does nothing
-# (see docs/design/distribution.md).
+# The one release path: optional CI gates (via ci.yml, macOS included) → bump +
+# tag + GitHub release → binaries for 4 targets (two Linux jobs, one macOS job),
+# then SHA256SUMS, npm and PyPI (binaries.yml). Started by merge-release.yml for
+# a PR labelled release:patch / minor / major, or by hand here. Gates are off by
+# default: main is the tree the merged PR's CI passed. crates.io publishing is
+# deferred.
 
 on:
   workflow_dispatch:
@@ -13,12 +15,8 @@ on:
         required: true
         type: choice
         options: [patch, minor, major]
-      skip_gates:
-        description: "Skip CI gates (the commit is already green on main)"
-        type: boolean
-        default: false
-      publish_crates:
-        description: "Deferred: crates.io publishing is off; this does nothing"
+      gates:
+        description: "Run the CI gates first (macOS included); main is already the tree a PR's CI passed"
         type: boolean
         default: false
       expected_sha:
@@ -34,15 +32,12 @@ on:
         description: "The PR merge commit; fail unless main HEAD is exactly this"
         type: string
         default: ""
-      skip_gates:
-        type: boolean
-        default: false
-      publish_crates:
+      gates:
         type: boolean
         default: false
 
-# Shared with release-tag.yml (same group name) so the two can never run at once
-# and race on the version or on pushes to main. cancel-in-progress is false, so
+# One release at a time, so two can never race on the version or on pushes to
+# main. cancel-in-progress is false, so
 # a running release is never cut short, but GitHub keeps only ONE pending run
 # per group: a third arrival cancels the second. A run shown as "cancelled"
 # while waiting did not release; dispatch it again once the group is free.
@@ -52,10 +47,13 @@ concurrency:
 
 jobs:
   gates:
-    if: ${{ !inputs.skip_gates }}
+    if: ${{ inputs.gates }}
     uses: ./.github/workflows/ci.yml
+    # ci.yml's changes job reads PR labels; a caller granting less fails.
     permissions:
       contents: read
+      issues: read
+      pull-requests: read
 
   tag:
     needs: gates
@@ -73,9 +71,9 @@ jobs:
           # main's ruleset rejects direct pushes; on a personal repo only a
           # repository admin can bypass it, and GITHUB_TOKEN has no role. So the
           # push uses GH_TOKEN (the owner's token, as in models-sync.yml; needs
-          # Contents: write on this repo) when it is set. Pushes with it start workflows:
-          # release-tag.yml refuses the bot's "Release vX" commit, so no double
-          # release.
+          # Contents: write on this repo) when it is set. Pushes with it start
+          # workflows: merge-release.yml skips the "Release vX" commit, and a
+          # tag push starts nothing.
           token: ${{ secrets.GH_TOKEN || secrets.GITHUB_TOKEN }}
           # The "git push origin HEAD:main" step below uses these persisted
           # credentials (v7 keeps them in an includeIf file, removed post-job).
@@ -129,12 +127,3 @@ jobs:
       contents: write
       id-token: write
     secrets: inherit
-
-  crates:
-    # Deferred (docs/design/distribution.md): 34 of 42 crates are unpublished and
-    # a first publish hits crates.io rate limits. The label only leaves a note.
-    needs: tag
-    if: ${{ !cancelled() && needs.tag.result == 'success' && inputs.publish_crates }}
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "::notice::crates.io publishing is deferred; release:crates / publish_crates did nothing."

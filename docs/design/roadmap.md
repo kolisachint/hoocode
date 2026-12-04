@@ -121,7 +121,6 @@ B15. [EN-31](README.md#open) `dev-cache` also holds hoocode units and test binar
 |---|---|---|
 | [EN-4](README.md#open) | Highlight opt-level experiment | Measure with EN-5 |
 | [EN-5](README.md#open) | Re-measure the build, decide on mold | After EN-2 and EN-4; also closes the build speed plan (B14) |
-| [EN-10](README.md#open) | Remove the dead `publish_crates` input | Next edit to `release.yml` |
 | [EN-12](README.md#open) | macOS signing | Users hit the browser warning, and an Apple Developer ID exists |
 | [RT-17](runtime.md#open) | `parse_streaming_json`: repair once, byte scan | Measure first (RT-16) |
 | [RT-18](runtime.md#open) | Responses text: drop the `current_item` mirror | Measure first (RT-16) |

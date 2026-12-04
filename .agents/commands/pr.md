@@ -1,6 +1,6 @@
 ---
 description: Branch, commit, push and open a labelled PR (CI releases on merge)
-argument-hint: "<patch|minor|major|none> [crates] [fast] [draft] [auto] [title=\"...\"]"
+argument-hint: "<patch|minor|major|none> [gates] [macos] [draft] [auto] [title=\"...\"]"
 ---
 Ship the current work as a GitHub pull request. Do every step yourself with
 `git` and `gh`; only stop where this says to ask. Arguments: `$ARGUMENTS`
@@ -9,10 +9,10 @@ Ship the current work as a GitHub pull request. Do every step yourself with
 
 | Arg | Meaning | PR label |
 |---|---|---|
-| `patch` / `minor` / `major` | release level, **required** (first arg) | `rust:<level>` |
+| `patch` / `minor` / `major` | release level, **required** (first arg) | `release:<level>` |
 | `none` | merge without a release | (no release label) |
-| `crates` | deferred: crates.io publishing is off, the label only leaves a notice | `release:crates` |
-| `fast` | release skips CI gates (PR CI already ran) | `release:skip-gates` |
+| `gates` | run the CI gates again before tagging (off by default: PR CI already ran) | `release:gates` |
+| `macos` | run the macOS tests on this PR (off by default) | `ci:macos` |
 | `draft` | open as a draft PR | — |
 | `auto` | enable auto-merge (merge commit) once checks pass | — |
 | `title="..."` | PR title; otherwise derive it from the commits | — |
@@ -48,12 +48,12 @@ missing or not one of the five values, stop and show the usage line.
    - If clippy fails, stop and report. Do not push red code.
 6. **Push.** `git push -u origin HEAD` (use `--force-with-lease` only if step 4 rebased an already-pushed branch).
 7. **Labels.** Create any that are missing (`gh label create ... --force` is idempotent):
-   - `rust:patch` `rust:minor` `rust:major` — colour `0E8A16`, "Release level on merge"
-   - `release:crates` — `1D76DB`, "Also publish to crates.io"
-   - `release:skip-gates` — `FBCA04`, "Release skips CI gates"
+   - `release:patch` `release:minor` `release:major` — colour `0E8A16`, "Release level on merge"
+   - `release:gates` — `FBCA04`, "Run CI gates before a labelled release"
+   - `ci:macos` — `1D76DB`, "Run the macOS tests on this PR"
 8. **PR.**
    - If a PR for this branch already exists (`gh pr view --json number,url`),
-     update it: replace any `rust:*` label with the new one and add the flag labels.
+     update it: replace any `release:<level>` (or old `rust:*`) label with the new one and add the flag labels.
    - Otherwise `gh pr create --base <base> --title ... --body ...` (add `--draft` if asked),
      with `--label` for each label.
    - Body: summary bullets, the release level, and a `## Test plan` section.

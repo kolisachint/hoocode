@@ -484,9 +484,12 @@ cmd_fetch() {
 cmd_publish() {
   local outdir="${1:?usage: dev_cache.sh publish <outdir>}"
   local repo="${GITHUB_REPOSITORY:-kolisachint/hoocode}" tag=dev-cache
-  local k host commit rel_id f name id body
+  local k host home commit rel_id f name id body
   k="$(key)" || die "cannot compute the key"
   host="$(host_triple)"
+  # One slot per host and CARGO_HOME: the cloud and the Linux laptop share a
+  # host triple but not a CARGO_HOME, so each prunes only its own assets.
+  home="$(printf '%s' "$(cargo_home)" | sha256_stdin | cut -c1-8)"
   commit="$(git -C "$REPO" rev-parse HEAD)"
   ls "$outdir/$k".tar.* >/dev/null 2>&1 || die "no $outdir/$k.tar.* to publish"
   if ! gh api "repos/$repo/releases/tags/$tag" >/dev/null 2>&1; then
@@ -506,17 +509,18 @@ cmd_publish() {
       --input "$f" >/dev/null
   done
   gh api --paginate "repos/$repo/releases/$rel_id/assets" \
-    --jq ".[] | select(.name | startswith(\"dev-cache-$host-\")) | [.created_at, .id] | @tsv" |
+    --jq ".[] | select((.name | startswith(\"dev-cache-$host-\")) and (.name | contains(\"-$home-\"))) | [.created_at, .id] | @tsv" |
     sort -r | tail -n +13 | cut -f2 |
     while read -r id; do
       gh api -X DELETE "repos/$repo/releases/assets/$id"
     done
-  # Release notes: a header line, then one line per host. The other host's job
-  # may write at the same time, so check the line afterwards and retry.
-  local line="$host: $k built from $commit" try
+  # Release notes: a header line, then one line per slot (host and CARGO_HOME
+  # hash). Another slot's job may write at the same time, so check the line
+  # afterwards and retry.
+  local line="$host $home: $k built from $commit" try
   for try in 1 2 3 4 5; do
     body="$(gh api "repos/$repo/releases/$rel_id" --jq '.body // ""' | tr -d '\r' |
-      awk -v h="$host: " 'index($0, h) != 1 && $0 ~ /^[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+(-[a-z0-9_]+)?: /')"
+      awk -v h="$host $home: " 'index($0, h) != 1 && $0 ~ /^[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+(-[a-z0-9_]+)? [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]: /')"
     body="$(printf '%s\n%s\n' "$body" "$line" | sed '/^$/d' | sort)"
     gh api -X PATCH "repos/$repo/releases/$rel_id" \
       -f body="$(printf 'Prebuilt dev cache. Not a release. Latest key per host:\n\n%s\n' "$body")" >/dev/null

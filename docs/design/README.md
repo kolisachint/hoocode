@@ -141,7 +141,7 @@ Three numbers define build speed. Record each before and after every step (Princ
 
 | Store | Holds | Read by | Item |
 |---|---|---|---|
-| A rolling GitHub prerelease `dev-cache` on this public repo | Every compiled unit of a workspace test and clippy build, hoocode units and test binaries included (EN-31), for Linux x86_64 and, when the repository variable `DEV_CACHE_MAC_CARGO_HOME` is set, for the user's Mac (aarch64). Keyed by host, `rustc -V`, `CARGO_HOME` and the third-party part of `Cargo.lock`, with the commit it was built from | Cloud sessions and the user's Mac, at session start when `target/` holds no units | EN-16, EN-31 |
+| A rolling GitHub prerelease `dev-cache` on this public repo | Every compiled unit of a workspace test and clippy build, hoocode units and test binaries included (EN-31), for Linux x86_64 and, when the repository variables `DEV_CACHE_MAC_CARGO_HOME` or `DEV_CACHE_LINUX_CARGO_HOME` are set, for the user's Mac (aarch64) or Linux laptop (x86_64). Keyed by host, `rustc -V`, `CARGO_HOME` and the third-party part of `Cargo.lock`, with the commit it was built from | Cloud sessions and the user's Mac and Linux laptop, at session start when `target/` holds no units | EN-16, EN-31 |
 | The GitHub Actions cache through sccache (`SCCACHE_GHA_ENABLED`) | Every compiled unit, third-party and hoocode, per rustc invocation | Every CI job and branch | EN-17 |
 
 Phases, in order. Each phase ends green and is measured.
@@ -168,36 +168,52 @@ The Stop hook (clippy per touched crate) and the PostToolUse hook (rustfmt) are 
 
 **CI (`.github/workflows/ci.yml`)**
 
-Runs on push and pull request to `main`, nightly at 04:17 UTC, and when `release.yml` calls it. Superseded PR runs are cancelled. Every cargo command uses `--locked`. `CARGO_INCREMENTAL=0`. The toolchain comes from `rust-toolchain.toml`.
+Runs on pull requests to `main`, nightly at 04:17 UTC, by hand, and when `release.yml` calls it (gates, off by default). Superseded PR runs are cancelled. Every cargo command uses `--locked`. `CARGO_INCREMENTAL=0`. The toolchain comes from `rust-toolchain.toml`.
 
 | Job | Runs | On PRs |
 |---|---|---|
 | fmt | `cargo fmt --all -- --check` | yes |
 | clippy | `cargo clippy --workspace --all-targets -- -D warnings` | yes |
 | test | `cargo nextest run -P ci --locked --workspace --no-fail-fast` | yes |
-| test-macos | the same command on `macos-latest` | yes |
+| test-macos | the platform-sensitive packages on `macos-latest` | only with the label `ci:macos` (nightly, release gates and by hand: always) |
 | doc | `cargo doc --locked --workspace --no-deps` | yes |
 | test-layout | fails on any test file outside `tests/it/` | yes |
 | guards | `scripts/ci/no_cortex.sh`; `scripts/ci/no_literal_keys.py` (key names in UI text come from the keymap); `scripts/maps/packages.py --check` (crate map) | yes |
 | firewall | `scripts/ci/check_dep_firewall.py`; `install/install.sh` and the npm launcher parse under sh and dash; launcher tests run under sh and dash | yes |
 | subagent-evals, subagent-evals-nightly | fast eval suite; nightly fault matrix and 10-minute soak | no: schedule or by hand |
 
-Other workflows: `fuzz.yml` (nightly 03:37 UTC, 9 fuzz targets); `tui-parity.yml` (goldens, see above); `models-sync.yml` (Mondays 06:00 UTC, opens a PR that refreshes `models.json`; the bot merges nothing).
+Other workflows: `fuzz.yml` (nightly 03:37 UTC, 9 fuzz targets); `tui-parity.yml` (goldens, see above); `models-sync.yml` (Mondays 06:00 UTC, opens a PR that refreshes `models.json`; the bot merges nothing); `dev-cache.yml` (EN-16, EN-31); `ci-macos-label.yml` (adding `ci:macos` re-runs the PR's latest CI run with macOS); `retry-no-runner.yml` (see below).
+
+**Workflows and labels** (2026-12-04). Labels are `group:value`, no spaces.
+
+| Workflow | Starts on | Labels it reads | Publishes |
+|---|---|---|---|
+| `ci.yml` | PR, nightly, by hand, release gates | `ci:macos` (PR only, read live) | nothing; `ci-ok` is the required check |
+| `ci-macos-label.yml` | the label `ci:macos` added to a PR (`pull_request_target`, so fork PRs work) | `ci:macos` | nothing; re-runs the PR's latest CI run unless macOS already ran |
+| `merge-release.yml` | push to `main` (skips `Release vX` commits) | `release:patch`, `release:minor`, `release:major`, `release:gates` (old `rust:*` and `release:run-gates` still accepted) | calls `release.yml` |
+| `release.yml` | `merge-release.yml`, or by hand (level, gates) | none | version commit and tag on `main`, GitHub release, then `binaries.yml` |
+| `binaries.yml` | `release.yml`, a GitHub release made by hand, or by hand | none | 4 archives (one macOS job builds both darwin targets), `SHA256SUMS`, npm, PyPI |
+| `retry-no-runner.yml` | CI, Release, Merge Release or dev-cache finishing as failed | none | nothing; re-runs failed jobs when a job got no runner and no job ran and failed, at most twice per run |
+| `dev-cache.yml` | nightly, by hand, `main` pushes that change `Cargo.lock` or the toolchain | none | the `dev-cache` prerelease |
+| `fuzz.yml`, `tui-parity.yml`, `models-sync.yml` | schedule or by hand | none | `models-sync` opens a PR |
+
+Other labels: `deps:cargo`, `deps:actions` (Dependabot); `area:cli`, `area:tui`, `area:docs`; GitHub's defaults (`bug`, `enhancement` and so on).
 
 **Release**
 
-Three ways to release:
+Two ways to release, both through `release.yml`:
 
-1. A merged PR with label `rust:patch`, `rust:minor` or `rust:major`. `merge-release.yml` (on push to main) calls `release.yml`: gates (the CI workflow; skippable), then bump, `cargo update --workspace`, tag, GitHub release. Then `binaries.yml` builds, then `SHA256SUMS`, npm and PyPI.
-2. A `vX.Y.Z` tag pushed by hand on a `main` commit whose workspace version matches. `release-tag.yml` runs. Its manual run is a rehearsal by default (`dry_run` is on).
-3. `release.yml` run by hand (`workflow_dispatch`).
+1. A merged PR with label `release:patch`, `release:minor` or `release:major`. `merge-release.yml` (on push to main) calls `release.yml`: gates only with `release:gates`, then bump, `cargo update --workspace`, tag, GitHub release. Then `binaries.yml` builds, then `SHA256SUMS`, npm and PyPI.
+2. `release.yml` run by hand (`workflow_dispatch`: level, and `gates`, off by default).
 
-Binaries are built only for labelled releases and tags. There are no nightly or per-merge builds. Each archive is `hoocode-<target>.tar.gz` and holds `hoocode`; `hoo` is a link.
+Gates are off by default: the ruleset makes a PR be up to date with `main` and pass `ci-ok` before it merges, so `main` is the tree CI passed. When on, they include macOS. A job that gets no runner is retried by `retry-no-runner.yml`, at most twice.
+
+Binaries are built only for releases (a labelled merge, `release.yml` by hand, or a GitHub release made by hand). There are no nightly or per-merge builds. Each archive is `hoocode-<target>.tar.gz` and holds `hoocode`; `hoo` is a link.
 
 | Target | Note |
 |---|---|
 | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` | Static. One binary runs on every distro |
-| `apple-darwin` (aarch64 and x86_64) | Both arches built on one arm64 runner |
+| `apple-darwin` (aarch64 and x86_64) | Both arches built in one job on one arm64 runner (one macOS runner per release, 2026-12-04) |
 
 | Channel | What | Checks |
 |---|---|---|
@@ -242,6 +258,9 @@ Not shipped: Windows (no build; the npm main package is `os`-gated), crates.io (
 | 2026-12-03 | Restructure by moving dependency edges, not by adding crates (the 2026-09-29 rule holds). Merging a tiny crate into its only dependent is allowed |
 | 2026-12-03 | wasmtime stays always on (2026-11-17). Its compile cost is paid by the caches (EN-16, EN-17), not by a feature flag |
 | 2026-12-03 | `main` is covered by PR CI plus the nightly run; CI no longer runs on push to `main`. The one required check is `ci-ok`, which passes when every gate passed or was skipped (user, EN-26) |
+| 2026-12-04 | macOS runners are often not available: 13 of 65 macOS jobs in the week to 2026-12-03 got no runner and were cancelled after 15 minutes, stalling merges and two releases. So: macOS tests run on a PR only with the label `ci:macos` (read live; adding it re-runs CI), and always nightly, in release gates and by hand; a release builds both darwin targets in one job; `retry-no-runner.yml` re-runs failed jobs when a job never got a runner (no steps, no runner, waited 10 minutes or more), at most twice, never for a job that ran and failed. No repository-wide macOS switch: the choice is per PR (user) |
+| 2026-12-04 | One label scheme, `group:value` without spaces: `release:patch`, `release:minor`, `release:major` (were `rust:*`), `release:gates` (was `release:run-gates`), `ci:macos`, `deps:cargo` and `deps:actions` (Dependabot, were `rust`, `dependencies`, `github_actions`), `area:cli`, `area:tui`, `area:docs`. `merge-release.yml` still accepts the old release labels. Removed: `release:skip-gates` (read by nothing), `release:crates` and the `publish_crates` input (did nothing; closes EN-10), `release-tag.yml` (one release path), the two name-reservation workflows (done). Release gates are off by default in both paths, on with `release:gates` or the `gates` input (user) |
+| 2026-12-04 | `dev-cache` also serves the user's Linux laptop (user; Omarchy, x86_64). It shares the cloud's host triple but not its `CARGO_HOME`, so the cloud cache misses there. `pack-linux-laptop` in `dev-cache.yml` builds on `ubuntu-latest` with `CARGO_HOME` set to the repository variable `DEV_CACHE_LINUX_CARGO_HOME`; unset, the job is skipped. Publishing now prunes and writes release notes per slot (host plus `CARGO_HOME` hash), so the two Linux caches do not prune each other. Built on Ubuntu, the build scripts run on a newer glibc (Arch). On the laptop, run `scripts/dev/dev_cache.sh fetch` in a fresh clone or with an empty `target/` |
 | 2026-12-03 | `dev-cache.yml` sets `CARGO_INCREMENTAL=1`. The first CI-built cache hit in a cloud session but rebuilt all 75 hoocode units: GitHub runner images set `CARGO_INCREMENTAL=0`, sessions use cargo's default (on), and incremental is part of the profile hash of workspace units only (third-party units are never incremental, so they matched). With incremental off in the session the same cache rebuilt 0 units. Step 0 had packed in a session, so it could not see this. Any setting that feeds the profile hash (`CARGO_PROFILE_*`, `RUSTFLAGS`) must match between the builder and the sessions |
 | 2026-12-03 | `main`'s ruleset (PR, `ci-ok`, linear history) refused `release.yml`'s direct push of the "Release vX" commit (GH013), and the non-atomic push still created the tag `v1.0.2` on a commit outside `main`. On a personal repo the bypass list offers no GitHub Actions entry, only roles, Dependabot and the coding agent, and `GITHUB_TOKEN` has no role. So `release.yml` pushes with the secret `GH_TOKEN` (the owner's token, already used by `models-sync.yml`; needs Contents: write on this repo; the owner is a repository admin, which the ruleset bypasses) and falls back to `GITHUB_TOKEN`; the push is `--atomic`. Pushes with that token start workflows: `release-tag.yml` already refuses the bot's release commit (user) |
 | 2026-12-03 | `ci-ok` passes only when each gate's result is `success` or `skipped`. Before, it failed only on `failure` or `cancelled`, so a `test-macos` job that never got a runner (result `abandoned`, #215) let `ci-ok` pass with no macOS run. Cost: no free macOS runner blocks merges until the job is re-run (user) |
@@ -264,7 +283,7 @@ Not shipped: Windows (no build; the npm main package is `os`-gated), crates.io (
 | EN-6 | Doctests: CI runs none | S | User picks: recommend adding a doctest step for the crates that have doctests | The earlier CI plan put `cargo test --doc` in CI; `ci.yml` `test` runs nextest only. Either add the step or drop the rule and keep `doctest = false` |
 | EN-7 | MSRV job | S | None | Build with the `rust-version` MSRV (1.95 since PL-7), `--locked`, the way the other jobs run. Nothing checks `rust-version` today |
 | EN-9 | Self-update prints the right command for the install method | S | User asks for `hoocode update` to be fixed | Under `~/.hoocode/bin`: the curl command. Under `node_modules`: the npm command. PyPI runs from the user cache dir: the pip command. Today `hoocode-code-update` does not detect the method |
-| EN-10 | Remove the dead `publish_crates` input from `release.yml` | S | Next edit to `release.yml` | The input does nothing; the job prints a notice. Or re-enable it with a paced publish script |
+| EN-10 | Done 2026-12-04: the `publish_crates` input, the `crates` job and the `release:crates` label are gone (see Decisions) | S | Next edit to `release.yml` | The input does nothing; the job prints a notice. Or re-enable it with a paced publish script |
 | EN-11 | Windows build | M | User asks for Windows | Add `x86_64-pc-windows-msvc` to `binaries.yml`, a `.zip`, an `install.ps1` and a `win32-x64` npm package. The old Windows leg was the slowest part of a release |
 | EN-12 | macOS signing | M | Users hit the browser warning, and the user has an Apple Developer ID | `codesign` and `notarytool` in `binaries.yml`. Only browser downloads are quarantined; curl, npm and `gh` downloads run without it |
 | EN-13 | Subagent fast evals on PRs | S | User decides | Today they run nightly and by hand only. Run them on PRs that touch `hoocode-code-subagents` |
@@ -281,7 +300,7 @@ Not shipped: Windows (no build; the npm main package is `os`-gated), crates.io (
 | EN-24 | Built 2026-12-03 with `ci-ok`. Skip Rust jobs on docs-only changes | S | None | A first `changes` job diffs against the base. When only `docs/**`, `*.md` outside `crates/`, or `.github/ISSUE_TEMPLATE/**` changed, clippy, test, test-macos and doc are skipped. A final `ci-ok` job needs every job and passes when they passed or were skipped; branch protection requires only `ci-ok`. fmt, guards and test-layout still run (seconds). Design sessions are docs-only, so their PRs finish in under 30 s |
 | EN-25 | Build tests once, run them in parallel | S | After EN-17, only if `test` is still over 150 s | Step 0: split the `test` job time into compile and run (`nextest run --no-run`, then the run). If run time is over 90 s: one `build-tests` job runs `cargo nextest archive --workspace --archive-file nextest.tar.zst` and uploads it; two `test` jobs download it and run `--partition hash:1/2` and `hash:2/2` with no compile. If compile dominates, stop: EN-17 and P3 are the fix |
 | EN-26 | Built 2026-12-03: `push: main` removed. The user turns on branch protection for `main` requiring `ci-ok`. CI on `main` only when the PR result does not cover it | S | User decides (recommend yes) | Today every push to `main` re-runs all of CI on code the PR just passed. Proposed: require pull request branches to be up to date before merging, drop the `push: main` trigger, and keep the nightly run (04:17 UTC) on `main`. `release.yml` still calls CI as its gate when asked. Risk: two PRs merged the same day are tested together only by the nightly run; the up-to-date rule makes that rare |
-| EN-27 | Built 2026-12-03. The per-target non-release artifact is now named `hoocode-<triple>`. Release: one macOS leg per arch | S | Next edit to `binaries.yml` | The apple-darwin leg builds both arches one after the other on one runner (788 s, the longest release job). Split it into two matrix legs that run in parallel, `aarch64-apple-darwin` and `x86_64-apple-darwin`, both on `macos-latest` (arm64; x86_64 as a cross target). The lipo or packaging step, if any, moves to the checksums job. With EN-17, the release legs also reuse compiled units across releases |
+| EN-27 | Built 2026-12-03. The per-target non-release artifact is now named `hoocode-<triple>`. Release: one macOS leg per arch (replaced 2026-12-04 by one macOS job for both arches; its artifact is `hoocode-apple-darwin`) | S | Next edit to `binaries.yml` | The apple-darwin leg builds both arches one after the other on one runner (788 s, the longest release job). Split it into two matrix legs that run in parallel, `aarch64-apple-darwin` and `x86_64-apple-darwin`, both on `macos-latest` (arm64; x86_64 as a cross target). The lipo or packaging step, if any, moves to the checksums job. With EN-17, the release legs also reuse compiled units across releases |
 | EN-28 | Done 2026-12-03: numbers A, B and C in the plan table. Baselines for numbers A, B and C | S | None (first step of P0) | A: a fresh cloud session, time from start to the first `cargo nextest run -p hoocode-ai-types` passing. B: median wall time of the last 10 PR runs of `ci.yml`. C: touch `hoocode-agent-types/src/lib.rs` (21 dependents), then time `cargo nextest run -p hoocode-code-subagents --no-run`; also `hoocode-ai-types` (35 dependents). Record the numbers with the date in the baseline table above |
 | EN-29 | Built 2026-12-03: first SessionStart hook. Container toolchain at session start | S | None (part of P0) | The 1.100.0 toolchain came without a working cargo on 2026-12-03, so the warm-up failed and every cargo command needed `+stable`. Add `scripts/dev/ensure_toolchain.sh` to the SessionStart hook before the warm-up: if `cargo -V` fails, run the reinstall from `docs/backlog.md`. Exit 0 on failure, like `ensure_nextest.sh`. Better still, put the toolchain install in the cloud environment's setup script, so the container starts with it |
 | EN-30 | Fewer test binaries to link | M | After EN-5, only if linking is over 30% of an incremental `nextest --no-run` | Each crate can have two test binaries: the lib unit tests and `tests/it`. Options in order: mold on Linux (EN-5); fold `tests/it` of very small crates into unit tests; `test = false` on crates whose lib has no unit tests, so no empty binary is linked. Measure each; keep only what moves number C |
