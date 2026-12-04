@@ -1,0 +1,82 @@
+name: Retry jobs that got no runner
+
+# GitHub sometimes never assigns a runner to a job (macOS runners most often:
+# 13 of 65 macOS jobs in the week to 2026-12-03). After 15 minutes the job ends
+# cancelled with no steps, and ci-ok or the release fails. This re-runs the
+# failed jobs of such a run, at most twice per run. Only stalls count toward
+# that limit: a re-run for another reason (the ci:macos label) does not.
+#
+# Never for a real failure: if any job ran and failed (other than ci-ok, which
+# fails because of the stalled job), nothing is re-run, since re-running failed
+# jobs would re-run that one too. Runs cancelled as a whole (a newer push, or by
+# hand) conclude "cancelled" and are left alone. A retried release does not
+# re-run its finished tag job, so the version is not bumped twice.
+
+on:
+  workflow_run:
+    workflows: [CI, Release, Merge Release, dev-cache]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 8
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-run failed jobs if a job never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          set -euo pipefail
+          jobs() { gh api "repos/$REPO/actions/runs/$RUN/attempts/$1/jobs?per_page=100"; }
+          # A job that never got a runner: no steps, no runner name, and it
+          # waited at least 10 minutes (GitHub gives up after about 15).
+          STUCK='[.jobs[]
+            | select(.conclusion == "cancelled" or .conclusion == "failure")
+            | select((.steps | length) == 0 and (.runner_name // "") == "")
+            | select(.started_at != null and .completed_at != null)
+            | select(((.completed_at | fromdate) - (.started_at | fromdate)) >= 600)
+            | .name]'
+          now=$(jobs "$ATTEMPT")
+          stuck=$(jq -r "$STUCK | join(\", \")" <<< "$now")
+          if [ -z "$stuck" ]; then
+            echo "No job waited for a runner; nothing to retry."
+            exit 0
+          fi
+          real=$(jq -r '[.jobs[] | select(.conclusion == "failure" and (.steps | length) > 0)
+            | select(.name | test("ci-ok$") | not) | .name] | join(", ")' <<< "$now")
+          if [ -n "$real" ]; then
+            echo "Real failures ($real): not retrying, that would re-run them too. Stalled: $stuck."
+            exit 0
+          fi
+          # At most two retries for stalls in this run.
+          stalls=0
+          for ((a = 1; a < ATTEMPT; a++)); do
+            [ "$(jobs "$a" | jq "$STUCK | length")" -gt 0 ] && stalls=$((stalls + 1))
+          done
+          if [ "$stalls" -ge 2 ]; then
+            echo "::warning::Retried twice already; $stuck still got no runner. Re-run by hand."
+            exit 0
+          fi
+          # A pull request run that a newer run of the same branch (same
+          # repository: forks often reuse branch names) replaced is not retried.
+          if [ "$EVENT" = pull_request ]; then
+            latest=$(gh api "repos/$REPO/actions/workflows/$WORKFLOW/runs?branch=$BRANCH&event=pull_request&per_page=30" \
+              --jq "[.workflow_runs[] | select(.head_repository.full_name == \"$HEAD_REPO\")][0].id")
+            if [ "$latest" != "$RUN" ]; then
+              echo "Run $RUN was replaced by $latest; not retrying."
+              exit 0
+            fi
+          fi
+          echo "No runner for: $stuck. Re-running failed jobs of run $RUN (retry $((stalls + 1)) of 2)."
+          gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs" >/dev/null

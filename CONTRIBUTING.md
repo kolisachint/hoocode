@@ -39,7 +39,8 @@ Good to know:
   That is normal. It is not a sign something is wrong.
 - Keep PRs small. One change per PR reviews fastest.
 - For a bigger change, open an issue first so we can agree on the idea.
-- Don't add `rust:*` or `release:*` labels. Those are maintainer-only.
+- Don't add `release:*` labels. Those are maintainer-only. A maintainer may add
+  `ci:macos` to run the macOS tests on your PR.
 
 ## Good first issues
 
@@ -212,34 +213,32 @@ a test.
 
 ## Releases (maintainers only)
 
-You don't need this section to contribute. Contributors shouldn't add the labels
-`rust:patch`, `rust:minor`, `rust:major` or any `release:*` label.
+You don't need this section to contribute. Contributors shouldn't add any
+`release:*` label.
 
-Maintainers release by merging a PR labelled `rust:patch`, `rust:minor` or
-`rust:major`. [`merge-release.yml`](.github/workflows/merge-release.yml) then runs (on the push to
+Maintainers release by merging a PR labelled `release:patch`, `release:minor` or
+`release:major` (the older `rust:*` labels still work). [`merge-release.yml`](.github/workflows/merge-release.yml) then runs (on the push to
 `main`, so it works for fork PRs; it reads the labels from the merged PR via the API)
 [`release.yml`](.github/workflows/release.yml): it bumps the workspace version, tags
 `vX.Y.Z`, creates the GitHub release, and [`binaries.yml`](.github/workflows/binaries.yml)
 builds the four platform archives, `SHA256SUMS`, and the npm and PyPI packages.
-Add the label `release:run-gates` to re-run CI before tagging.
+CI is not run again before tagging: the PR passed it and was up to date with `main`.
+Add the label `release:gates` to run it anyway (macOS included).
+If a job gets no runner (macOS runners are often busy), `retry-no-runner.yml` re-runs
+the failed jobs, at most twice.
 The release ships the merged PR: `release.yml` fails, and releases nothing, if `main`
 has moved past the PR's merge commit. Dispatch `Release` by hand to ship the current
 `main`. npm and PyPI publish only after `SHA256SUMS` is on the release. Releases share
 one concurrency group; GitHub keeps one waiting run, so a run shown as cancelled
 while queued did not release and needs dispatching again.
 
-A release can also start from a tag. Bump the version on `main` first
-(`python3 scripts/bump_versions.py <patch|minor|major>`, then `cargo update --workspace`
-so `Cargo.lock` matches), commit, and push a tag that matches it
-(`git tag v0.2.0 && git push origin v0.2.0`).
-[`release-tag.yml`](.github/workflows/release-tag.yml) checks the tag against the
-workspace version, runs the CI gates, creates the GitHub release and builds the same
-artifacts. It stands down if a release for the tag already exists or the commit is the
-`Release vX` commit made by `release.yml`, so nothing is published twice.
+To release without a labelled PR, run `Release` by hand (Actions → Run workflow, on
+`main`) with the level, and `gates` if you want CI first. Pushing a tag by hand no
+longer releases anything. All crates share one version, set in the workspace
+`Cargo.toml`.
 
-To rehearse, run `Release from tag` by hand (Actions → Run workflow, on `main`) with
-the tag you plan to push and `dry_run` left on. It runs the checks, the gates and the
-four builds (kept as artifacts) and publishes nothing. All crates share one version, set in the workspace `Cargo.toml`.
+macOS tests run on a PR only with the label `ci:macos` (adding it re-runs CI); they
+always run nightly and in release gates.
 
 <details>
 <summary>Re-recording the README demo (maintainers only)</summary>

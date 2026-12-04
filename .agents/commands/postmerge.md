@@ -18,17 +18,18 @@ and `gh`. Arguments: `$ARGUMENTS`
 1. **Find the PR.**
    - `gh pr view <number or current branch> --json number,title,state,mergedAt,mergeCommit,headRefName,baseRefName,labels,url`.
    - If not `MERGED`, stop. Show its state and the failing checks (`gh pr checks`).
-   - Note the release level from the `rust:*` label (or "no release").
+   - Note the release level from the `release:patch|minor|major` label (or old `rust:*`; else "no release").
 2. **CI on the base branch.**
    - Find runs for the merge commit: `gh run list --commit <mergeCommit sha> --json databaseId,workflowName,status,conclusion,url`.
    - Wait for each with `gh run watch <id> --exit-status` (skip waiting with `nowait`).
    - On failure: show the failed job and the last ~40 log lines
      (`gh run view <id> --log-failed | tail -40`). Keep going to collect the full picture,
      but do not delete anything in step 5.
-3. **Release** (only if a `rust:*` label was set).
-   - The "Merge Release" run (triggered by `pull_request: closed`) calls `release.yml`:
-     gates → bump + tag + GitHub release → binaries for 4 targets → `SHA256SUMS` + npm.
-     (`release:crates` is deferred and only leaves a notice.)
+3. **Release** (only if a release level label was set).
+   - The "Merge Release" run (triggered by the push to `main`) calls `release.yml`:
+     gates (only with `release:gates`) → bump + tag + GitHub release → binaries for
+     4 targets → `SHA256SUMS`, npm and PyPI. A job with no runner is retried
+     automatically, at most twice (`retry-no-runner.yml`).
    - Wait for it like step 2.
    - Then verify:
      - newest tag: `git fetch --tags origin`, `gh release list --limit 1`

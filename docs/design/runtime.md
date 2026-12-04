@@ -155,7 +155,7 @@ strip = "symbols"
 | String slices and unwraps | Every slice in TUI and tool crates goes through `text_slice` (`prefix`, `suffix_from`, `range`); `clippy::string_slice` is on. Unwraps are fixed only where reachable from user text, model output, files or network. | `hoocode-tui-util` `text_slice.rs` |
 | Fuzz targets (9) | `sse`, `rpc_jsonl`, `session_jsonl`, `settings_json`, `models_json`, `tui_keys`, `js_regex`, `ansi_wrap`, `markdown`. Smoke runs on stable as `fuzz_smoke` in each owning crate. Longer run nightly. | `fuzz/fuzz_targets/`; `.github/workflows/fuzz.yml` |
 | `@file` autocomplete | In-process walk with the `ignore` crate, fd's rules: hidden included, links followed, `.gitignore` honoured, `.git` skipped, smart case. Off the UI thread, newest query only. No `fd`, no `rg`. | `hoocode-code-tools` `file_finder`; `tui-components` `autocomplete/file_search.rs` |
-| macOS | A macOS test failure is a bug. The `test-macos` job runs on pull requests. | `.github/workflows/ci.yml` |
+| macOS | A macOS test failure is a bug. The `test-macos` job runs nightly, in release gates, and on pull requests labelled `ci:macos` (2026-12-04). | `.github/workflows/ci.yml` |
 
 ### Measurement
 
