@@ -17,7 +17,9 @@ name: dev-cache
 # registry path, so a cache only hits under the CARGO_HOME it was built with.
 # `pack-linux-laptop` builds for the user's Linux laptop (x86_64) and runs only
 # when DEV_CACHE_LINUX_CARGO_HOME is set to its CARGO_HOME (for example
-# /home/<name>/.cargo). The jobs publish independently.
+# /home/<name>/.cargo). `pack-linux-arm` builds for Linux ARM (aarch64) boxes
+# and runs only when DEV_CACHE_LINUX_ARM_CARGO_HOME is set to that box's
+# CARGO_HOME. The jobs publish independently.
 
 on:
   schedule:
@@ -162,6 +164,51 @@ jobs:
 
       # As on the Mac: the repo path does not matter, CARGO_HOME does.
       - name: Set up CARGO_HOME like the laptop
+        run: |
+          sudo mkdir -p "$CARGO_HOME/bin"
+          sudo chown -R "$USER" "$CARGO_HOME"
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Install zstd
+        run: |
+          command -v zstd >/dev/null || sudo apt-get install -y zstd
+
+      - name: Install the pinned toolchain
+        run: cargo --version && rustc -vV
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      - name: Build test units
+        run: cargo nextest run --workspace --locked --no-run
+
+      - name: Build clippy units
+        run: cargo clippy --workspace --all-targets --locked
+
+      - name: Pack the dev cache
+        run: |
+          mkdir -p dist
+          scripts/dev/dev_cache.sh pack dist/
+
+      - name: Publish to the dev-cache prerelease
+        run: scripts/dev/dev_cache.sh publish dist/
+
+  pack-linux-arm:
+    name: Build and publish the dev cache (Linux ARM)
+    if: vars.DEV_CACHE_LINUX_ARM_CARGO_HOME != ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "1"
+      CARGO_HOME: ${{ vars.DEV_CACHE_LINUX_ARM_CARGO_HOME }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # As on the laptop: the repo path does not matter, CARGO_HOME does.
+      - name: Set up CARGO_HOME like the ARM box
         run: |
           sudo mkdir -p "$CARGO_HOME/bin"
           sudo chown -R "$USER" "$CARGO_HOME"
