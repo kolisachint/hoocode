@@ -141,7 +141,7 @@ Three numbers define build speed. Record each before and after every step (Princ
 
 | Store | Holds | Read by | Item |
 |---|---|---|---|
-| A rolling GitHub prerelease `dev-cache` on this public repo | Every compiled unit of a workspace test and clippy build, hoocode units and test binaries included (EN-31), for Linux x86_64 and, when the repository variables `DEV_CACHE_MAC_CARGO_HOME` or `DEV_CACHE_LINUX_CARGO_HOME` are set, for the user's Mac (aarch64) or Linux laptop (x86_64). Keyed by host, `rustc -V`, `CARGO_HOME` and the third-party part of `Cargo.lock`, with the commit it was built from | Cloud sessions and the user's Mac and Linux laptop, at session start when `target/` holds no units | EN-16, EN-31 |
+| A rolling GitHub prerelease `dev-cache` on this public repo | Every compiled unit of a workspace test and clippy build, hoocode units and test binaries included (EN-31), for Linux x86_64 and, when the repository variables `DEV_CACHE_MAC_CARGO_HOME`, `DEV_CACHE_LINUX_CARGO_HOME` or `DEV_CACHE_LINUX_ARM_CARGO_HOME` are set, for the user's Mac (aarch64), Linux laptop (x86_64) or Linux ARM box (aarch64). Keyed by host, `rustc -V`, `CARGO_HOME` and the third-party part of `Cargo.lock`, with the commit it was built from | Cloud sessions and the user's Mac, Linux laptop and Linux ARM box, at session start when `target/` holds no units | EN-16, EN-31 |
 | The GitHub Actions cache through sccache (`SCCACHE_GHA_ENABLED`) | Every compiled unit, third-party and hoocode, per rustc invocation | Every CI job and branch | EN-17 |
 
 Phases, in order. Each phase ends green and is measured.

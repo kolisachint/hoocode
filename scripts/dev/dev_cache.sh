@@ -8,8 +8,9 @@
 # was built from). It is a GitHub prerelease asset (`dev-cache`), unpacked at
 # session start. Keyed by host, rustc version, CARGO_HOME and Cargo.lock.
 #
-# Hosts: x86_64-unknown-linux-gnu (cloud sessions) and aarch64-apple-darwin
-# (the user's Mac). Cargo's fingerprints hold the absolute path of registry
+# Hosts: x86_64-unknown-linux-gnu (cloud sessions), aarch64-apple-darwin
+# (the user's Mac) and aarch64-unknown-linux-gnu (Linux ARM boxes).
+# Cargo's fingerprints hold the absolute path of registry
 # sources, so a cache only hits under the same CARGO_HOME it was built with
 # (measured 2026-12-03: another CARGO_HOME rebuilt every unit; another repo
 # path or RUSTUP_HOME rebuilt none). That is why CARGO_HOME is in the key.
