@@ -271,8 +271,8 @@ fn thinking_off_disables_thinking_as_each_family_allows() {
         json!({"thinkingLevel": "MINIMAL"})
     );
     assert_eq!(
-        thinking_config("google-vertex", "gemini-2.5-flash", None),
-        json!({"thinkingBudget": 0})
+        thinking_config("google-vertex", "gemini-3.8-flash", None),
+        json!({"thinkingLevel": "MINIMAL"})
     );
     assert_eq!(
         thinking_config("google-vertex", "gemini-3-flash-preview", None),
@@ -308,8 +308,8 @@ fn thinking_levels_and_budgets_per_family() {
         json!({"includeThoughts": true, "thinkingBudget": 512})
     );
     assert_eq!(
-        thinking_config("google-vertex", "gemini-2.5-flash", high),
-        json!({"includeThoughts": true, "thinkingBudget": 24576})
+        thinking_config("google-vertex", "gemini-3.8-flash", high),
+        json!({"includeThoughts": true, "thinkingLevel": "HIGH"})
     );
 }
 

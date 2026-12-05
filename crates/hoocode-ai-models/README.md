@@ -59,9 +59,15 @@ run. It has four keys:
   nothing.
 - `allow`: a map from provider to the upstream model ids that may be added as new
   entries. A provider listed here adds only the ids on its list. Existing entries
-  are not affected.
+  are not affected. It also gates mirrors (see below): only allowlisted ids are
+  ever mirrored.
 - `exclude`: `{ "provider": ..., "id": ... }` pairs that are never emitted, even
-  when models.dev lists them. Use this to drop a model for good.
+  when models.dev lists them. Use this to drop a model for good. This is also
+  how dead models leave the catalog: the weekly report lists every entry
+  models.dev no longer carries as "kept … not listed upstream any more" (and
+  flags upstream-deprecated ones as "deprecated upstream, kept"), and a
+  reviewer moves the confirmed-dead ones here. Nothing is removed automatically,
+  so a pinned `scopedModels` id never vanishes without a human saying so.
 - `keep_prices`: providers whose prices are never refreshed from models.dev. Their
   own API is the source of truth (for example `openrouter`). Differences are still
   reported as "prices differ upstream, not applied".
@@ -69,13 +75,29 @@ run. It has four keys:
 ## What the sync never does
 
 - It does not delete an entry. A model models.dev no longer lists is kept and
-  counted in the report as "kept … not listed upstream any more". Remove it with
-  `exclude` if it should go.
+  counted in the report as "kept … not listed upstream any more", with an extra
+  "deprecated upstream, kept" line when models.dev flags it as deprecated.
+  Remove it with `exclude` if it should go — see above for the review loop.
 - It does not overwrite a real price with a zero or missing one. models.dev often
   has `0` where it has no price.
 - It does not change curated fields (`reasoning`, `input`, context and output
   limits). A disagreement is reported as drift and not applied.
 - It does not set `thinkingLevelMap` on new entries. Review new reasoning models
   for it by hand.
+
+## Mirrored providers
+
+Some hoocode providers are not on models.dev at all (`google-antigravity`), so
+the sync could never add their new models — every new release meant a hand-made
+catalog edit. Instead, `MIRRORS` in the sync tool maps such a provider to the
+provider it tracks (today: `google-antigravity` tracks `google`). Every id in
+`overrides.json`'s `allow` list for the mirror that the source block carries is
+copied into the mirror's block with the mirror's wire format (`api`, `baseUrl`,
+`headers`, `compat`) and the source's curated fields (reasoning,
+`thinkingLevelMap`, inputs, limits, cost), reported as "mirrored N: …".
+
+Adding a future model to a mirrored provider is a one-line `allow` change:
+allowlist the id, and the next weekly sync copies it in automatically. Removing
+one works the same as everywhere else, via `exclude`.
 
 Part of the [hoocode](https://github.com/kolisachint/hoocode) Rust workspace.

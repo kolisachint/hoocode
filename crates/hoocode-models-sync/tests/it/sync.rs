@@ -2,7 +2,7 @@
 //! models.dev shape; `tests/fixtures/models-dev.json` covers every rule.
 
 use hoocode_models_sync::{
-    parse_catalog, sync, to_json, CatalogModel, Overrides, Sync, UpProvider, Upstream,
+    parse_catalog, sync, to_json, CatalogModel, ModelKey, Overrides, Sync, UpProvider, Upstream,
 };
 
 fn baseline() -> Vec<CatalogModel> {
@@ -72,14 +72,15 @@ fn adds_refreshes_and_keeps_in_baseline_order() {
         ids(&out.models, "zai"),
         ["glm-5", "glm-5.2", "override-only"]
     );
-    // Not on models.dev: kept verbatim.
+    // Not on models.dev: kept verbatim, plus the google mirror.
+    assert_eq!(ids(&out.models, "google"), ["gemini-cur", "gemini-next"]);
     assert_eq!(
         ids(&out.models, "google-antigravity"),
-        ["gemini-3.8-flash-tiered"]
+        ["gemini-3.8-flash-tiered", "gemini-next"]
     );
 
-    assert_eq!(out.report.before, 11);
-    assert_eq!(out.report.after, 18);
+    assert_eq!(out.report.before, 12);
+    assert_eq!(out.report.after, 21);
 }
 
 #[test]
@@ -207,6 +208,59 @@ fn a_model_needs_a_known_api_type_and_a_sane_limit() {
 }
 
 #[test]
+fn mirror_copies_new_models_in_the_mirror_wire_format() {
+    let out = run();
+    let mirrored = find(&out.models, "google-antigravity", "gemini-next");
+    assert_eq!(mirrored.name, "Gemini Next (Antigravity)");
+    assert_eq!(mirrored.api, "google-gemini-cli");
+    assert_eq!(
+        mirrored.base_url,
+        "https://daily-cloudcode-pa.sandbox.googleapis.com"
+    );
+    assert!(mirrored.headers.is_none());
+    assert!(mirrored.compat.is_none());
+    // Curated fields follow the source entry.
+    let source = find(&out.models, "google", "gemini-next");
+    assert_eq!(mirrored.reasoning, source.reasoning);
+    assert_eq!(mirrored.input, source.input);
+    assert_eq!(mirrored.cost, source.cost);
+    assert_eq!(mirrored.context_window, source.context_window);
+    assert_eq!(mirrored.max_tokens, source.max_tokens);
+    assert_eq!(
+        report_for(&out, "google-antigravity").mirrored,
+        ["gemini-next"]
+    );
+}
+
+#[test]
+fn mirror_only_adds_what_the_source_has_and_what_survives_exclude() {
+    let mut o = overrides();
+    o.allow.insert(
+        "google-antigravity".into(),
+        vec!["gemini-old".into(), "gemini-next".into()],
+    );
+    o.exclude.push(ModelKey {
+        provider: "google-antigravity".into(),
+        id: "gemini-next".into(),
+    });
+    let out = sync(&baseline(), &upstream(), &o).unwrap();
+    // Excluded wins over mirrored.
+    assert!(!ids(&out.models, "google-antigravity").contains(&"gemini-next"));
+    // Allowlisted, but the google block does not have it.
+    assert!(!ids(&out.models, "google-antigravity").contains(&"gemini-old"));
+}
+
+#[test]
+fn deprecated_upstream_is_kept_and_reported() {
+    let out = run();
+    assert!(ids(&out.models, "google-vertex").contains(&"gemini-old"));
+    assert_eq!(
+        report_for(&out, "google-vertex").deprecated_kept,
+        ["gemini-old"]
+    );
+}
+
+#[test]
 fn skips_non_tool_and_deprecated_models() {
     let out = run();
     let anthropic = report_for(&out, "anthropic");
@@ -311,7 +365,12 @@ fn the_committed_catalog_is_already_in_canonical_form() {
 fn the_report_names_each_change() {
     let text = run().report.render();
     assert!(
-        text.starts_with("models.json: 11 -> 18 entries (+7 added, -0 excluded, 2 prices changed)")
+        text.starts_with("models.json: 12 -> 21 entries (+8 added, -0 excluded, 2 prices changed)")
+    );
+    assert!(text.contains("mirrored 1: gemini-next"), "{text}");
+    assert!(
+        text.contains("deprecated upstream, kept (1): gemini-old"),
+        "{text}"
     );
     assert!(text.contains("added 1: claude-haiku-6 (no price on models.dev: 0)"));
     assert!(

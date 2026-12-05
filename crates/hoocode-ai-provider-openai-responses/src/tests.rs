@@ -41,7 +41,7 @@ fn capture(
 #[test]
 fn omits_reasoning_when_none_requested_for_copilot() {
     let (req, _) = capture(
-        catalog("github-copilot", "gpt-5-mini"),
+        catalog("github-copilot", "claude-sonnet-4.6"),
         ResponsesOptions::default(),
     );
     assert!(req.json().get("reasoning").is_none());

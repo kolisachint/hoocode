@@ -49,7 +49,7 @@ fn other_openrouter_anthropic() -> String {
     hoocode_ai_models::get_models("openrouter")
         .iter()
         .map(|m| m.id.clone())
-        .find(|id| id.starts_with("anthropic/") && id != "anthropic/claude-sonnet-4")
+        .find(|id| id.starts_with("anthropic/") && id != "anthropic/claude-opus-4.6")
         .expect("catalog has a second OpenRouter Anthropic model")
 }
 
@@ -150,11 +150,11 @@ fn custom_provider_with_same_name_as_built_in_merges_with_built_in_models() {
 #[test]
 fn custom_model_with_same_id_replaces_built_in_model_by_id() {
     let e = env();
-    e.write(json!({"openrouter": provider_config("https://my-proxy.example.com/v1", &["anthropic/claude-sonnet-4"], "openai-completions")}));
+    e.write(json!({"openrouter": provider_config("https://my-proxy.example.com/v1", &["anthropic/claude-opus-4.6"], "openai-completions")}));
     let r = e.registry();
     let sonnets: Vec<_> = for_provider(&r, "openrouter")
         .into_iter()
-        .filter(|m| m.id == "anthropic/claude-sonnet-4")
+        .filter(|m| m.id == "anthropic/claude-opus-4.6")
         .collect();
     assert_eq!(sonnets.len(), 1);
     assert_eq!(sonnets[0].base_url, "https://my-proxy.example.com/v1");
@@ -283,10 +283,10 @@ fn custom_model_defaults_match_parse_models() {
 #[test]
 fn model_override_applies_to_a_single_built_in_model() {
     let e = env();
-    e.write(json!({"openrouter": {"modelOverrides": {"anthropic/claude-sonnet-4": {"name": "Custom Sonnet Name"}}}}));
+    e.write(json!({"openrouter": {"modelOverrides": {"anthropic/claude-opus-4.6": {"name": "Custom Sonnet Name"}}}}));
     let r = e.registry();
     assert_eq!(
-        r.find("openrouter", "anthropic/claude-sonnet-4")
+        r.find("openrouter", "anthropic/claude-opus-4.6")
             .unwrap()
             .name,
         "Custom Sonnet Name"
@@ -299,12 +299,12 @@ fn model_override_applies_to_a_single_built_in_model() {
 fn model_override_with_compat_open_router_routing() {
     let e = env();
     e.write(
-        json!({"openrouter": {"modelOverrides": {"anthropic/claude-sonnet-4": {
+        json!({"openrouter": {"modelOverrides": {"anthropic/claude-opus-4.6": {
         "compat": {"openRouterRouting": {"only": ["amazon-bedrock"]}}}}}}),
     );
     let r = e.registry();
     let c = r
-        .find("openrouter", "anthropic/claude-sonnet-4")
+        .find("openrouter", "anthropic/claude-opus-4.6")
         .unwrap()
         .compat
         .clone()
@@ -318,7 +318,7 @@ fn multiple_model_overrides_on_same_provider() {
     let e = env();
     let mut overrides = serde_json::Map::new();
     overrides.insert(
-        "anthropic/claude-sonnet-4".into(),
+        "anthropic/claude-opus-4.6".into(),
         json!({"compat": {"openRouterRouting": {"only": ["amazon-bedrock"]}}}),
     );
     overrides.insert(
@@ -328,7 +328,7 @@ fn multiple_model_overrides_on_same_provider() {
     e.write(json!({"openrouter": {"modelOverrides": overrides}}));
     let r = e.registry();
     let c1 = r
-        .find("openrouter", "anthropic/claude-sonnet-4")
+        .find("openrouter", "anthropic/claude-opus-4.6")
         .unwrap()
         .compat
         .clone()
@@ -348,10 +348,10 @@ fn model_override_combined_with_base_url_override() {
     let e = env();
     e.write(
         json!({"openrouter": {"baseUrl": "https://my-proxy.example.com/v1",
-        "modelOverrides": {"anthropic/claude-sonnet-4": {"name": "Proxied Sonnet"}}}}),
+        "modelOverrides": {"anthropic/claude-opus-4.6": {"name": "Proxied Sonnet"}}}}),
     );
     let r = e.registry();
-    let s = r.find("openrouter", "anthropic/claude-sonnet-4").unwrap();
+    let s = r.find("openrouter", "anthropic/claude-opus-4.6").unwrap();
     assert_eq!(s.base_url, "https://my-proxy.example.com/v1");
     assert_eq!(s.name, "Proxied Sonnet");
     let o = r.find("openrouter", &other_openrouter_anthropic()).unwrap();
@@ -371,10 +371,10 @@ fn model_override_for_non_existent_model_id_is_ignored() {
 #[test]
 fn model_override_can_change_cost_fields_partially() {
     let e = env();
-    e.write(json!({"openrouter": {"modelOverrides": {"anthropic/claude-sonnet-4": {"cost": {"input": 99}}}}}));
+    e.write(json!({"openrouter": {"modelOverrides": {"anthropic/claude-opus-4.6": {"cost": {"input": 99}}}}}));
     let r = e.registry();
-    let base = hoocode_ai_models::get_model("openrouter", "anthropic/claude-sonnet-4").unwrap();
-    let m = r.find("openrouter", "anthropic/claude-sonnet-4").unwrap();
+    let base = hoocode_ai_models::get_model("openrouter", "anthropic/claude-opus-4.6").unwrap();
+    let m = r.find("openrouter", "anthropic/claude-opus-4.6").unwrap();
     assert_eq!(m.cost.input, 99.0);
     assert_eq!(m.cost.output, base.cost.output);
 }
@@ -382,10 +382,10 @@ fn model_override_can_change_cost_fields_partially() {
 #[test]
 fn model_override_can_add_headers_at_request_time() {
     let e = env();
-    e.write(json!({"openrouter": {"modelOverrides": {"anthropic/claude-sonnet-4": {"headers": {"X-Model": "v"}}}}}));
+    e.write(json!({"openrouter": {"modelOverrides": {"anthropic/claude-opus-4.6": {"headers": {"X-Model": "v"}}}}}));
     let r = e.registry();
     let m = r
-        .find("openrouter", "anthropic/claude-sonnet-4")
+        .find("openrouter", "anthropic/claude-opus-4.6")
         .unwrap()
         .clone();
     let auth = r.get_api_key_and_headers(&m, &NoAuth).unwrap();

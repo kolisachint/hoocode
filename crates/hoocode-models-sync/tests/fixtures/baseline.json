@@ -88,6 +88,25 @@
   "maxTokens": 16000
  },
  {
+  "id": "gemini-cur",
+  "name": "Gemini Cur",
+  "api": "google-generative-ai",
+  "provider": "google",
+  "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+  "reasoning": true,
+  "input": [
+   "text"
+  ],
+  "cost": {
+   "input": 1,
+   "output": 3,
+   "cacheRead": 0.1,
+   "cacheWrite": 0
+  },
+  "contextWindow": 1000000,
+  "maxTokens": 64000
+ },
+ {
   "id": "gemini-old",
   "name": "Gemini Old",
   "api": "google-vertex",

@@ -191,7 +191,7 @@ fn modify_models_points_copilot_models_at_the_token_base_url() {
         .extra
         .insert("enterpriseUrl".into(), json!("company.ghe.com"));
     let models = vec![
-        hoocode_ai_models::get_model("github-copilot", "claude-opus-5")
+        hoocode_ai_models::get_model("github-copilot", "claude-sonnet-4.6")
             .unwrap()
             .clone(),
         hoocode_ai_models::get_model("anthropic", "claude-opus-5")

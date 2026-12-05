@@ -55,9 +55,1552 @@
   "minimax-cn": [
    "MiniMax-M2.7",
    "MiniMax-M2.7-highspeed"
+  ],
+  "google-antigravity": [
+   "gemini-4-argon",
+   "gemini-4-carbon",
+   "gemini-4-neon",
+   "gemini-4-hydrogen"
   ]
  },
- "exclude": [],
+ "exclude": [
+  {
+   "provider": "anthropic",
+   "id": "claude-sonnet-4-5"
+  },
+  {
+   "provider": "anthropic",
+   "id": "claude-sonnet-4-5-20250929"
+  },
+  {
+   "provider": "fireworks",
+   "id": "accounts/fireworks/models/gpt-oss-120b"
+  },
+  {
+   "provider": "fireworks",
+   "id": "accounts/fireworks/models/inkling"
+  },
+  {
+   "provider": "github-copilot",
+   "id": "claude-opus-4.7"
+  },
+  {
+   "provider": "github-copilot",
+   "id": "claude-opus-5"
+  },
+  {
+   "provider": "github-copilot",
+   "id": "gemini-3.5-flash"
+  },
+  {
+   "provider": "github-copilot",
+   "id": "gemini-3.6-flash"
+  },
+  {
+   "provider": "github-copilot",
+   "id": "gemini-3.7-flash"
+  },
+  {
+   "provider": "github-copilot",
+   "id": "gpt-5-mini"
+  },
+  {
+   "provider": "github-copilot",
+   "id": "gpt-5.4"
+  },
+  {
+   "provider": "github-copilot",
+   "id": "gpt-5.4-mini"
+  },
+  {
+   "provider": "github-copilot",
+   "id": "gpt-5.5"
+  },
+  {
+   "provider": "github-copilot",
+   "id": "gpt-5.6-terra"
+  },
+  {
+   "provider": "github-copilot",
+   "id": "kimi-k2.7-code"
+  },
+  {
+   "provider": "github-copilot",
+   "id": "mai-code-1-flash-picker"
+  },
+  {
+   "provider": "google",
+   "id": "gemini-2.5-computer-use-preview-10-2025"
+  },
+  {
+   "provider": "google",
+   "id": "gemini-3.1-flash-lite-preview"
+  },
+  {
+   "provider": "google-antigravity",
+   "id": "gemini-3.6-flash-tiered"
+  },
+  {
+   "provider": "google-antigravity",
+   "id": "gemini-3.7-flash-tiered"
+  },
+  {
+   "provider": "google-gemini-cli",
+   "id": "gemini-2.5-flash"
+  },
+  {
+   "provider": "google-gemini-cli",
+   "id": "gemini-2.5-pro"
+  },
+  {
+   "provider": "google-gemini-cli",
+   "id": "gemini-3-flash-preview"
+  },
+  {
+   "provider": "google-gemini-cli",
+   "id": "gemini-3-pro-preview"
+  },
+  {
+   "provider": "google-gemini-cli",
+   "id": "gemini-3.1-flash-lite-preview"
+  },
+  {
+   "provider": "google-gemini-cli",
+   "id": "gemini-3.7-flash"
+  },
+  {
+   "provider": "google-vertex",
+   "id": "gemini-1.5-flash"
+  },
+  {
+   "provider": "google-vertex",
+   "id": "gemini-1.5-flash-8b"
+  },
+  {
+   "provider": "google-vertex",
+   "id": "gemini-1.5-pro"
+  },
+  {
+   "provider": "google-vertex",
+   "id": "gemini-2.0-flash"
+  },
+  {
+   "provider": "google-vertex",
+   "id": "gemini-2.0-flash-lite"
+  },
+  {
+   "provider": "google-vertex",
+   "id": "gemini-2.5-flash"
+  },
+  {
+   "provider": "google-vertex",
+   "id": "gemini-2.5-flash-lite"
+  },
+  {
+   "provider": "google-vertex",
+   "id": "gemini-2.5-flash-lite-preview-09-2025"
+  },
+  {
+   "provider": "google-vertex",
+   "id": "gemini-2.5-pro"
+  },
+  {
+   "provider": "google-vertex",
+   "id": "gemini-3-pro-preview"
+  },
+  {
+   "provider": "groq",
+   "id": "qwen/qwen3.6-27b"
+  },
+  {
+   "provider": "huggingface",
+   "id": "MiniMaxAI/MiniMax-M1-80k"
+  },
+  {
+   "provider": "huggingface",
+   "id": "MiniMaxAI/MiniMax-M2"
+  },
+  {
+   "provider": "huggingface",
+   "id": "MiniMaxAI/MiniMax-M2.1"
+  },
+  {
+   "provider": "huggingface",
+   "id": "Qwen/Qwen3-235B-A22B"
+  },
+  {
+   "provider": "huggingface",
+   "id": "Qwen/Qwen3-235B-A22B-Thinking-2507"
+  },
+  {
+   "provider": "huggingface",
+   "id": "Qwen/Qwen3-8B"
+  },
+  {
+   "provider": "huggingface",
+   "id": "Qwen/Qwen3-Next-80B-A3B-Thinking"
+  },
+  {
+   "provider": "huggingface",
+   "id": "Qwen/Qwen3-VL-235B-A22B-Thinking"
+  },
+  {
+   "provider": "huggingface",
+   "id": "Qwen/Qwen3.5-122B-A10B"
+  },
+  {
+   "provider": "huggingface",
+   "id": "XiaomiMiMo/MiMo-V2-Flash"
+  },
+  {
+   "provider": "huggingface",
+   "id": "XiaomiMiMo/MiMo-V2.5"
+  },
+  {
+   "provider": "huggingface",
+   "id": "XiaomiMiMo/MiMo-V2.5-Pro"
+  },
+  {
+   "provider": "huggingface",
+   "id": "deepseek-ai/DeepSeek-R1"
+  },
+  {
+   "provider": "huggingface",
+   "id": "deepseek-ai/DeepSeek-V3-0324"
+  },
+  {
+   "provider": "huggingface",
+   "id": "moonshotai/Kimi-K2-Instruct"
+  },
+  {
+   "provider": "huggingface",
+   "id": "moonshotai/Kimi-K2-Instruct-0905"
+  },
+  {
+   "provider": "huggingface",
+   "id": "moonshotai/Kimi-K2-Thinking"
+  },
+  {
+   "provider": "huggingface",
+   "id": "stepfun-ai/Step-3.5-Flash"
+  },
+  {
+   "provider": "huggingface",
+   "id": "stepfun-ai/Step-3.7-Flash"
+  },
+  {
+   "provider": "huggingface",
+   "id": "tencent/Hy3"
+  },
+  {
+   "provider": "huggingface",
+   "id": "tencent/Hy4-preview"
+  },
+  {
+   "provider": "huggingface",
+   "id": "zai-org/GLM-4.5"
+  },
+  {
+   "provider": "huggingface",
+   "id": "zai-org/GLM-4.5-Air"
+  },
+  {
+   "provider": "huggingface",
+   "id": "zai-org/GLM-4.5V"
+  },
+  {
+   "provider": "huggingface",
+   "id": "zai-org/GLM-4.6V-Flash"
+  },
+  {
+   "provider": "huggingface",
+   "id": "zai-org/GLM-5.1"
+  },
+  {
+   "provider": "nvidia",
+   "id": "abacusai/dracarys-llama-3.1-70b-instruct"
+  },
+  {
+   "provider": "nvidia",
+   "id": "bytedance/seed-oss-36b-instruct"
+  },
+  {
+   "provider": "nvidia",
+   "id": "deepseek-ai/deepseek-v4-flash"
+  },
+  {
+   "provider": "nvidia",
+   "id": "deepseek-ai/deepseek-v4-flash-0731"
+  },
+  {
+   "provider": "nvidia",
+   "id": "deepseek-ai/deepseek-v4-pro"
+  },
+  {
+   "provider": "nvidia",
+   "id": "deepseek-ai/deepseek-v4-pro-0813"
+  },
+  {
+   "provider": "nvidia",
+   "id": "deepseek-ai/deepseek-v4.1-flash"
+  },
+  {
+   "provider": "nvidia",
+   "id": "google/diffusiongemma-26b-a4b-it"
+  },
+  {
+   "provider": "nvidia",
+   "id": "google/gemma-2-2b-it"
+  },
+  {
+   "provider": "nvidia",
+   "id": "google/gemma-3-12b-it"
+  },
+  {
+   "provider": "nvidia",
+   "id": "google/gemma-3-4b-it"
+  },
+  {
+   "provider": "nvidia",
+   "id": "google/gemma-3n-e2b-it"
+  },
+  {
+   "provider": "nvidia",
+   "id": "google/gemma-3n-e4b-it"
+  },
+  {
+   "provider": "nvidia",
+   "id": "google/gemma-4-31b-it"
+  },
+  {
+   "provider": "nvidia",
+   "id": "meta/llama-3.1-70b-instruct"
+  },
+  {
+   "provider": "nvidia",
+   "id": "meta/llama-3.1-8b-instruct"
+  },
+  {
+   "provider": "nvidia",
+   "id": "meta/llama-3.2-11b-vision-instruct"
+  },
+  {
+   "provider": "nvidia",
+   "id": "meta/llama-3.2-1b-instruct"
+  },
+  {
+   "provider": "nvidia",
+   "id": "meta/llama-3.2-90b-vision-instruct"
+  },
+  {
+   "provider": "nvidia",
+   "id": "meta/llama-3.3-70b-instruct"
+  },
+  {
+   "provider": "nvidia",
+   "id": "meta/llama-4-maverick-17b-128e-instruct"
+  },
+  {
+   "provider": "nvidia",
+   "id": "meta/muse-glimmer-30b"
+  },
+  {
+   "provider": "nvidia",
+   "id": "microsoft/phi-4-mini-instruct"
+  },
+  {
+   "provider": "nvidia",
+   "id": "minimaxai/minimax-m2.7"
+  },
+  {
+   "provider": "nvidia",
+   "id": "minimaxai/minimax-m3"
+  },
+  {
+   "provider": "nvidia",
+   "id": "mistralai/ministral-14b-instruct-2512"
+  },
+  {
+   "provider": "nvidia",
+   "id": "mistralai/mistral-7b-instruct-v0.3"
+  },
+  {
+   "provider": "nvidia",
+   "id": "mistralai/mistral-large-3-675b-instruct-2512"
+  },
+  {
+   "provider": "nvidia",
+   "id": "mistralai/mistral-medium-3.5-128b"
+  },
+  {
+   "provider": "nvidia",
+   "id": "mistralai/mistral-nemotron"
+  },
+  {
+   "provider": "nvidia",
+   "id": "mistralai/mistral-small-4-119b-2603"
+  },
+  {
+   "provider": "nvidia",
+   "id": "mistralai/mixtral-8x22b-instruct"
+  },
+  {
+   "provider": "nvidia",
+   "id": "mistralai/mixtral-8x7b-instruct"
+  },
+  {
+   "provider": "nvidia",
+   "id": "moonshotai/kimi-k2.6"
+  },
+  {
+   "provider": "nvidia",
+   "id": "moonshotai/kimi-k3"
+  },
+  {
+   "provider": "nvidia",
+   "id": "nvidia/cosmos-reason2-8b"
+  },
+  {
+   "provider": "nvidia",
+   "id": "nvidia/llama-3.1-nemotron-70b-instruct"
+  },
+  {
+   "provider": "nvidia",
+   "id": "nvidia/llama-3.1-nemotron-nano-8b-v1"
+  },
+  {
+   "provider": "nvidia",
+   "id": "nvidia/llama-3.1-nemotron-nano-vl-8b-v1"
+  },
+  {
+   "provider": "nvidia",
+   "id": "nvidia/llama-3.1-nemotron-ultra-253b-v1"
+  },
+  {
+   "provider": "nvidia",
+   "id": "nvidia/llama-3.3-nemotron-super-49b-v1"
+  },
+  {
+   "provider": "nvidia",
+   "id": "nvidia/llama-3.3-nemotron-super-49b-v1.5"
+  },
+  {
+   "provider": "nvidia",
+   "id": "nvidia/nemotron-3-nano-30b-a3b"
+  },
+  {
+   "provider": "nvidia",
+   "id": "nvidia/nemotron-3-super-120b-a12b"
+  },
+  {
+   "provider": "nvidia",
+   "id": "nvidia/nemotron-mini-4b-instruct"
+  },
+  {
+   "provider": "nvidia",
+   "id": "nvidia/nemotron-nano-12b-v2-vl"
+  },
+  {
+   "provider": "nvidia",
+   "id": "nvidia/nemotron-voicechat"
+  },
+  {
+   "provider": "nvidia",
+   "id": "nvidia/nvidia-nemotron-nano-9b-v2"
+  },
+  {
+   "provider": "nvidia",
+   "id": "openai/gpt-oss-20b"
+  },
+  {
+   "provider": "nvidia",
+   "id": "qwen/qwen2.5-coder-32b-instruct"
+  },
+  {
+   "provider": "nvidia",
+   "id": "qwen/qwen3-coder-480b-a35b-instruct"
+  },
+  {
+   "provider": "nvidia",
+   "id": "qwen/qwen3-next-80b-a3b-instruct"
+  },
+  {
+   "provider": "nvidia",
+   "id": "qwen/qwen3.5-122b-a10b"
+  },
+  {
+   "provider": "nvidia",
+   "id": "qwen/qwen3.5-397b-a17b"
+  },
+  {
+   "provider": "nvidia",
+   "id": "sarvamai/sarvam-m"
+  },
+  {
+   "provider": "nvidia",
+   "id": "stepfun-ai/step-3.5-flash"
+  },
+  {
+   "provider": "nvidia",
+   "id": "stepfun-ai/step-3.7-flash"
+  },
+  {
+   "provider": "nvidia",
+   "id": "thinkingmachines/inkling"
+  },
+  {
+   "provider": "nvidia",
+   "id": "upstage/solar-10.7b-instruct"
+  },
+  {
+   "provider": "nvidia",
+   "id": "z-ai/glm-5.2"
+  },
+  {
+   "provider": "nvidia",
+   "id": "z-ai/glm-5.3"
+  },
+  {
+   "provider": "openai",
+   "id": "gpt-4"
+  },
+  {
+   "provider": "openai",
+   "id": "gpt-4-turbo"
+  },
+  {
+   "provider": "openai",
+   "id": "gpt-4.1-nano"
+  },
+  {
+   "provider": "openai",
+   "id": "gpt-4o-2024-05-13"
+  },
+  {
+   "provider": "openai",
+   "id": "gpt-5-chat-latest"
+  },
+  {
+   "provider": "openai",
+   "id": "gpt-5.1-codex"
+  },
+  {
+   "provider": "openai",
+   "id": "gpt-5.1-codex-max"
+  },
+  {
+   "provider": "openai",
+   "id": "gpt-5.2-chat-latest"
+  },
+  {
+   "provider": "openai",
+   "id": "gpt-5.3-chat-latest"
+  },
+  {
+   "provider": "openai",
+   "id": "gpt-5.3-codex-spark"
+  },
+  {
+   "provider": "openai",
+   "id": "gpt-realtime-2.1"
+  },
+  {
+   "provider": "openai",
+   "id": "o1"
+  },
+  {
+   "provider": "openai",
+   "id": "o1-pro"
+  },
+  {
+   "provider": "openai",
+   "id": "o3-mini"
+  },
+  {
+   "provider": "openai",
+   "id": "o4-mini"
+  },
+  {
+   "provider": "opencode",
+   "id": "kimi-k2.7-code"
+  },
+  {
+   "provider": "opencode-go",
+   "id": "deepseek-v4-flash"
+  },
+  {
+   "provider": "opencode-go",
+   "id": "deepseek-v4-flash-vision-exp"
+  },
+  {
+   "provider": "opencode-go",
+   "id": "grok-4.6"
+  },
+  {
+   "provider": "opencode-go",
+   "id": "kimi-k2.7-code"
+  },
+  {
+   "provider": "opencode-go",
+   "id": "space-bunny-free"
+  },
+  {
+   "provider": "openrouter",
+   "id": "anthropic/claude-fable-5.1:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "anthropic/claude-fable-5:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "anthropic/claude-haiku-4.5:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "anthropic/claude-opus-4.1:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "anthropic/claude-opus-4.5:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "anthropic/claude-opus-4.6:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "anthropic/claude-opus-4.7:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "anthropic/claude-opus-4.8:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "anthropic/claude-opus-5.5:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "anthropic/claude-opus-5:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "anthropic/claude-sonnet-4"
+  },
+  {
+   "provider": "openrouter",
+   "id": "anthropic/claude-sonnet-4.5:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "anthropic/claude-sonnet-4.6:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "anthropic/claude-sonnet-5.5:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "anthropic/claude-sonnet-5:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "apodex/apodex-1.1-mini:free"
+  },
+  {
+   "provider": "openrouter",
+   "id": "arcee-ai/trinity-large-thinking"
+  },
+  {
+   "provider": "openrouter",
+   "id": "auto"
+  },
+  {
+   "provider": "openrouter",
+   "id": "bytedance-seed/seed-1.6"
+  },
+  {
+   "provider": "openrouter",
+   "id": "bytedance-seed/seed-1.6-flash"
+  },
+  {
+   "provider": "openrouter",
+   "id": "bytedance-seed/seed-2.0-code"
+  },
+  {
+   "provider": "openrouter",
+   "id": "cohere/north-mini-code:free"
+  },
+  {
+   "provider": "openrouter",
+   "id": "deepseek/deepseek-r1"
+  },
+  {
+   "provider": "openrouter",
+   "id": "deepseek/deepseek-v4.1-flash:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "dots-studio/dots-3-note-preview:free"
+  },
+  {
+   "provider": "openrouter",
+   "id": "google/gemini-2.5-flash"
+  },
+  {
+   "provider": "openrouter",
+   "id": "google/gemini-2.5-flash-lite:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "google/gemini-2.5-flash:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "google/gemini-2.5-pro"
+  },
+  {
+   "provider": "openrouter",
+   "id": "google/gemini-2.5-pro:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "google/gemini-3-flash-preview:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "google/gemini-3.1-flash-lite:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "google/gemini-3.1-pro-preview:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "google/gemini-3.5-flash-lite:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "google/gemini-3.5-flash:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "google/gemini-3.6-flash:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "google/gemini-3.7-flash:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "google/gemini-3.8-flash:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "inception/mercury-2"
+  },
+  {
+   "provider": "openrouter",
+   "id": "inception/mercury-2.5"
+  },
+  {
+   "provider": "openrouter",
+   "id": "inception/mercury-3"
+  },
+  {
+   "provider": "openrouter",
+   "id": "inclusionai/ling-3.0-flash-fin"
+  },
+  {
+   "provider": "openrouter",
+   "id": "inclusionai/ling-3.0-flash-sante"
+  },
+  {
+   "provider": "openrouter",
+   "id": "inclusionai/ling-3.0-flash-sante:free"
+  },
+  {
+   "provider": "openrouter",
+   "id": "inclusionai/ling-3.0-tiny"
+  },
+  {
+   "provider": "openrouter",
+   "id": "kwaipilot/kat-coder-pro-v2.5"
+  },
+  {
+   "provider": "openrouter",
+   "id": "liquid/lfm-2.5-2.6b"
+  },
+  {
+   "provider": "openrouter",
+   "id": "liquid/lfm-2.5-2.6b:free"
+  },
+  {
+   "provider": "openrouter",
+   "id": "meituan/longcat-2.0"
+  },
+  {
+   "provider": "openrouter",
+   "id": "minimax/minimax-m1"
+  },
+  {
+   "provider": "openrouter",
+   "id": "minimax/minimax-m2"
+  },
+  {
+   "provider": "openrouter",
+   "id": "minimax/minimax-m2.1"
+  },
+  {
+   "provider": "openrouter",
+   "id": "mistralai/codestral-2508:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "mistralai/ministral-8b-2512:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "mistralai/mistral-large-2512:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "mistralai/mistral-medium-3"
+  },
+  {
+   "provider": "openrouter",
+   "id": "mistralai/mistral-medium-3-5:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "mistralai/mistral-medium-3.1"
+  },
+  {
+   "provider": "openrouter",
+   "id": "mistralai/mistral-medium-3.1:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "mistralai/mistral-small-2603:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "moonshotai/kimi-k2"
+  },
+  {
+   "provider": "openrouter",
+   "id": "moonshotai/kimi-k2-0905"
+  },
+  {
+   "provider": "openrouter",
+   "id": "moonshotai/kimi-k2-thinking"
+  },
+  {
+   "provider": "openrouter",
+   "id": "moonshotai/kimi-k3:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "nex-agi/nex-n2.5-pro"
+  },
+  {
+   "provider": "openrouter",
+   "id": "nex-agi/nex-n2.6"
+  },
+  {
+   "provider": "openrouter",
+   "id": "nvidia/nemotron-3-super-120b-a12b:free"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-3.5-turbo"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-3.5-turbo:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-4-turbo"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-4-turbo:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-4.1-mini:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-4.1-nano:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-4.1:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-4o-mini:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-4o:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5-mini:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5-nano:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5-pro:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5.1:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5.2-chat"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5.2-pro:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5.2:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5.4-mini:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5.4-nano:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5.4-pro:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5.4:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5.5-pro:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5.5:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5.6-luna-pro:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5.6-luna:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5.6-sol-pro:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5.6-sol:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5.6-terra-pro:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5.6-terra:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-5:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-6-astra-pro:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-6-astra:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-6-luna-pro:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-6-luna:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-6-sol-pro:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-6-sol:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-oss-120b:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/gpt-oss-20b:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/o1"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/o3-mini"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/o3-mini-high"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/o3-mini:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/o3:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/o4-mini"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/o4-mini-high"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openai/o4-mini:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "openrouter/auto-beta"
+  },
+  {
+   "provider": "openrouter",
+   "id": "poolside/laguna-s-2.1"
+  },
+  {
+   "provider": "openrouter",
+   "id": "poolside/laguna-s-2.1:free"
+  },
+  {
+   "provider": "openrouter",
+   "id": "poolside/laguna-xs-2.1"
+  },
+  {
+   "provider": "openrouter",
+   "id": "poolside/laguna-xs-2.1:free"
+  },
+  {
+   "provider": "openrouter",
+   "id": "qwen/qwen-2.5-7b-instruct"
+  },
+  {
+   "provider": "openrouter",
+   "id": "qwen/qwen-plus-2025-07-28"
+  },
+  {
+   "provider": "openrouter",
+   "id": "qwen/qwen3-235b-a22b"
+  },
+  {
+   "provider": "openrouter",
+   "id": "qwen/qwen3-235b-a22b-thinking-2507"
+  },
+  {
+   "provider": "openrouter",
+   "id": "qwen/qwen3-30b-a3b-thinking-2507"
+  },
+  {
+   "provider": "openrouter",
+   "id": "qwen/qwen3-8b"
+  },
+  {
+   "provider": "openrouter",
+   "id": "qwen/qwen3-coder-plus"
+  },
+  {
+   "provider": "openrouter",
+   "id": "qwen/qwen3-max"
+  },
+  {
+   "provider": "openrouter",
+   "id": "qwen/qwen3-max-thinking"
+  },
+  {
+   "provider": "openrouter",
+   "id": "qwen/qwen3-next-80b-a3b-thinking"
+  },
+  {
+   "provider": "openrouter",
+   "id": "qwen/qwen3-vl-235b-a22b-thinking"
+  },
+  {
+   "provider": "openrouter",
+   "id": "qwen/qwen3-vl-30b-a3b-thinking"
+  },
+  {
+   "provider": "openrouter",
+   "id": "qwen/qwen3-vl-32b-instruct"
+  },
+  {
+   "provider": "openrouter",
+   "id": "qwen/qwen3-vl-8b-thinking"
+  },
+  {
+   "provider": "openrouter",
+   "id": "qwen/qwen3.6-max-preview"
+  },
+  {
+   "provider": "openrouter",
+   "id": "qwen/qwen3.8-27b:free"
+  },
+  {
+   "provider": "openrouter",
+   "id": "recursive/flint-v1.0:free"
+  },
+  {
+   "provider": "openrouter",
+   "id": "sao10k/l3.1-euryale-70b"
+  },
+  {
+   "provider": "openrouter",
+   "id": "stealth/crouton-alpha"
+  },
+  {
+   "provider": "openrouter",
+   "id": "stealth/space-bunny-alpha"
+  },
+  {
+   "provider": "openrouter",
+   "id": "stepfun/step-3.5-flash"
+  },
+  {
+   "provider": "openrouter",
+   "id": "stepfun/step-5-preview"
+  },
+  {
+   "provider": "openrouter",
+   "id": "tencent/hy3-preview"
+  },
+  {
+   "provider": "openrouter",
+   "id": "thinkingmachines/inkling-2-small:free"
+  },
+  {
+   "provider": "openrouter",
+   "id": "thinkingmachines/inkling-small:free"
+  },
+  {
+   "provider": "openrouter",
+   "id": "thinkingmachines/inkling:free"
+  },
+  {
+   "provider": "openrouter",
+   "id": "typesafe/jev-router"
+  },
+  {
+   "provider": "openrouter",
+   "id": "unbiased/pareto"
+  },
+  {
+   "provider": "openrouter",
+   "id": "unbiased/pareto-26.10"
+  },
+  {
+   "provider": "openrouter",
+   "id": "unbiased/pareto-26.10-preview"
+  },
+  {
+   "provider": "openrouter",
+   "id": "unbiased/pareto-26.9"
+  },
+  {
+   "provider": "openrouter",
+   "id": "upstage/solar-mini4"
+  },
+  {
+   "provider": "openrouter",
+   "id": "upstage/solar-pro-3"
+  },
+  {
+   "provider": "openrouter",
+   "id": "x-ai/grok-4.3:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "x-ai/grok-build-0.1"
+  },
+  {
+   "provider": "openrouter",
+   "id": "xiaomi/mimo-v2.5"
+  },
+  {
+   "provider": "openrouter",
+   "id": "xiaomi/mimo-v2.5-pro"
+  },
+  {
+   "provider": "openrouter",
+   "id": "xingchen-agi/xing4.0-29b-a4b:free"
+  },
+  {
+   "provider": "openrouter",
+   "id": "z-ai/glm-5.3-flash:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "z-ai/glm-5.3:batch"
+  },
+  {
+   "provider": "openrouter",
+   "id": "~unbiased/pareto-latest"
+  },
+  {
+   "provider": "together",
+   "id": "MiniMaxAI/MiniMax-M2.7"
+  },
+  {
+   "provider": "together",
+   "id": "MiniMaxAI/MiniMax-M3"
+  },
+  {
+   "provider": "together",
+   "id": "Qwen/Qwen2.5-7B-Instruct-Turbo"
+  },
+  {
+   "provider": "together",
+   "id": "deepseek-ai/DeepSeek-V4-Flash-0731"
+  },
+  {
+   "provider": "together",
+   "id": "deepseek-ai/DeepSeek-V4-Pro"
+  },
+  {
+   "provider": "together",
+   "id": "google/gemma-4-31B-it"
+  },
+  {
+   "provider": "together",
+   "id": "meta-llama/Llama-3.3-70B-Instruct-Turbo"
+  },
+  {
+   "provider": "together",
+   "id": "nvidia/nemotron-3-ultra-550b-a55b"
+  },
+  {
+   "provider": "together",
+   "id": "openai/gpt-oss-20b"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "alibaba/qwen-3-235b"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "alibaba/qwen-3.6-max-preview"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "alibaba/qwen3-235b-a22b-thinking"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "alibaba/qwen3-coder"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "alibaba/qwen3-coder-plus"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "alibaba/qwen3-max"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "alibaba/qwen3-max-preview"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "alibaba/qwen3-max-thinking"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "alibaba/qwen3-next-80b-a3b-thinking"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "alibaba/qwen3-vl-235b-a22b-instruct"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "alibaba/qwen3-vl-thinking"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "anthropic/claude-3-haiku"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "anthropic/claude-opus-4"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "anthropic/claude-sonnet-4"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "arcee-ai/trinity-large-thinking"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "bytedance/seed-1.6"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "bytedance/seed-1.8"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "deepseek/deepseek-v3.1-terminus"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "inception/mercury-2"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "inception/mercury-2.5"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "inception/mercury-coder-small"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "inclusionai/ling-3.0-flash-sante-free"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "inclusionai/ling-3.1-flash-free"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "meituan/longcat-2.5-preview"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "minimax/minimax-m2"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "minimax/minimax-m2.1-lightning"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "minimax/minimax-m2.5-highspeed"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "minimax/minimax-m2.7-highspeed"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "moonshotai/kimi-k2-thinking"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "nvidia/nemotron-3-nano-30b-a3b"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "openai/gpt-3.5-turbo"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "openai/gpt-4-turbo"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "openai/gpt-4.1-nano-fast"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "openai/o4-mini-fast"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "poolside/laguna-s-2.1"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "poolside/laguna-s-2.1-free"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "reflection/beam-free"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "spacexai/grok-4.1-fast-non-reasoning"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "spacexai/grok-4.1-fast-reasoning"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "spacexai/grok-build-0.1"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "stepfun/step-3.5-flash"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "xiaomi/mimo-v2.5"
+  },
+  {
+   "provider": "vercel-ai-gateway",
+   "id": "xiaomi/mimo-v2.5-pro"
+  },
+  {
+   "provider": "xai",
+   "id": "grok-build-0.1"
+  },
+  {
+   "provider": "xai",
+   "id": "grok-code-fast-1"
+  },
+  {
+   "provider": "xiaomi",
+   "id": "mimo-v2-flash"
+  },
+  {
+   "provider": "xiaomi",
+   "id": "mimo-v2-omni"
+  },
+  {
+   "provider": "xiaomi",
+   "id": "mimo-v2-pro"
+  },
+  {
+   "provider": "xiaomi",
+   "id": "mimo-v2.5"
+  },
+  {
+   "provider": "xiaomi",
+   "id": "mimo-v2.5-pro"
+  },
+  {
+   "provider": "xiaomi",
+   "id": "mimo-v2.5-pro-ultraspeed"
+  },
+  {
+   "provider": "xiaomi-token-plan-ams",
+   "id": "mimo-v2-flash"
+  },
+  {
+   "provider": "xiaomi-token-plan-ams",
+   "id": "mimo-v2-omni"
+  },
+  {
+   "provider": "xiaomi-token-plan-ams",
+   "id": "mimo-v2-pro"
+  },
+  {
+   "provider": "xiaomi-token-plan-ams",
+   "id": "mimo-v2.5"
+  },
+  {
+   "provider": "xiaomi-token-plan-ams",
+   "id": "mimo-v2.5-pro"
+  },
+  {
+   "provider": "xiaomi-token-plan-ams",
+   "id": "mimo-v2.5-pro-ultraspeed"
+  },
+  {
+   "provider": "xiaomi-token-plan-ams",
+   "id": "mimo-v2.6-pro-ultraspeed"
+  },
+  {
+   "provider": "xiaomi-token-plan-cn",
+   "id": "mimo-v2-flash"
+  },
+  {
+   "provider": "xiaomi-token-plan-cn",
+   "id": "mimo-v2-omni"
+  },
+  {
+   "provider": "xiaomi-token-plan-cn",
+   "id": "mimo-v2-pro"
+  },
+  {
+   "provider": "xiaomi-token-plan-cn",
+   "id": "mimo-v2.5"
+  },
+  {
+   "provider": "xiaomi-token-plan-cn",
+   "id": "mimo-v2.5-pro"
+  },
+  {
+   "provider": "xiaomi-token-plan-cn",
+   "id": "mimo-v2.5-pro-ultraspeed"
+  },
+  {
+   "provider": "xiaomi-token-plan-cn",
+   "id": "mimo-v2.6-pro-ultraspeed"
+  },
+  {
+   "provider": "xiaomi-token-plan-sgp",
+   "id": "mimo-v2-flash"
+  },
+  {
+   "provider": "xiaomi-token-plan-sgp",
+   "id": "mimo-v2-omni"
+  },
+  {
+   "provider": "xiaomi-token-plan-sgp",
+   "id": "mimo-v2-pro"
+  },
+  {
+   "provider": "xiaomi-token-plan-sgp",
+   "id": "mimo-v2.5"
+  },
+  {
+   "provider": "xiaomi-token-plan-sgp",
+   "id": "mimo-v2.5-pro"
+  },
+  {
+   "provider": "xiaomi-token-plan-sgp",
+   "id": "mimo-v2.5-pro-ultraspeed"
+  },
+  {
+   "provider": "xiaomi-token-plan-sgp",
+   "id": "mimo-v2.6-pro-ultraspeed"
+  }
+ ],
  "keep_prices": [
   "openrouter",
   "vercel-ai-gateway"
