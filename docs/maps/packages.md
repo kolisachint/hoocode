@@ -103,7 +103,7 @@ in those tables; the generator keeps each crate's Status by name.
 | Crate | Does | Used by | src / tests lines | Status |
 |---|---|---|---|---|
 | `ai-env` | Environment and API key handling for hoocode AI | 8 | 343 / 0 | keep |
-| `ai-models` | LLM model registry and discovery for hoocode AI | 11 | 357 / 256 | keep |
+| `ai-models` | LLM model registry and discovery for hoocode AI | 11 | 357 / 255 | keep |
 | `ai-oauth` | OAuth core for hoocode AI: types, PKCE, callback server, provider registry | 7 | 1084 / 0 | keep |
 | `ai-oauth-anthropic` | Anthropic (Claude Pro/Max) OAuth flow for hoocode AI | 1 | 544 / 0 | keep |
 | `ai-oauth-github-copilot` | GitHub Copilot OAuth device flow for hoocode AI | 1 | 675 / 0 | keep |
@@ -199,7 +199,7 @@ in those tables; the generator keeps each crate's Status by name.
 
 | Crate | Does | Used by | src / tests lines | Status |
 |---|---|---|---|---|
-| `models-sync` | Regenerates the model catalog data from models.dev (the models-sync tool) | 0 | 848 / 323 | keep |
+| `models-sync` | Regenerates the model catalog data from models.dev (the models-sync tool) | 0 | 998 / 382 | keep |
 
 <!-- END generated -->
 
