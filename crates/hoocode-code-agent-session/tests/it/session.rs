@@ -334,7 +334,7 @@ fn user(text: &str, timestamp: i64) -> AgentMessage {
 
 fn stats_harness() -> Harness {
     let h = Harness::new(HarnessOptions::default());
-    let model = hoocode_ai_models::get_model("anthropic", "claude-sonnet-4-5")
+    let model = hoocode_ai_models::get_model("anthropic", "claude-haiku-4-5")
         .unwrap()
         .clone();
     h.session.agent().set_model(model);

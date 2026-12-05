@@ -150,7 +150,7 @@ fn applies_anthropic_cache_markers_when_model_compat_enables_them() {
 
 #[test]
 fn preserves_anthropic_cache_markers_for_openrouter_anthropic_models() {
-    let model = catalog("openrouter", "anthropic/claude-sonnet-4");
+    let model = catalog("openrouter", "anthropic/claude-opus-4.6");
     let params = with_env(None, || {
         payload(&model, &cache_context(), SimpleStreamOptions::default())
     });
@@ -737,7 +737,7 @@ fn omits_tool_stream_without_tools() {
 #[test]
 fn uses_openrouter_reasoning_object_instead_of_reasoning_effort() {
     let p = payload(
-        &catalog("openrouter", "deepseek/deepseek-r1"),
+        &catalog("openrouter", "deepseek/deepseek-r1-0528"),
         &hi(),
         reasoning(ThinkingLevel::High),
     );

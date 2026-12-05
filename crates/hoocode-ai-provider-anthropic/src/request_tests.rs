@@ -80,7 +80,7 @@ fn opus_5_uses_adaptive_thinking_instead_of_a_budget() {
 #[test]
 fn opus_5_on_copilot_uses_adaptive_thinking_and_copilot_auth_headers() {
     let (headers, params) = simple_request(
-        &catalog("github-copilot", "claude-opus-5"),
+        &catalog("github-copilot", "claude-opus-5.5"),
         &hello(),
         "tid_copilot_session_test_token",
         reasoning(ThinkingLevel::High),
@@ -98,7 +98,7 @@ fn opus_5_on_copilot_uses_adaptive_thinking_and_copilot_auth_headers() {
         header(&headers, "Copilot-Integration-Id"),
         Some("vscode-chat")
     );
-    assert_eq!(params["model"], "claude-opus-5");
+    assert_eq!(params["model"], "claude-opus-5.5");
     assert_eq!(
         params["thinking"],
         json!({"type": "adaptive", "display": "summarized"})
@@ -179,7 +179,7 @@ fn thinking_payload(provider: &str, id: &str, options: SimpleStreamOptions) -> V
 #[test]
 fn thinking_off_sends_disabled_for_budget_and_adaptive_models() {
     for id in [
-        "claude-sonnet-4-5",
+        "claude-haiku-4-5",
         "claude-opus-4-6",
         "claude-opus-4-7",
         "claude-opus-4-8",
@@ -255,11 +255,11 @@ fn explicit_thinking_display_overrides_the_default() {
 
 #[test]
 fn budget_models_get_enabled_thinking_and_adjusted_max_tokens() {
-    // claude-sonnet-4-5: maxTokens 64000 -> base 64000 (the default output cap);
+    // claude-haiku-4-5: maxTokens 64000 -> base 64000 (the default output cap);
     // high budget 16384, so the sum is capped at the model's 64000.
     let payload = thinking_payload(
         "anthropic",
-        "claude-sonnet-4-5",
+        "claude-haiku-4-5",
         reasoning(ThinkingLevel::High),
     );
     assert_eq!(
@@ -270,7 +270,7 @@ fn budget_models_get_enabled_thinking_and_adjusted_max_tokens() {
     // xhigh uses the high budget (clampReasoning).
     let payload = thinking_payload(
         "anthropic",
-        "claude-sonnet-4-5",
+        "claude-haiku-4-5",
         reasoning(ThinkingLevel::XHigh),
     );
     assert_eq!(payload["thinking"]["budget_tokens"], 16384);
@@ -306,8 +306,8 @@ fn temperature_only_without_thinking() {
             },
         )
     };
-    assert_eq!(with("claude-sonnet-4-5", None)["temperature"], json!(0.0));
-    assert!(with("claude-sonnet-4-5", Some(ThinkingLevel::Low))
+    assert_eq!(with("claude-haiku-4-5", None)["temperature"], json!(0.0));
+    assert!(with("claude-haiku-4-5", Some(ThinkingLevel::Low))
         .get("temperature")
         .is_none());
     // Always-on thinking models never take a temperature.
@@ -316,7 +316,7 @@ fn temperature_only_without_thinking() {
 
 #[test]
 fn oauth_tokens_get_claude_code_identity_and_tool_names() {
-    let model = catalog("anthropic", "claude-sonnet-4-5");
+    let model = catalog("anthropic", "claude-haiku-4-5");
     let mut context = hello();
     context.tools = vec![Tool {
         name: "todowrite".into(),

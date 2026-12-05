@@ -84,7 +84,7 @@ fn claude_5_models_on_anthropic() {
 #[test]
 fn claude_5_models_on_github_copilot_use_anthropic_messages() {
     for (id, max_tokens, c) in [
-        ("claude-opus-5", 64_000, cost(5.0, 25.0, 0.5, 6.25)),
+        ("claude-opus-5.5", 128_000, cost(4.0, 20.0, 0.2, 5.0)),
         ("claude-sonnet-5", 128_000, cost(2.0, 10.0, 0.2, 2.5)),
         ("claude-fable-5", 128_000, cost(10.0, 50.0, 1.0, 12.5)),
     ] {
@@ -108,7 +108,9 @@ fn claude_5_models_on_github_copilot_use_anthropic_messages() {
         assert!(supports_xhigh(m), "{id}");
     }
     for provider in ["anthropic", "github-copilot"] {
-        assert!(get_models(provider).iter().any(|m| m.id == "claude-opus-5"));
+        assert!(get_models(provider)
+            .iter()
+            .any(|m| m.id == "claude-sonnet-5"));
     }
 }
 
@@ -187,22 +189,19 @@ fn together_reasoning_controls() {
     assert_eq!(compat.supports_reasoning_effort, Some(true));
     assert_eq!(compat.thinking_format.as_deref(), Some("openai"));
 
-    let deepseek = model("together", "deepseek-ai/DeepSeek-V4-Pro");
+    let deepseek = model("together", "deepseek-ai/DeepSeek-V4-Pro-0813");
     assert_eq!(
         map(deepseek),
-        json!({"minimal": null, "low": null, "medium": null, "high": "high", "xhigh": null})
+        json!({"minimal": null, "low": null, "medium": null})
     );
     let compat: OpenAICompletionsCompat = deepseek.compat_as();
-    assert_eq!(compat.supports_reasoning_effort, Some(true));
+    assert_eq!(compat.supports_reasoning_effort, Some(false));
     assert_eq!(compat.thinking_format.as_deref(), Some("together"));
 
-    let minimax = model("together", "MiniMaxAI/MiniMax-M2.7");
-    assert_eq!(
-        map(minimax),
-        json!({"off": null, "minimal": null, "low": null, "medium": null})
-    );
+    let minimax = model("together", "MiniMaxAI/MiniMax-M3.1-Flash");
+    assert_eq!(map(minimax), serde_json::Value::Null);
     let compat: OpenAICompletionsCompat = minimax.compat_as();
-    assert_eq!(compat.thinking_format, None);
+    assert_eq!(compat.thinking_format.as_deref(), Some("together"));
     assert_eq!(compat.supports_reasoning_effort, Some(false));
 }
 
@@ -215,7 +214,7 @@ fn models_round_trip_through_the_hoocode_json_shape() {
     let back: Model = serde_json::from_value(value).unwrap();
     assert_eq!(&back, m);
     // An Anthropic model reads an empty compat view.
-    let anthropic: AnthropicMessagesCompat = model("anthropic", "claude-opus-5").compat_as();
+    let anthropic: AnthropicMessagesCompat = model("anthropic", "claude-sonnet-5").compat_as();
     assert_eq!(anthropic, AnthropicMessagesCompat::default());
 }
 
@@ -232,14 +231,14 @@ fn supported_thinking_levels_include_xhigh_where_hoocode_does() {
     ] {
         assert!(supports_xhigh(model(provider, id)), "{provider}/{id}");
     }
-    assert!(!supports_xhigh(model("anthropic", "claude-sonnet-4-5")));
+    assert!(!supports_xhigh(model("anthropic", "claude-haiku-4-5")));
 }
 
 #[test]
-fn deepseek_v4_flash_offers_only_off_high_and_xhigh() {
+fn deepseek_v4_models_offer_only_off_high_and_xhigh() {
     for (provider, id) in [
         ("deepseek", "deepseek-v4-flash"),
-        ("opencode-go", "deepseek-v4-flash"),
+        ("opencode-go", "deepseek-v4-pro"),
         ("openrouter", "deepseek/deepseek-v4-flash"),
     ] {
         assert_eq!(

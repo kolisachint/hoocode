@@ -20,6 +20,14 @@
 //!   counted as skipped.
 //! - Nothing is removed automatically. Entries models.dev no longer lists are
 //!   counted in the report. `exclude` in `overrides.json` removes one for good.
+//!   Entries models.dev flags as `deprecated` are additionally listed as
+//!   "deprecated upstream, kept", so each weekly report surfaces removal
+//!   candidates.
+//! - A provider that is not on models.dev at all (see [`MIRRORS`]) tracks
+//!   another hoocode provider instead of being hand-maintained: allowlisted ids
+//!   are copied from the source provider's finished block, in the mirror's
+//!   wire format. A new upstream model reaches the mirror only after a
+//!   reviewer allowlists its id in `overrides.json`.
 //!
 //! Output order is the baseline's: providers in their order, entries in their
 //! order, new entries appended to their provider's block. A second run over the
@@ -36,8 +44,8 @@ pub const MODELS_DEV_URL: &str = "https://models.dev/api.json";
 
 /// hoocode provider -> models.dev provider, where the ids differ. Any other
 /// hoocode provider has the same id on models.dev. A hoocode provider that is
-/// not on models.dev at all (google-antigravity, google-gemini-cli, openai-codex)
-/// is kept as it is.
+/// not on models.dev at all and has no [`MIRRORS`] entry
+/// (google-gemini-cli, openai-codex) is kept as it is.
 pub const SOURCES: &[(&str, &str)] = &[
     ("fireworks", "fireworks-ai"),
     ("kimi-coding", "kimi-code-plan-global"),
@@ -45,6 +53,20 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("vercel-ai-gateway", "vercel"),
     ("zai", "zai-coding-plan"),
 ];
+
+/// Mirror providers: (mirror, source, display suffix). A provider that is not
+/// on models.dev (google-antigravity) tracks another hoocode provider's models
+/// instead of being hand-maintained: every id in `overrides.allow[mirror]`
+/// that the source block has (after its own sync, so freshly added upstream
+/// models are mirrored in the same run) is copied into the mirror's block with
+/// the mirror's wire format (`api`, `baseUrl`, `headers`, `compat`) and the
+/// source's curated fields (`reasoning`, `thinkingLevelMap`, `input`, limits,
+/// `cost`). Ids without an allow entry are never mirrored, so a new upstream
+/// model stays out until a reviewer allowlists it. Nothing is removed: entries
+/// the source drops stay in the mirror until `exclude` removes them. Prices are
+/// refreshed from the source (reported as price changes); curated fields are
+/// written once and then left alone, like the rest of the catalog.
+pub const MIRRORS: &[(&str, &str, &str)] = &[("google-antigravity", "google", "Antigravity")];
 
 /// models.dev `provider.npm` (per model, else per provider) -> hoocode `api`.
 /// A package not listed here means the wire format is unknown, so the model is
@@ -268,6 +290,11 @@ pub struct ProviderReport {
     pub prices_kept: bool,
     /// Existing entries that models.dev no longer lists. Kept.
     pub kept: Vec<String>,
+    /// Entries mirrored in from another hoocode provider (see [`MIRRORS`]).
+    pub mirrored: Vec<String>,
+    /// Existing entries models.dev flags as deprecated. Kept; exclude them
+    /// when the provider confirms they no longer work.
+    pub deprecated_kept: Vec<String>,
     /// Entries removed by `exclude`.
     pub excluded: Vec<String>,
     /// Upstream models not added, by reason.
@@ -419,12 +446,135 @@ pub fn sync(
         report.providers.push(rep);
     }
 
+    apply_mirrors(&mut models, &mut report, overrides);
+
     Ok(Sync { models, report })
+}
+
+/// Mirrors (see [`MIRRORS`]): copy allowlisted ids from the source provider's
+/// finished block into the mirror provider's block, in the mirror's wire
+/// format. Runs after every provider's own block is built, so freshly added
+/// upstream models are mirrored in the same run.
+fn apply_mirrors(models: &mut Vec<CatalogModel>, report: &mut Report, overrides: &Overrides) {
+    for (mirror, source, suffix) in MIRRORS {
+        let allowed = match overrides.allow.get(*mirror) {
+            Some(ids) if !ids.is_empty() => ids,
+            _ => continue,
+        };
+        let source_entries: Vec<CatalogModel> = models
+            .iter()
+            .filter(|m| m.provider == *source)
+            .cloned()
+            .collect();
+        if source_entries.is_empty() {
+            continue;
+        }
+        let Some((api, template)) = mirror_template(models, mirror) else {
+            continue;
+        };
+        let excluded = |id: &str| {
+            overrides
+                .exclude
+                .iter()
+                .any(|k| k.provider == *mirror && k.id == id)
+        };
+        let mut added = Vec::new();
+        // Insert position, worked out once: appending in order keeps the
+        // mirror's block contiguous no matter how many ids are mirrored.
+        let mut pos = models
+            .iter()
+            .rposition(|m| m.provider == *mirror)
+            .map(|i| i + 1)
+            .unwrap_or(models.len());
+        for id in allowed {
+            if excluded(id) {
+                continue;
+            }
+            let Some(found) = source_entries.iter().find(|m| m.id == *id) else {
+                continue;
+            };
+            // Already mirrored: track the source's price, like refresh does.
+            // Curated fields stay as they are.
+            if let Some(existing) = models
+                .iter_mut()
+                .find(|m| m.provider == *mirror && m.id == *id)
+            {
+                if existing.cost != found.cost {
+                    existing.cost = found.cost;
+                    if let Some(rep) = report.providers.iter_mut().find(|p| p.name == *mirror) {
+                        rep.cost_changed.push(id.clone());
+                    }
+                }
+                continue;
+            }
+            let suffixed = format!(" ({suffix})");
+            let name = if found.name.ends_with(&suffixed) {
+                found.name.clone()
+            } else {
+                format!("{}{suffixed}", found.name)
+            };
+            // Append to the mirror's block to keep provider order.
+            models.insert(
+                pos,
+                CatalogModel {
+                    id: found.id.clone(),
+                    name,
+                    api: api.clone(),
+                    provider: mirror.to_string(),
+                    base_url: template.base_url.clone(),
+                    headers: template.headers.clone(),
+                    compat: template.compat.clone(),
+                    reasoning: found.reasoning,
+                    thinking_level_map: found.thinking_level_map.clone(),
+                    input: found.input.clone(),
+                    cost: found.cost,
+                    context_window: found.context_window,
+                    max_tokens: found.max_tokens,
+                },
+            );
+            added.push(id.clone());
+            pos += 1;
+        }
+        if !added.is_empty() {
+            if let Some(rep) = report.providers.iter_mut().find(|p| p.name == *mirror) {
+                rep.mirrored.extend(added.iter().cloned());
+            }
+            report.after += added.len();
+        }
+    }
+}
+
+/// The mirror's wire format: the api its `gemini-` entries use, else its most
+/// common api. `None` when the mirror provider has no entries to copy from.
+fn mirror_template(models: &[CatalogModel], mirror: &str) -> Option<(String, Template)> {
+    let all = templates(models);
+    for gemini_only in [true, false] {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for m in models
+            .iter()
+            .filter(|m| m.provider == mirror && (!gemini_only || m.id.starts_with("gemini-")))
+        {
+            *counts.entry(m.api.clone()).or_default() += 1;
+        }
+        let api = counts
+            .into_iter()
+            .max_by_key(|(_, n)| *n)
+            .map(|(api, _)| api);
+        if let Some(api) = api {
+            if let Some(template) = all.get(&(mirror.to_string(), api.clone())) {
+                return Some((api, template.clone()));
+            }
+        }
+    }
+    None
 }
 
 /// Existing entry + models.dev entry -> the entry to write.
 fn refresh(entry: &CatalogModel, up: &UpModel, rep: &mut ProviderReport) -> CatalogModel {
     let mut model = entry.clone();
+    if up.status.as_deref() == Some("deprecated") {
+        rep.deprecated_kept.push(model.id.clone());
+    }
     if let Some(cost) = &up.cost {
         let fresh = Cost {
             input: pick_price(model.cost.input, cost.input),
@@ -655,11 +805,12 @@ impl Report {
     pub fn render(&self) -> String {
         let mut out = String::new();
         let added: usize = self.providers.iter().map(|p| p.added.len()).sum();
+        let mirrored: usize = self.providers.iter().map(|p| p.mirrored.len()).sum();
         let removed: usize = self.providers.iter().map(|p| p.excluded.len()).sum();
         let changed: usize = self.providers.iter().map(|p| p.cost_changed.len()).sum();
         let _ = writeln!(
             out,
-            "models.json: {} -> {} entries (+{added} added, -{removed} excluded, {changed} prices changed)",
+            "models.json: {} -> {} entries (+{added} added, +{mirrored} mirrored, -{removed} excluded, {changed} prices changed)",
             self.before, self.after
         );
         for p in &self.providers {
@@ -674,6 +825,14 @@ impl Report {
             }
             if !p.added.is_empty() {
                 let _ = writeln!(out, "  added {}: {}", p.added.len(), list(&p.added));
+            }
+            if !p.mirrored.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "  mirrored {}: {}",
+                    p.mirrored.len(),
+                    list(&p.mirrored)
+                );
             }
             if !p.cost_changed.is_empty() {
                 let _ = writeln!(
@@ -705,6 +864,14 @@ impl Report {
                     "  kept {} not listed upstream any more: {}",
                     p.kept.len(),
                     list(&p.kept)
+                );
+            }
+            if !p.deprecated_kept.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "  deprecated upstream, kept ({}): {}",
+                    p.deprecated_kept.len(),
+                    list(&p.deprecated_kept)
                 );
             }
             for (reason, n) in &p.skipped {

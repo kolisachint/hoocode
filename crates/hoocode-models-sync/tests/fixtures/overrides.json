@@ -21,6 +21,10 @@
   }
  ],
  "allow": {
+  "google-antigravity": [
+   "gemini-cur",
+   "gemini-next"
+  ],
   "minimax": [
    "MiniMax-M2.7",
    "MiniMax-M2.7-highspeed"

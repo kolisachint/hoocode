@@ -139,7 +139,7 @@ One-shot and scripted use:
 ```bash
 hoocode -p "Summarize this repo"                        # print the answer and exit
 hoocode -p --mode json "List the TODOs in src/"         # JSON event stream
-hoocode --model anthropic/claude-sonnet-4-5 "Review the last commit"
+hoocode --model anthropic/claude-sonnet-4-6 "Review the last commit"
 hoocode --continue "And now fix the first one"          # continue the last session
 hoocode --tools Read,CodeSearch -p "Review src/"        # read-only run
 hoocode --mode rpc                                      # JSON-RPC over stdin/stdout

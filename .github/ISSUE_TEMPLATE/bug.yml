@@ -70,7 +70,7 @@ body:
     attributes:
       label: Provider and model
       description: If the bug involves the model at all.
-      placeholder: "anthropic / claude-sonnet-4-5"
+      placeholder: "anthropic / claude-sonnet-4-6"
     validations:
       required: false
 

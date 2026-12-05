@@ -19,7 +19,7 @@ pub const DEFAULT_MODEL_PER_PROVIDER: &[(&str, &str)] = &[
     ("google-vertex", "gemini-3.1-pro-preview"),
     ("google-gemini-cli", "gemini-3.1-pro-preview"),
     ("google-antigravity", "gemini-3.8-flash-tiered"),
-    ("github-copilot", "gpt-5.4"),
+    ("github-copilot", "gpt-5.6-sol"),
     ("openrouter", "moonshotai/kimi-k2.6"),
     ("vercel-ai-gateway", "zai/glm-5.1"),
     ("xai", "grok-4.20-0309-reasoning"),
@@ -36,11 +36,11 @@ pub const DEFAULT_MODEL_PER_PROVIDER: &[(&str, &str)] = &[
     ("opencode", "kimi-k2.6"),
     ("opencode-go", "kimi-k3"),
     ("kimi-coding", "kimi-for-coding"),
-    ("xiaomi", "mimo-v2.5-pro"),
-    ("xiaomi-token-plan-cn", "mimo-v2.5-pro"),
-    ("xiaomi-token-plan-ams", "mimo-v2.5-pro"),
-    ("xiaomi-token-plan-sgp", "mimo-v2.5-pro"),
-    ("nvidia", "meta/llama-3.3-70b-instruct"),
+    ("xiaomi", "mimo-v2.6-pro"),
+    ("xiaomi-token-plan-cn", "mimo-v2.6-pro"),
+    ("xiaomi-token-plan-ams", "mimo-v2.6-pro"),
+    ("xiaomi-token-plan-sgp", "mimo-v2.6-pro"),
+    ("nvidia", "moonshotai/kimi-k3.1-pro"),
 ];
 
 /// `DEFAULT_THINKING_LEVEL` (core/defaults.ts).
