@@ -18,12 +18,14 @@ Sign out with **`/logout`**, which removes the saved login for one provider.
 
 GitHub Copilot does not use a callback port. It shows a code to enter at GitHub instead.
 
-## Google logins need a client
+## Google logins just work
 
-hoocode ships no Google OAuth client. Until you set one, `/login` for a Google provider
-stops before the browser opens, with a message that names the variables to set.
+Both Google providers ship the public installed-app OAuth client their upstream
+CLI uses, so `/login` opens the browser without any setup. Optionally set the
+variables below to sign in as your own client instead; when set, they override
+the bundled values for that provider.
 
-| Provider | Set these two variables |
+| Provider | Optional override (own installed-app client) |
 |---|---|
 | Gemini CLI | `HOOCODE_GEMINI_CLI_CLIENT_ID` and `HOOCODE_GEMINI_CLI_CLIENT_SECRET` |
 | Antigravity | `HOOCODE_ANTIGRAVITY_CLIENT_ID` and `HOOCODE_ANTIGRAVITY_CLIENT_SECRET` |

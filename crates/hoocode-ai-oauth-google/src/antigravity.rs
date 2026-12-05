@@ -10,6 +10,12 @@ pub const ANTIGRAVITY: GoogleFlow = GoogleFlow {
         id_var: "HOOCODE_ANTIGRAVITY_CLIENT_ID",
         secret_var: "HOOCODE_ANTIGRAVITY_CLIENT_SECRET",
         product_name: "Google Antigravity",
+        // Public installed-app client shipped by Antigravity-compatible tooling
+        // (also used by opencode-antigravity-auth plugins). Google treats
+        // installed-app secrets as embeddable, so this is only a default:
+        // the HOOCODE_* variables override it when set.
+        default_id: "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com",
+        default_secret: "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",
     },
     callback_port: 51121,
     callback_path: "/oauth-callback",
