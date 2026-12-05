@@ -353,6 +353,26 @@
   "maxTokens": 128000
  },
  {
+  "id": "claude-sonnet-4-5",
+  "name": "Claude Sonnet 4.5 (latest)",
+  "api": "anthropic-messages",
+  "provider": "anthropic",
+  "baseUrl": "https://api.anthropic.com",
+  "reasoning": true,
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 3,
+   "output": 15,
+   "cacheRead": 0.3,
+   "cacheWrite": 3.75
+  },
+  "contextWindow": 1000000,
+  "maxTokens": 64000
+ },
+ {
   "id": "gpt-oss-120b",
   "name": "GPT OSS 120B",
   "api": "openai-completions",
@@ -1853,6 +1873,65 @@
   "maxTokens": 128000
  },
  {
+  "id": "gpt-5-mini",
+  "name": "GPT-5 Mini",
+  "api": "openai-responses",
+  "provider": "github-copilot",
+  "baseUrl": "https://api.individual.githubcopilot.com",
+  "headers": {
+   "User-Agent": "GitHubCopilotChat/0.35.0",
+   "Editor-Version": "vscode/1.107.0",
+   "Editor-Plugin-Version": "copilot-chat/0.35.0",
+   "Copilot-Integration-Id": "vscode-chat"
+  },
+  "reasoning": true,
+  "thinkingLevelMap": {
+   "off": null
+  },
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 0.25,
+   "output": 2,
+   "cacheRead": 0.025,
+   "cacheWrite": 0
+  },
+  "contextWindow": 264000,
+  "maxTokens": 64000
+ },
+ {
+  "id": "gpt-5.4",
+  "name": "GPT-5.4",
+  "api": "openai-responses",
+  "provider": "github-copilot",
+  "baseUrl": "https://api.individual.githubcopilot.com",
+  "headers": {
+   "User-Agent": "GitHubCopilotChat/0.35.0",
+   "Editor-Version": "vscode/1.107.0",
+   "Editor-Plugin-Version": "copilot-chat/0.35.0",
+   "Copilot-Integration-Id": "vscode-chat"
+  },
+  "reasoning": true,
+  "thinkingLevelMap": {
+   "off": null,
+   "xhigh": "xhigh"
+  },
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 2.5,
+   "output": 15,
+   "cacheRead": 0.25,
+   "cacheWrite": 0
+  },
+  "contextWindow": 1050000,
+  "maxTokens": 128000
+ },
+ {
   "id": "deep-research-max-preview-04-2026",
   "name": "Deep Research Max Preview (Apr-21-2026)",
   "api": "google-generative-ai",
@@ -2579,26 +2658,6 @@
   "maxTokens": 32768
  },
  {
-  "id": "gemini-3.1-pro-preview",
-  "name": "Gemini 3.1 Pro Preview (Cloud Code Assist)",
-  "api": "google-gemini-cli",
-  "provider": "google-gemini-cli",
-  "baseUrl": "https://cloudcode-pa.googleapis.com",
-  "reasoning": true,
-  "input": [
-   "text",
-   "image"
-  ],
-  "cost": {
-   "input": 0,
-   "output": 0,
-   "cacheRead": 0,
-   "cacheWrite": 0
-  },
-  "contextWindow": 1048576,
-  "maxTokens": 65535
- },
- {
   "id": "gemini-4-carbon",
   "name": "Gemini 4 Carbon (Antigravity)",
   "api": "google-gemini-cli",
@@ -2622,8 +2681,188 @@
   "maxTokens": 32768
  },
  {
+  "id": "gemini-4-neon",
+  "name": "Gemini 4 Neon (Antigravity)",
+  "api": "google-gemini-cli",
+  "provider": "google-antigravity",
+  "baseUrl": "https://daily-cloudcode-pa.sandbox.googleapis.com",
+  "reasoning": true,
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 3,
+   "output": 15,
+   "cacheRead": 0.15,
+   "cacheWrite": 0
+  },
+  "contextWindow": 1048576,
+  "maxTokens": 65536
+ },
+ {
+  "id": "gemini-4-hydrogen",
+  "name": "Gemini 4 Hydrogen (Antigravity)",
+  "api": "google-gemini-cli",
+  "provider": "google-antigravity",
+  "baseUrl": "https://daily-cloudcode-pa.sandbox.googleapis.com",
+  "reasoning": true,
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 1.5,
+   "output": 7.5,
+   "cacheRead": 0.075,
+   "cacheWrite": 0
+  },
+  "contextWindow": 1048576,
+  "maxTokens": 65536
+ },
+ {
+  "id": "gemini-3.1-pro-preview",
+  "name": "Gemini 3.1 Pro Preview (Cloud Code Assist)",
+  "api": "google-gemini-cli",
+  "provider": "google-gemini-cli",
+  "baseUrl": "https://cloudcode-pa.googleapis.com",
+  "reasoning": true,
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 0,
+   "output": 0,
+   "cacheRead": 0,
+   "cacheWrite": 0
+  },
+  "contextWindow": 1048576,
+  "maxTokens": 65535
+ },
+ {
   "id": "gemini-3.8-flash",
   "name": "Gemini 3.8 Flash (Cloud Code Assist)",
+  "api": "google-gemini-cli",
+  "provider": "google-gemini-cli",
+  "baseUrl": "https://cloudcode-pa.googleapis.com",
+  "reasoning": true,
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 0,
+   "output": 0,
+   "cacheRead": 0,
+   "cacheWrite": 0
+  },
+  "contextWindow": 1048576,
+  "maxTokens": 65535
+ },
+ {
+  "id": "gemini-2.5-flash",
+  "name": "Gemini 2.5 Flash (Cloud Code Assist)",
+  "api": "google-gemini-cli",
+  "provider": "google-gemini-cli",
+  "baseUrl": "https://cloudcode-pa.googleapis.com",
+  "reasoning": true,
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 0,
+   "output": 0,
+   "cacheRead": 0,
+   "cacheWrite": 0
+  },
+  "contextWindow": 1048576,
+  "maxTokens": 65535
+ },
+ {
+  "id": "gemini-2.5-pro",
+  "name": "Gemini 2.5 Pro (Cloud Code Assist)",
+  "api": "google-gemini-cli",
+  "provider": "google-gemini-cli",
+  "baseUrl": "https://cloudcode-pa.googleapis.com",
+  "reasoning": true,
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 0,
+   "output": 0,
+   "cacheRead": 0,
+   "cacheWrite": 0
+  },
+  "contextWindow": 1048576,
+  "maxTokens": 65535
+ },
+ {
+  "id": "gemini-3-flash-preview",
+  "name": "Gemini 3 Flash Preview (Cloud Code Assist)",
+  "api": "google-gemini-cli",
+  "provider": "google-gemini-cli",
+  "baseUrl": "https://cloudcode-pa.googleapis.com",
+  "reasoning": true,
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 0,
+   "output": 0,
+   "cacheRead": 0,
+   "cacheWrite": 0
+  },
+  "contextWindow": 1048576,
+  "maxTokens": 65535
+ },
+ {
+  "id": "gemini-3-pro-preview",
+  "name": "Gemini 3 Pro Preview (Cloud Code Assist)",
+  "api": "google-gemini-cli",
+  "provider": "google-gemini-cli",
+  "baseUrl": "https://cloudcode-pa.googleapis.com",
+  "reasoning": true,
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 0,
+   "output": 0,
+   "cacheRead": 0,
+   "cacheWrite": 0
+  },
+  "contextWindow": 1048576,
+  "maxTokens": 65535
+ },
+ {
+  "id": "gemini-3.1-flash-lite-preview",
+  "name": "Gemini 3.1 Flash Lite Preview (Cloud Code Assist)",
+  "api": "google-gemini-cli",
+  "provider": "google-gemini-cli",
+  "baseUrl": "https://cloudcode-pa.googleapis.com",
+  "reasoning": true,
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 0,
+   "output": 0,
+   "cacheRead": 0,
+   "cacheWrite": 0
+  },
+  "contextWindow": 1048576,
+  "maxTokens": 65535
+ },
+ {
+  "id": "gemini-3.7-flash",
+  "name": "Gemini 3.7 Flash (Cloud Code Assist)",
   "api": "google-gemini-cli",
   "provider": "google-gemini-cli",
   "baseUrl": "https://cloudcode-pa.googleapis.com",
@@ -2659,26 +2898,6 @@
    "input": 0.5,
    "output": 3,
    "cacheRead": 0.05,
-   "cacheWrite": 0
-  },
-  "contextWindow": 1048576,
-  "maxTokens": 65536
- },
- {
-  "id": "gemini-4-neon",
-  "name": "Gemini 4 Neon (Antigravity)",
-  "api": "google-gemini-cli",
-  "provider": "google-antigravity",
-  "baseUrl": "https://daily-cloudcode-pa.sandbox.googleapis.com",
-  "reasoning": true,
-  "input": [
-   "text",
-   "image"
-  ],
-  "cost": {
-   "input": 3,
-   "output": 15,
-   "cacheRead": 0.15,
    "cacheWrite": 0
   },
   "contextWindow": 1048576,
@@ -2753,26 +2972,6 @@
    "input": 0.25,
    "output": 1.5,
    "cacheRead": 0.025,
-   "cacheWrite": 0
-  },
-  "contextWindow": 1048576,
-  "maxTokens": 65536
- },
- {
-  "id": "gemini-4-hydrogen",
-  "name": "Gemini 4 Hydrogen (Antigravity)",
-  "api": "google-gemini-cli",
-  "provider": "google-antigravity",
-  "baseUrl": "https://daily-cloudcode-pa.sandbox.googleapis.com",
-  "reasoning": true,
-  "input": [
-   "text",
-   "image"
-  ],
-  "cost": {
-   "input": 1.5,
-   "output": 7.5,
-   "cacheRead": 0.075,
    "cacheWrite": 0
   },
   "contextWindow": 1048576,
@@ -6749,6 +6948,124 @@
   },
   "contextWindow": 1050000,
   "maxTokens": 128000
+ },
+ {
+  "id": "gpt-4",
+  "name": "GPT-4",
+  "api": "openai-responses",
+  "provider": "openai",
+  "baseUrl": "https://api.openai.com/v1",
+  "reasoning": false,
+  "input": [
+   "text"
+  ],
+  "cost": {
+   "input": 30,
+   "output": 60,
+   "cacheRead": 0,
+   "cacheWrite": 0
+  },
+  "contextWindow": 8192,
+  "maxTokens": 8192
+ },
+ {
+  "id": "gpt-4-turbo",
+  "name": "GPT-4 Turbo",
+  "api": "openai-responses",
+  "provider": "openai",
+  "baseUrl": "https://api.openai.com/v1",
+  "reasoning": false,
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 10,
+   "output": 30,
+   "cacheRead": 0,
+   "cacheWrite": 0
+  },
+  "contextWindow": 128000,
+  "maxTokens": 4096
+ },
+ {
+  "id": "gpt-4.1-nano",
+  "name": "GPT-4.1 nano",
+  "api": "openai-responses",
+  "provider": "openai",
+  "baseUrl": "https://api.openai.com/v1",
+  "reasoning": false,
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 0.1,
+   "output": 0.4,
+   "cacheRead": 0.025,
+   "cacheWrite": 0
+  },
+  "contextWindow": 1047576,
+  "maxTokens": 32768
+ },
+ {
+  "id": "o1",
+  "name": "o1",
+  "api": "openai-responses",
+  "provider": "openai",
+  "baseUrl": "https://api.openai.com/v1",
+  "reasoning": true,
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 15,
+   "output": 60,
+   "cacheRead": 7.5,
+   "cacheWrite": 0
+  },
+  "contextWindow": 200000,
+  "maxTokens": 100000
+ },
+ {
+  "id": "o3-mini",
+  "name": "o3-mini",
+  "api": "openai-responses",
+  "provider": "openai",
+  "baseUrl": "https://api.openai.com/v1",
+  "reasoning": true,
+  "input": [
+   "text"
+  ],
+  "cost": {
+   "input": 1.1,
+   "output": 4.4,
+   "cacheRead": 0.55,
+   "cacheWrite": 0
+  },
+  "contextWindow": 200000,
+  "maxTokens": 100000
+ },
+ {
+  "id": "o4-mini",
+  "name": "o4-mini",
+  "api": "openai-responses",
+  "provider": "openai",
+  "baseUrl": "https://api.openai.com/v1",
+  "reasoning": true,
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 1.1,
+   "output": 4.4,
+   "cacheRead": 0.275,
+   "cacheWrite": 0
+  },
+  "contextWindow": 200000,
+  "maxTokens": 100000
  },
  {
   "id": "gpt-5.1",
@@ -23108,6 +23425,25 @@
   },
   "contextWindow": 500000,
   "maxTokens": 500000
+ },
+ {
+  "id": "grok-code-fast-1",
+  "name": "Grok Code Fast 1",
+  "api": "openai-completions",
+  "provider": "xai",
+  "baseUrl": "https://api.x.ai/v1",
+  "reasoning": false,
+  "input": [
+   "text"
+  ],
+  "cost": {
+   "input": 0.2,
+   "output": 1.5,
+   "cacheRead": 0.02,
+   "cacheWrite": 0
+  },
+  "contextWindow": 32768,
+  "maxTokens": 8192
  },
  {
   "id": "mimo-v2.6-flash",

@@ -63,7 +63,9 @@ pub const SOURCES: &[(&str, &str)] = &[
 /// source's curated fields (`reasoning`, `thinkingLevelMap`, `input`, limits,
 /// `cost`). Ids without an allow entry are never mirrored, so a new upstream
 /// model stays out until a reviewer allowlists it. Nothing is removed: entries
-/// the source drops stay in the mirror until `exclude` removes them.
+/// the source drops stay in the mirror until `exclude` removes them. Prices are
+/// refreshed from the source (reported as price changes); curated fields are
+/// written once and then left alone, like the rest of the catalog.
 pub const MIRRORS: &[(&str, &str, &str)] = &[("google-antigravity", "google", "Antigravity")];
 
 /// models.dev `provider.npm` (per model, else per provider) -> hoocode `api`.
@@ -477,16 +479,34 @@ fn apply_mirrors(models: &mut Vec<CatalogModel>, report: &mut Report, overrides:
                 .any(|k| k.provider == *mirror && k.id == id)
         };
         let mut added = Vec::new();
+        // Insert position, worked out once: appending in order keeps the
+        // mirror's block contiguous no matter how many ids are mirrored.
+        let mut pos = models
+            .iter()
+            .rposition(|m| m.provider == *mirror)
+            .map(|i| i + 1)
+            .unwrap_or(models.len());
         for id in allowed {
             if excluded(id) {
-                continue;
-            }
-            if models.iter().any(|m| m.provider == *mirror && m.id == *id) {
                 continue;
             }
             let Some(found) = source_entries.iter().find(|m| m.id == *id) else {
                 continue;
             };
+            // Already mirrored: track the source's price, like refresh does.
+            // Curated fields stay as they are.
+            if let Some(existing) = models
+                .iter_mut()
+                .find(|m| m.provider == *mirror && m.id == *id)
+            {
+                if existing.cost != found.cost {
+                    existing.cost = found.cost;
+                    if let Some(rep) = report.providers.iter_mut().find(|p| p.name == *mirror) {
+                        rep.cost_changed.push(id.clone());
+                    }
+                }
+                continue;
+            }
             let suffixed = format!(" ({suffix})");
             let name = if found.name.ends_with(&suffixed) {
                 found.name.clone()
@@ -494,13 +514,8 @@ fn apply_mirrors(models: &mut Vec<CatalogModel>, report: &mut Report, overrides:
                 format!("{}{suffixed}", found.name)
             };
             // Append to the mirror's block to keep provider order.
-            let pos = models
-                .iter()
-                .rposition(|m| m.provider == *mirror)
-                .map(|i| i + 1)
-                .unwrap_or(models.len());
             models.insert(
-                pos + added.len(),
+                pos,
                 CatalogModel {
                     id: found.id.clone(),
                     name,
@@ -518,6 +533,7 @@ fn apply_mirrors(models: &mut Vec<CatalogModel>, report: &mut Report, overrides:
                 },
             );
             added.push(id.clone());
+            pos += 1;
         }
         if !added.is_empty() {
             if let Some(rep) = report.providers.iter_mut().find(|p| p.name == *mirror) {
@@ -789,11 +805,12 @@ impl Report {
     pub fn render(&self) -> String {
         let mut out = String::new();
         let added: usize = self.providers.iter().map(|p| p.added.len()).sum();
+        let mirrored: usize = self.providers.iter().map(|p| p.mirrored.len()).sum();
         let removed: usize = self.providers.iter().map(|p| p.excluded.len()).sum();
         let changed: usize = self.providers.iter().map(|p| p.cost_changed.len()).sum();
         let _ = writeln!(
             out,
-            "models.json: {} -> {} entries (+{added} added, -{removed} excluded, {changed} prices changed)",
+            "models.json: {} -> {} entries (+{added} added, +{mirrored} mirrored, -{removed} excluded, {changed} prices changed)",
             self.before, self.after
         );
         for p in &self.providers {

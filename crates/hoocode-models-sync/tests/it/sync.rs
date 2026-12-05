@@ -2,7 +2,8 @@
 //! models.dev shape; `tests/fixtures/models-dev.json` covers every rule.
 
 use hoocode_models_sync::{
-    parse_catalog, sync, to_json, CatalogModel, ModelKey, Overrides, Sync, UpProvider, Upstream,
+    parse_catalog, sync, to_json, CatalogModel, Cost, ModelKey, Overrides, Sync, UpProvider,
+    Upstream,
 };
 
 fn baseline() -> Vec<CatalogModel> {
@@ -76,11 +77,11 @@ fn adds_refreshes_and_keeps_in_baseline_order() {
     assert_eq!(ids(&out.models, "google"), ["gemini-cur", "gemini-next"]);
     assert_eq!(
         ids(&out.models, "google-antigravity"),
-        ["gemini-3.8-flash-tiered", "gemini-next"]
+        ["gemini-3.8-flash-tiered", "gemini-cur", "gemini-next"]
     );
 
     assert_eq!(out.report.before, 12);
-    assert_eq!(out.report.after, 21);
+    assert_eq!(out.report.after, 22);
 }
 
 #[test]
@@ -228,8 +229,47 @@ fn mirror_copies_new_models_in_the_mirror_wire_format() {
     assert_eq!(mirrored.max_tokens, source.max_tokens);
     assert_eq!(
         report_for(&out, "google-antigravity").mirrored,
-        ["gemini-next"]
+        ["gemini-cur", "gemini-next"]
     );
+}
+
+#[test]
+fn mirror_keeps_each_provider_in_one_contiguous_block() {
+    let out = run();
+    let mut seen: Vec<&str> = Vec::new();
+    for m in &out.models {
+        if seen.last() != Some(&m.provider.as_str()) {
+            assert!(
+                !seen.contains(&m.provider.as_str()),
+                "provider {} is split up",
+                m.provider
+            );
+            seen.push(&m.provider);
+        }
+    }
+}
+
+#[test]
+fn mirror_refreshes_the_price_of_existing_entries() {
+    let first = run();
+    let mut baseline = first.models.clone();
+    let entry = baseline
+        .iter_mut()
+        .find(|m| m.provider == "google-antigravity" && m.id == "gemini-next")
+        .unwrap();
+    entry.cost = Cost {
+        input: 0.0,
+        output: 0.0,
+        cache_read: 0.0,
+        cache_write: 0.0,
+    };
+    let out = sync(&baseline, &upstream(), &overrides()).unwrap();
+    let mirrored = find(&out.models, "google-antigravity", "gemini-next");
+    let source = find(&out.models, "google", "gemini-next");
+    assert_eq!(mirrored.cost, source.cost);
+    assert!(report_for(&out, "google-antigravity")
+        .cost_changed
+        .contains(&"gemini-next".to_string()));
 }
 
 #[test]
@@ -364,10 +404,13 @@ fn the_committed_catalog_is_already_in_canonical_form() {
 #[test]
 fn the_report_names_each_change() {
     let text = run().report.render();
+    assert!(text.starts_with(
+        "models.json: 12 -> 22 entries (+8 added, +2 mirrored, -0 excluded, 2 prices changed)"
+    ));
     assert!(
-        text.starts_with("models.json: 12 -> 21 entries (+8 added, -0 excluded, 2 prices changed)")
+        text.contains("mirrored 2: gemini-cur, gemini-next"),
+        "{text}"
     );
-    assert!(text.contains("mirrored 1: gemini-next"), "{text}");
     assert!(
         text.contains("deprecated upstream, kept (1): gemini-old"),
         "{text}"

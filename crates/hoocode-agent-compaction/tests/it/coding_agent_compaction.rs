@@ -745,8 +745,8 @@ fn live_options() -> (hoocode_ai_types::Model, SummarizeOptions) {
         .unwrap_or_else(|| {
             panic!("ANTHROPIC_OAUTH_TOKEN is not set: this live test needs a real Anthropic OAuth token")
         });
-    let model = hoocode_ai_models::get_model("anthropic", "claude-sonnet-4-5")
-        .expect("anthropic/claude-sonnet-4-5 is in the catalog")
+    let model = hoocode_ai_models::get_model("anthropic", "claude-haiku-4-5")
+        .expect("anthropic/claude-haiku-4-5 is in the catalog")
         .clone();
     (
         model,

@@ -19,7 +19,7 @@ pub const DEFAULT_MODEL_PER_PROVIDER: &[(&str, &str)] = &[
     ("google-vertex", "gemini-3.1-pro-preview"),
     ("google-gemini-cli", "gemini-3.1-pro-preview"),
     ("google-antigravity", "gemini-3.8-flash-tiered"),
-    ("github-copilot", "gpt-6-sol"),
+    ("github-copilot", "gpt-5.6-sol"),
     ("openrouter", "moonshotai/kimi-k2.6"),
     ("vercel-ai-gateway", "zai/glm-5.1"),
     ("xai", "grok-4.20-0309-reasoning"),

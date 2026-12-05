@@ -235,7 +235,7 @@ fn supported_thinking_levels_include_xhigh_where_hoocode_does() {
 }
 
 #[test]
-fn deepseek_v4_flash_offers_only_off_high_and_xhigh() {
+fn deepseek_v4_models_offer_only_off_high_and_xhigh() {
     for (provider, id) in [
         ("deepseek", "deepseek-v4-flash"),
         ("opencode-go", "deepseek-v4-pro"),

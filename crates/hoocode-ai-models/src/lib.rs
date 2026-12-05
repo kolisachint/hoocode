@@ -282,8 +282,8 @@ mod tests {
 
     #[test]
     fn test_non_reasoning_model_only_off() {
-        let model = get_model("openai", "gpt-4o-mini").expect("gpt-4o-mini exists");
-        let levels = get_supported_thinking_levels(model);
+        let gpt4o = get_model("openai", "gpt-4o-mini").expect("gpt-4o-mini exists");
+        let levels = get_supported_thinking_levels(gpt4o);
         assert_eq!(levels, vec![ThinkingLevel::Off]);
     }
 

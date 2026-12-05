@@ -380,7 +380,7 @@ async fn thinking_off_disables_thinking_for_claude_reasoning_models() {
         vec![],
     );
     let mut s = stream(
-        model("claude-sonnet-4-5"),
+        model("claude-haiku-4-5"),
         context,
         SimpleStreamOptions {
             api_key: Some(api_key),
