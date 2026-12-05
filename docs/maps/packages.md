@@ -199,7 +199,7 @@ in those tables; the generator keeps each crate's Status by name.
 
 | Crate | Does | Used by | src / tests lines | Status |
 |---|---|---|---|---|
-| `models-sync` | Regenerates the model catalog data from models.dev (the models-sync tool) | 0 | 998 / 382 | keep |
+| `models-sync` | Regenerates the model catalog data from models.dev (the models-sync tool) | 0 | 1015 / 425 | keep |
 
 <!-- END generated -->
 
