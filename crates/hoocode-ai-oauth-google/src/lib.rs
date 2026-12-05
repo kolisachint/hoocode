@@ -74,14 +74,12 @@ fn read_google_oauth_client_with(
     env: &GoogleOAuthClientEnv,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Result<GoogleOAuthClient, String> {
-    let id = lookup(env.id_var).filter(|s| !s.is_empty()).or_else(|| {
-        (!env.default_id.is_empty()).then(|| env.default_id.to_string())
-    });
+    let id = lookup(env.id_var)
+        .filter(|s| !s.is_empty())
+        .or_else(|| (!env.default_id.is_empty()).then(|| env.default_id.to_string()));
     let secret = lookup(env.secret_var)
         .filter(|s| !s.is_empty())
-        .or_else(|| {
-            (!env.default_secret.is_empty()).then(|| env.default_secret.to_string())
-        });
+        .or_else(|| (!env.default_secret.is_empty()).then(|| env.default_secret.to_string()));
     match (id, secret) {
         (Some(client_id), Some(client_secret)) => Ok(GoogleOAuthClient {
             client_id,

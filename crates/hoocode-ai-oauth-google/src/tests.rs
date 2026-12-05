@@ -169,8 +169,14 @@ fn bundled_clients_are_used_unless_the_environment_overrides_them() {
             client_secret: ANTIGRAVITY.client_env.default_secret.to_string(),
         }
     );
-    assert!(GEMINI_CLI.client_env.default_id.ends_with(".apps.googleusercontent.com"));
-    assert!(ANTIGRAVITY.client_env.default_id.ends_with(".apps.googleusercontent.com"));
+    assert!(GEMINI_CLI
+        .client_env
+        .default_id
+        .ends_with(".apps.googleusercontent.com"));
+    assert!(ANTIGRAVITY
+        .client_env
+        .default_id
+        .ends_with(".apps.googleusercontent.com"));
     // The environment overrides the bundled values.
     let both = |v: &str| Some(v.to_lowercase());
     assert_eq!(
