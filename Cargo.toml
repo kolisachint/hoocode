@@ -190,7 +190,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "serd
 crossterm = "0.29"
 dirs = "7"
 eventsource-stream = "0.2"
-fancy-regex = { version = "0.19", features = ["perf-dfa-full"] }
+fancy-regex = { version = "0.20", features = ["perf-dfa-full"] }
 flate2 = "1"
 futures-executor = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["async-await-macro", "sink", "std"] }
