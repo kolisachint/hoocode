@@ -151,25 +151,51 @@ fn antigravity_provider_is_registered_with_its_name() {
 // --- google-oauth-client.ts ---
 
 #[test]
-fn a_missing_client_names_the_variables_to_set() {
-    let env = GEMINI_CLI.client_env;
+fn bundled_clients_are_used_unless_the_environment_overrides_them() {
+    // With no environment, both flows fall back to their bundled installed-app
+    // clients so `/login` opens the browser without any setup.
     let none = |_: &str| None;
+    assert_eq!(
+        read_google_oauth_client_with(&GEMINI_CLI.client_env, none).unwrap(),
+        GoogleOAuthClient {
+            client_id: GEMINI_CLI.client_env.default_id.to_string(),
+            client_secret: GEMINI_CLI.client_env.default_secret.to_string(),
+        }
+    );
+    assert_eq!(
+        read_google_oauth_client_with(&ANTIGRAVITY.client_env, none).unwrap(),
+        GoogleOAuthClient {
+            client_id: ANTIGRAVITY.client_env.default_id.to_string(),
+            client_secret: ANTIGRAVITY.client_env.default_secret.to_string(),
+        }
+    );
+    assert!(GEMINI_CLI.client_env.default_id.ends_with(".apps.googleusercontent.com"));
+    assert!(ANTIGRAVITY.client_env.default_id.ends_with(".apps.googleusercontent.com"));
+    // The environment overrides the bundled values.
+    let both = |v: &str| Some(v.to_lowercase());
+    assert_eq!(
+        read_google_oauth_client_with(&GEMINI_CLI.client_env, both).unwrap(),
+        GoogleOAuthClient {
+            client_id: "hoocode_gemini_cli_client_id".to_string(),
+            client_secret: "hoocode_gemini_cli_client_secret".to_string(),
+        }
+    );
+    // A flow with no bundled client still names the variables to set.
+    let env = GoogleOAuthClientEnv {
+        id_var: "HOOCODE_EXAMPLE_CLIENT_ID",
+        secret_var: "HOOCODE_EXAMPLE_CLIENT_SECRET",
+        product_name: "Example",
+        default_id: "",
+        default_secret: "",
+    };
     let err = read_google_oauth_client_with(&env, none).unwrap_err();
     assert!(err.starts_with(
-        "Google Cloud Code Assist (Gemini CLI) needs an OAuth client, and hoocode does not ship one. \
-         Set HOOCODE_GEMINI_CLI_CLIENT_ID and HOOCODE_GEMINI_CLI_CLIENT_SECRET to the"
+        "Example needs an OAuth client, and hoocode does not ship one. \
+         Set HOOCODE_EXAMPLE_CLIENT_ID and HOOCODE_EXAMPLE_CLIENT_SECRET to the"
     ));
     let only_id = |v: &str| v.ends_with("_ID").then(|| "id".to_string());
     let err = read_google_oauth_client_with(&env, only_id).unwrap_err();
-    assert!(err.contains("Set HOOCODE_GEMINI_CLI_CLIENT_SECRET to the"));
-    let both = |v: &str| Some(v.to_lowercase());
-    assert_eq!(
-        read_google_oauth_client_with(&env, both).unwrap(),
-        GoogleOAuthClient {
-            client_id: "HOOCODE_GEMINI_CLI_CLIENT_ID".to_lowercase(),
-            client_secret: "HOOCODE_GEMINI_CLI_CLIENT_SECRET".to_lowercase(),
-        }
-    );
+    assert!(err.contains("Set HOOCODE_EXAMPLE_CLIENT_SECRET to the"));
 }
 
 #[test]

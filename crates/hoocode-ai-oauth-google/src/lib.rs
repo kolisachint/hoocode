@@ -31,6 +31,11 @@ const STATE_MISMATCH: &str = "OAuth state mismatch - possible CSRF attack";
 const EXPIRY_MARGIN_MS: i64 = 5 * 60 * 1000;
 
 /// `GoogleOAuthClientEnv`: where a flow's client comes from.
+///
+/// Each flow ships the public installed-app client its upstream CLI uses
+/// (Google's docs explicitly allow embedding these: "the client secret is
+/// obviously not treated as a secret" for installed applications). The
+/// `HOOCODE_*` variables override the bundled values when set.
 #[derive(Debug, Clone, Copy)]
 pub struct GoogleOAuthClientEnv {
     /// The client id variable (`HOOCODE_…`).
@@ -38,6 +43,10 @@ pub struct GoogleOAuthClientEnv {
     pub secret_var: &'static str,
     /// The provider name as `/login` shows it.
     pub product_name: &'static str,
+    /// Bundled installed-app client id (upstream CLI's public value).
+    pub default_id: &'static str,
+    /// Bundled installed-app client secret (upstream CLI's public value).
+    pub default_secret: &'static str,
 }
 
 /// `GoogleOAuthClient`.
@@ -65,7 +74,15 @@ fn read_google_oauth_client_with(
     env: &GoogleOAuthClientEnv,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Result<GoogleOAuthClient, String> {
-    match (lookup(env.id_var), lookup(env.secret_var)) {
+    let id = lookup(env.id_var).filter(|s| !s.is_empty()).or_else(|| {
+        (!env.default_id.is_empty()).then(|| env.default_id.to_string())
+    });
+    let secret = lookup(env.secret_var)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            (!env.default_secret.is_empty()).then(|| env.default_secret.to_string())
+        });
+    match (id, secret) {
         (Some(client_id), Some(client_secret)) => Ok(GoogleOAuthClient {
             client_id,
             client_secret,

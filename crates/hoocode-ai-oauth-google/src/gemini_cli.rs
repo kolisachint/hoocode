@@ -10,6 +10,12 @@ pub const GEMINI_CLI: GoogleFlow = GoogleFlow {
         id_var: "HOOCODE_GEMINI_CLI_CLIENT_ID",
         secret_var: "HOOCODE_GEMINI_CLI_CLIENT_SECRET",
         product_name: "Google Cloud Code Assist (Gemini CLI)",
+        // Public installed-app client shipped by google-gemini/gemini-cli
+        // (packages/core/src/code_assist/oauth2.ts). Google treats
+        // installed-app secrets as embeddable, so this is only a default:
+        // the HOOCODE_* variables override it when set.
+        default_id: "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com",
+        default_secret: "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",
     },
     callback_port: 8085,
     callback_path: "/oauth2callback",

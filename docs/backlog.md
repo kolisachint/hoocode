@@ -98,7 +98,7 @@ To finish on a machine with a browser and the accounts:
 
 1. Claude: `/login` → Anthropic. Send one prompt with a Claude model. Then `ANTHROPIC_OAUTH_TOKEN=<token> cargo test -p hoocode-ai-provider-anthropic --test it -- --ignored oauth_tool_names_round_trip`.
 2. ChatGPT: `/login` → ChatGPT (port 1455 free). Send one prompt with a model your plan allows. Then `HOOCODE_CODEX_LIVE_MODEL=<that model> OPENAI_CODEX_OAUTH_TOKEN=<token> cargo test -p hoocode-ai-provider-openai-codex -- --ignored live_handles_sse`.
-3. Gemini: set `HOOCODE_GEMINI_CLI_CLIENT_ID` and `HOOCODE_GEMINI_CLI_CLIENT_SECRET`, `/login` → Google, send one prompt with a `gemini-*` model. Paid tiers also need `GOOGLE_CLOUD_PROJECT`.
+3. Gemini: `/login` → Google (bundled client works; optionally set `HOOCODE_GEMINI_CLI_CLIENT_ID` and `HOOCODE_GEMINI_CLI_CLIENT_SECRET` for your own client), send one prompt with a `gemini-*` model. Paid tiers also need `GOOGLE_CLOUD_PROJECT`.
 4. For each: restart hoocode and send a prompt again. After the token's expiry, send again.
 
 Open auth notes: the pinned Claude Code version is `2.1.322`, the one published on 2026-11-11 (refresh rule in `agent.md`). Anthropic gates new models on it: Fable 5.2 needs 2.1.290 or newer. `docs/user/login.md` is not in the site's sidebar until the site repo adds it. The ChatGPT retry loop still retries other 4xx errors such as 400.
