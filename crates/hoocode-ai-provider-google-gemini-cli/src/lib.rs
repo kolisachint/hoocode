@@ -38,7 +38,7 @@ const ANTIGRAVITY_ENDPOINT_FALLBACKS: [&str; 3] = [
     ANTIGRAVITY_AUTOPUSH_ENDPOINT,
     DEFAULT_ENDPOINT,
 ];
-const DEFAULT_ANTIGRAVITY_VERSION: &str = "1.18.4";
+const DEFAULT_ANTIGRAVITY_VERSION: &str = "2.38.0";
 
 /// Antigravity system instruction (compact version from CLIProxyAPI).
 const ANTIGRAVITY_SYSTEM_INSTRUCTION: &str = concat!(

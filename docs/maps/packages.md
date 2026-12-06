@@ -112,7 +112,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `ai-provider-anthropic` | Anthropic provider for hoocode AI | 1 | 2904 / 526 | keep |
 | `ai-provider-faux` | Faux / test provider for hoocode AI | 0 | 931 / 816 | test provider (dev-dep only) |
 | `ai-provider-google` | Google Gemini provider for hoocode AI | 2 | 3388 / 112 | keep |
-| `ai-provider-google-gemini-cli` | Google Cloud Code Assist (Gemini CLI / Antigravity) provider for hoocode AI | 1 | 1798 / 0 | keep |
+| `ai-provider-google-gemini-cli` | Google Cloud Code Assist (Gemini CLI / Antigravity) provider for hoocode AI | 1 | 1817 / 0 | keep |
 | `ai-provider-openai` | OpenAI provider for hoocode AI | 1 | 3478 / 808 | keep |
 | `ai-provider-openai-codex` | OpenAI Codex (ChatGPT subscription) Responses provider for hoocode AI: SSE and WebSocket transports | 1 | 2668 / 0 | keep |
 | `ai-provider-openai-responses` | OpenAI Responses API provider for hoocode AI | 2 | 2523 / 0 | keep |

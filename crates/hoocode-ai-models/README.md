@@ -100,4 +100,8 @@ Adding a future model to a mirrored provider is a one-line `allow` change:
 allowlist the id, and the next weekly sync copies it in automatically. Removing
 one works the same as everywhere else, via `exclude`.
 
+Antigravity's `gemini-4-hydrogen-sonar` is an exception: its live ID is not in
+the `google` source block on models.dev, so it is kept as a complete entry in
+`overrides.json`'s `add` list. The old Antigravity Gemini 4 IDs are excluded.
+
 Part of the [hoocode](https://github.com/kolisachint/hoocode) Rust workspace.
