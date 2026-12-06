@@ -138,7 +138,19 @@ jobs:
         # Under workflow_call, event_name is the caller's, so the input decides.
         if: github.event_name == 'release' || inputs.upload
         shell: bash
-        run: gh release upload "$TAG" ${{ steps.pkg.outputs.files }} --clobber
+        run: |
+          # Retry transient GitHub API errors (e.g. spurious "release not found").
+          for attempt in 1 2 3 4 5; do
+            echo "gh release upload attempt $attempt/5"
+            if gh release upload "$TAG" ${{ steps.pkg.outputs.files }} --clobber; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 5 ]; then
+              sleep $((5 * 2 ** (attempt - 1)))
+            fi
+          done
+          echo "::error::gh release upload failed after 5 attempts"
+          exit 1
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -169,7 +181,17 @@ jobs:
           mkdir sums && cd sums
           gh release download "$TAG" --pattern 'hoocode-*'
           sha256sum hoocode-* | tee SHA256SUMS
-          gh release upload "$TAG" SHA256SUMS --clobber
+          for attempt in 1 2 3 4 5; do
+            echo "gh release upload SHA256SUMS attempt $attempt/5"
+            if gh release upload "$TAG" SHA256SUMS --clobber; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 5 ]; then
+              sleep $((5 * 2 ** (attempt - 1)))
+            fi
+          done
+          echo "::error::gh release upload SHA256SUMS failed after 5 attempts"
+          exit 1
 
   npm:
     # @kolisachint/hoocode + one package per platform, built from the archives
