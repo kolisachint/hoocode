@@ -1392,7 +1392,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hoocode-agent-compaction"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "futures-util",
  "hoocode-agent-harness",
@@ -1411,7 +1411,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-agent-core"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-agent-loop",
  "hoocode-agent-types",
@@ -1426,7 +1426,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-agent-harness"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "chrono",
  "futures-util",
@@ -1445,7 +1445,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-agent-loop"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "futures-util",
  "hoocode-agent-types",
@@ -1460,7 +1460,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-agent-mcp"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1482,7 +1482,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-agent-session"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "chrono",
  "hoocode-agent-types",
@@ -1494,7 +1494,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-agent-types"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-ai-stream",
  "hoocode-ai-types",
@@ -1505,14 +1505,14 @@ dependencies = [
 
 [[package]]
 name = "hoocode-ai-env"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-home",
 ]
 
 [[package]]
 name = "hoocode-ai-models"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-ai-types",
  "serde",
@@ -1521,7 +1521,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-ai-oauth"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "base64 0.23.1",
  "hoocode-ai-types",
@@ -1537,7 +1537,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-ai-oauth-anthropic"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-ai-oauth",
  "hoocode-ai-types",
@@ -1549,7 +1549,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-ai-oauth-github-copilot"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "futures-util",
  "hoocode-ai-models",
@@ -1563,7 +1563,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-ai-oauth-google"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-ai-oauth",
  "serde_json",
@@ -1573,7 +1573,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-ai-oauth-openai-codex"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "base64 0.23.1",
  "hoocode-ai-oauth",
@@ -1585,7 +1585,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-ai-provider-anthropic"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "futures-util",
  "hoocode-ai-env",
@@ -1600,7 +1600,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-ai-provider-faux"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "futures-util",
  "hoocode-ai-registry",
@@ -1612,7 +1612,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-ai-provider-google"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "futures-util",
  "hoocode-ai-env",
@@ -1630,7 +1630,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-ai-provider-google-gemini-cli"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "chrono",
  "futures-util",
@@ -1648,7 +1648,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-ai-provider-openai"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "futures-util",
  "hoocode-ai-env",
@@ -1664,7 +1664,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-ai-provider-openai-codex"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
@@ -1685,7 +1685,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-ai-provider-openai-responses"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "futures-util",
  "hoocode-ai-env",
@@ -1701,7 +1701,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-ai-registry"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
@@ -1723,7 +1723,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-ai-sse"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "eventsource-stream",
  "futures-executor",
@@ -1732,7 +1732,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-ai-stream"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "futures-executor",
  "futures-util",
@@ -1744,7 +1744,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-ai-types"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -1753,7 +1753,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-ai-util"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "chrono",
  "hoocode-ai-types",
@@ -1769,7 +1769,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-app-server"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "futures-util",
  "hoocode-agent-core",
@@ -1796,7 +1796,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-app-server-protocol"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -1804,7 +1804,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-agent-session"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "chrono",
  "hoocode-agent-compaction",
@@ -1845,7 +1845,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-auth"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "base64 0.23.1",
  "hoocode-ai-env",
@@ -1866,7 +1866,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-capabilities"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-code-paths",
  "hoocode-code-plugins",
@@ -1875,7 +1875,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-cli"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -1939,7 +1939,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-main"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-code-cli",
  "hoocode-code-plugins",
@@ -1953,7 +1953,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-mcp"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-code-paths",
  "serde",
@@ -1964,7 +1964,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-media"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex",
@@ -1976,7 +1976,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-models"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "glob",
  "hoocode-ai-models",
@@ -1991,7 +1991,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-modes"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-code-agent-session",
  "hoocode-code-paths",
@@ -2002,7 +2002,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-native"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-agent-mcp",
  "hoocode-ai-util",
@@ -2020,7 +2020,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-paths"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-home",
  "serde_json",
@@ -2030,7 +2030,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-permissions"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-agent-types",
  "hoocode-code-modes",
@@ -2042,7 +2042,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-plugins"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-agent-types",
  "hoocode-code-mcp",
@@ -2056,7 +2056,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-prompts"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "chrono",
  "hoocode-agent-harness",
@@ -2066,7 +2066,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-resources"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "glob",
  "hoocode-agent-harness",
@@ -2084,7 +2084,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-rpc"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-agent-core",
  "hoocode-agent-harness",
@@ -2108,7 +2108,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-scheduler"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "chrono",
  "hoocode-agent-types",
@@ -2123,7 +2123,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-session"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "chrono",
  "hoocode-agent-session",
@@ -2137,7 +2137,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-settings"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-ai-types",
  "hoocode-code-paths",
@@ -2149,7 +2149,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-subagents"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "chrono",
  "hoocode-agent-types",
@@ -2175,11 +2175,11 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-task-store"
-version = "1.0.5"
+version = "1.0.6"
 
 [[package]]
 name = "hoocode-code-tool-api"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-agent-types",
  "hoocode-ai-types",
@@ -2193,7 +2193,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-tool-bash"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-agent-harness",
  "hoocode-agent-types",
@@ -2211,7 +2211,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-tool-search"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "grep-matcher",
  "grep-regex",
@@ -2231,7 +2231,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-tools"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "glob",
  "hoocode-agent-types",
@@ -2250,7 +2250,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-tools-fs"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "base64 0.23.1",
  "hoocode-agent-types",
@@ -2271,7 +2271,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-tools-optin"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-agent-types",
  "hoocode-ai-types",
@@ -2284,7 +2284,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-tui-app"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "arboard",
  "chrono",
@@ -2339,7 +2339,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-tui-keybindings"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-code-paths",
  "hoocode-code-tui-theme",
@@ -2353,7 +2353,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-tui-selectors"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "chrono",
  "hoocode-ai-models",
@@ -2383,7 +2383,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-tui-theme"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-code-paths",
  "hoocode-code-session",
@@ -2398,7 +2398,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-tui-widgets"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-agent-types",
  "hoocode-ai-types",
@@ -2429,7 +2429,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-update"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "flate2",
  "hoocode-ai-util",
@@ -2446,7 +2446,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-code-wasm"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "chrono",
  "hoocode-agent-types",
@@ -2473,14 +2473,14 @@ dependencies = [
 
 [[package]]
 name = "hoocode-home"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "dirs",
 ]
 
 [[package]]
 name = "hoocode-models-sync"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "reqwest 0.12.28",
  "serde",
@@ -2489,7 +2489,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-runtime"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "libc",
  "memory-stats",
@@ -2500,7 +2500,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-tui-components"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-home",
  "hoocode-runtime",
@@ -2518,15 +2518,15 @@ dependencies = [
 
 [[package]]
 name = "hoocode-tui-fuzzy"
-version = "1.0.5"
+version = "1.0.6"
 
 [[package]]
 name = "hoocode-tui-glyphs"
-version = "1.0.5"
+version = "1.0.6"
 
 [[package]]
 name = "hoocode-tui-highlight"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-tui-util",
  "serde_json",
@@ -2534,7 +2534,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-tui-images"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "base64 0.23.1",
  "hoocode-tui-util",
@@ -2544,7 +2544,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-tui-keys"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "once_cell",
  "regex",
@@ -2552,7 +2552,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-tui-ratatui"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-code-tui-theme",
  "hoocode-tui-render",
@@ -2563,7 +2563,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-tui-render"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "hoocode-tui-images",
  "hoocode-tui-keys",
@@ -2575,7 +2575,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-tui-terminal"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "crossterm",
  "hoocode-runtime",
@@ -2587,7 +2587,7 @@ dependencies = [
 
 [[package]]
 name = "hoocode-tui-util"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "fancy-regex",
  "unicode-segmentation",
