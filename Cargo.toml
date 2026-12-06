@@ -205,7 +205,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 ignore = "0.4"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 insta = "1"
-jsonschema = { version = "0.60", default-features = false }
+jsonschema = { version = "0.64", default-features = false }
 jsonwebtoken = { version = "11", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 libc = "0.2"
 memory-stats = "1"
