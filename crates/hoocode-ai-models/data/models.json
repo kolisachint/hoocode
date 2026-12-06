@@ -2635,74 +2635,8 @@
   "maxTokens": 32768
  },
  {
-  "id": "gemini-4-argon",
-  "name": "Gemini 4 Argon (Antigravity)",
-  "api": "google-gemini-cli",
-  "provider": "google-antigravity",
-  "baseUrl": "https://daily-cloudcode-pa.sandbox.googleapis.com",
-  "reasoning": true,
-  "thinkingLevelMap": {
-   "off": null
-  },
-  "input": [
-   "text",
-   "image"
-  ],
-  "cost": {
-   "input": 4,
-   "output": 20,
-   "cacheRead": 0.2,
-   "cacheWrite": 0
-  },
-  "contextWindow": 1048576,
-  "maxTokens": 32768
- },
- {
-  "id": "gemini-4-carbon",
-  "name": "Gemini 4 Carbon (Antigravity)",
-  "api": "google-gemini-cli",
-  "provider": "google-antigravity",
-  "baseUrl": "https://daily-cloudcode-pa.sandbox.googleapis.com",
-  "reasoning": true,
-  "thinkingLevelMap": {
-   "off": null
-  },
-  "input": [
-   "text",
-   "image"
-  ],
-  "cost": {
-   "input": 4,
-   "output": 20,
-   "cacheRead": 0.2,
-   "cacheWrite": 0
-  },
-  "contextWindow": 1048576,
-  "maxTokens": 32768
- },
- {
-  "id": "gemini-4-neon",
-  "name": "Gemini 4 Neon (Antigravity)",
-  "api": "google-gemini-cli",
-  "provider": "google-antigravity",
-  "baseUrl": "https://daily-cloudcode-pa.sandbox.googleapis.com",
-  "reasoning": true,
-  "input": [
-   "text",
-   "image"
-  ],
-  "cost": {
-   "input": 3,
-   "output": 15,
-   "cacheRead": 0.15,
-   "cacheWrite": 0
-  },
-  "contextWindow": 1048576,
-  "maxTokens": 65536
- },
- {
-  "id": "gemini-4-hydrogen",
-  "name": "Gemini 4 Hydrogen (Antigravity)",
+  "id": "gemini-4-hydrogen-sonar",
+  "name": "Gemini 4 Hydrogen Sonar (Antigravity)",
   "api": "google-gemini-cli",
   "provider": "google-antigravity",
   "baseUrl": "https://daily-cloudcode-pa.sandbox.googleapis.com",

@@ -510,6 +510,25 @@ fn streams_thinking_text_and_tool_calls_with_usage() {
 }
 
 #[test]
+fn antigravity_uses_the_current_default_user_agent_when_unset() {
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _lock = ENV_LOCK.lock().unwrap();
+    let previous = std::env::var_os("HOOCODE_ANTIGRAVITY_VERSION");
+    unsafe { std::env::remove_var("HOOCODE_ANTIGRAVITY_VERSION") };
+    let user_agent = provider_headers(true)
+        .into_iter()
+        .find(|(name, _)| name == "User-Agent")
+        .map(|(_, value)| value);
+    if let Some(value) = previous {
+        unsafe { std::env::set_var("HOOCODE_ANTIGRAVITY_VERSION", value) };
+    }
+    assert_eq!(
+        user_agent.as_deref(),
+        Some("antigravity/2.38.0 darwin/arm64")
+    );
+}
+
+#[test]
 fn antigravity_claude_gets_its_user_agent_and_the_thinking_beta() {
     let m = antigravity("claude-sonnet-4-6");
     let headers = build_headers(&m, "t", &GeminiCliOptions::default());

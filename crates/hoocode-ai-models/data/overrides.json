@@ -381,6 +381,26 @@
    },
    "contextWindow": 1048576,
    "maxTokens": 65535
+  },
+  {
+   "id": "gemini-4-hydrogen-sonar",
+   "name": "Gemini 4 Hydrogen Sonar (Antigravity)",
+   "api": "google-gemini-cli",
+   "provider": "google-antigravity",
+   "baseUrl": "https://daily-cloudcode-pa.sandbox.googleapis.com",
+   "reasoning": true,
+   "input": [
+    "text",
+    "image"
+   ],
+   "cost": {
+    "input": 1.5,
+    "output": 7.5,
+    "cacheRead": 0.075,
+    "cacheWrite": 0
+   },
+   "contextWindow": 1048576,
+   "maxTokens": 65536
   }
  ],
  "allow": {
@@ -393,10 +413,7 @@
    "MiniMax-M2.7-highspeed"
   ],
   "google-antigravity": [
-   "gemini-4-argon",
-   "gemini-4-carbon",
-   "gemini-4-neon",
-   "gemini-4-hydrogen"
+   "gemini-4-hydrogen-sonar"
   ]
  },
  "exclude": [
@@ -1871,6 +1888,22 @@
   {
    "provider": "xiaomi-token-plan-sgp",
    "id": "mimo-v2.6-pro-ultraspeed"
+  },
+  {
+   "provider": "google-antigravity",
+   "id": "gemini-4-argon"
+  },
+  {
+   "provider": "google-antigravity",
+   "id": "gemini-4-carbon"
+  },
+  {
+   "provider": "google-antigravity",
+   "id": "gemini-4-neon"
+  },
+  {
+   "provider": "google-antigravity",
+   "id": "gemini-4-hydrogen"
   }
  ],
  "keep_prices": [
