@@ -228,17 +228,48 @@ pub fn curl_bin_dir() -> PathBuf {
     root.join("bin")
 }
 
+/// The path of the running binary, without the Linux ` (deleted)` suffix.
+///
+/// When the binary is replaced while this process runs (a previous `hoocode
+/// update` or `install.sh` re-ran under it), the kernel keeps the old inode
+/// alive for this process and `std::env::current_exe()` (via `/proc/self/exe`)
+/// reads back as `<path> (deleted)`. Using that verbatim would detect the
+/// install correctly but then install to a sibling file literally named
+/// `hoocode (deleted)` instead of replacing `hoocode`.
+pub fn running_exe_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    Some(strip_deleted_suffix(&exe))
+}
+
+/// Drop a trailing ` (deleted)` kernel marker from an executable path.
+fn strip_deleted_suffix(path: &Path) -> PathBuf {
+    const MARKER: &str = " (deleted)";
+    let text = path.to_string_lossy();
+    if let Some(stripped) = text.strip_suffix(MARKER) {
+        PathBuf::from(stripped)
+    } else {
+        path.to_path_buf()
+    }
+}
+
 /// [`install_method`] after resolving symlinks on both sides. Some platforms report
 /// the path the binary was launched by (npm's and bun's bin links), not its real
 /// location under `node_modules`. A path that cannot be resolved is used as it is.
 pub fn install_method_resolved(exe: &Path, curl_bin_dir: &Path) -> InstallMethod {
-    let resolve = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // Strip the Linux ` (deleted)` marker before resolving: the suffixed path
+    // never exists on disk, so canonicalize would fall back to the wrong name.
+    let resolve = |path: &Path| {
+        let cleaned = strip_deleted_suffix(path);
+        std::fs::canonicalize(&cleaned).unwrap_or(cleaned)
+    };
     install_method(&resolve(exe), &resolve(curl_bin_dir))
 }
 
 /// [`install_method`] for the running binary, if it can be found.
+/// Strips the Linux ` (deleted)` suffix first: when the binary was replaced
+/// while this process runs, `/proc/self/exe` reads back as `<path> (deleted)`.
 pub fn current_install_method() -> Option<InstallMethod> {
-    let exe = std::env::current_exe().ok()?;
+    let exe = running_exe_path()?;
     Some(install_method_resolved(&exe, &curl_bin_dir()))
 }
 
@@ -422,14 +453,19 @@ pub fn extract_binary_from_archive(archive: &[u8], target: &str) -> Result<Vec<u
 /// rename over the old binary. A hoocode already running from that path keeps
 /// working; this process still runs the old code until it restarts.
 pub fn replace_current_binary(new_bytes: &[u8]) -> Result<PathBuf, String> {
-    let exe = std::env::current_exe()
-        .map_err(|error| format!("could not find the running binary: {error}"))?;
+    let exe = running_exe_path().ok_or_else(|| "could not find the running binary.".to_string())?;
     replace_binary_at(&exe, new_bytes)
 }
 
 /// [`replace_current_binary`] for an explicit path, so tests cover it without
 /// touching the test runner's own binary.
 pub(crate) fn replace_binary_at(exe: &Path, new_bytes: &[u8]) -> Result<PathBuf, String> {
+    // Defensive: callers may pass `std::env::current_exe()` directly, which
+    // carries the ` (deleted)` marker when the binary was replaced under a
+    // running process. Without this, the rename below creates a sibling file
+    // literally named `hoocode (deleted)` and the real binary never updates.
+    let cleaned = strip_deleted_suffix(exe);
+    let exe = cleaned.as_path();
     let dir = exe
         .parent()
         .ok_or_else(|| "could not find the install directory.".to_string())?;
@@ -453,6 +489,13 @@ pub(crate) fn replace_binary_at(exe: &Path, new_bytes: &[u8]) -> Result<PathBuf,
     }
     std::fs::rename(&tmp, exe)
         .map_err(|error| format!("could not replace {}: {error}", exe.display()))?;
+    // Clean up after earlier buggy updates that wrote a sibling file literally
+    // named `hoocode (deleted)` (see `running_exe_path`). It is never executed
+    // (the `hoo`/`hoocode` links point at the real binary), so removing it
+    // only reclaims ~45MB and avoids confusion on the next update.
+    let mut stale_name = exe.as_os_str().to_owned();
+    stale_name.push(" (deleted)");
+    let _ = std::fs::remove_file(PathBuf::from(stale_name));
     Ok(exe.to_path_buf())
 }
 
@@ -1095,6 +1138,47 @@ mod tests {
         let err = replace_binary_at(&exe, b"not an executable").unwrap_err();
         assert!(err.contains("does not run"), "{err}");
         assert_eq!(std::fs::read(&exe).unwrap(), before);
+        assert!(!dir.path().join(".hoocode.new").exists());
+    }
+
+    #[test]
+    fn strip_deleted_suffix_drops_the_linux_replaced_binary_marker() {
+        // Linux reports `/proc/self/exe` as `<path> (deleted)` when the
+        // binary was replaced under a running process (install.sh re-run or
+        // a previous `hoocode update`). The updater must use the real path.
+        assert_eq!(
+            strip_deleted_suffix(Path::new("/home/u/.hoocode/bin/hoocode (deleted)")),
+            PathBuf::from("/home/u/.hoocode/bin/hoocode")
+        );
+        assert_eq!(
+            strip_deleted_suffix(Path::new("/home/u/.hoocode/bin/hoocode")),
+            PathBuf::from("/home/u/.hoocode/bin/hoocode")
+        );
+        // Only a trailing marker is stripped.
+        assert_eq!(
+            strip_deleted_suffix(Path::new("/tmp/my (deleted) tool/hoocode")),
+            PathBuf::from("/tmp/my (deleted) tool/hoocode")
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn replace_binary_at_handles_a_deleted_suffix_path() {
+        // Regression test for Omarchy ARM self-update: the running hoocode
+        // reported its exe as `hoocode (deleted)` and the update created a
+        // sibling file with that literal name instead of replacing hoocode.
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("hoocode");
+        std::fs::write(&exe, b"old").unwrap();
+        let deleted = PathBuf::from(format!("{} (deleted)", exe.display()));
+        let script = b"#!/bin/sh\necho hoocode 9.9.9\n";
+        let out = replace_binary_at(&deleted, script).unwrap();
+        assert_eq!(out, exe);
+        assert_eq!(std::fs::read(&exe).unwrap(), script);
+        assert!(
+            !deleted.exists(),
+            "must not create a `hoocode (deleted)` file"
+        );
         assert!(!dir.path().join(".hoocode.new").exists());
     }
 
