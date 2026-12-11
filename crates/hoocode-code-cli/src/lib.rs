@@ -244,13 +244,50 @@ pub fn main(argv: &[String]) -> i32 {
     // First run: ship the default `hoo-config.json` (mode rules, safe shell)
     // so it is there to read and edit. An existing file is never touched.
     let _ = hoocode_code_modes::config::ensure_default_config();
-    match run(&parsed, env, &mut stdout, &mut stderr) {
+    let code = match run(&parsed, env, &mut stdout, &mut stderr) {
         Ok(code) => code,
         Err(e) => {
             let _ = writeln!(stderr, "{}", red(env.color, &format!("Error: {e}")));
             1
         }
+    };
+    // `/update` installed a release and asked to restart into it. Everything
+    // above has shut down (terminal, session, subagents), so the new program
+    // takes this process over with the same session and options.
+    if let Some(restart) = hoocode_code_update::take_restart() {
+        return restart_into(
+            &restart,
+            &args::restart_argv(argv, &parsed),
+            &mut stderr,
+            env.color,
+        );
     }
+    code
+}
+
+/// Exec the new release; returns only when it could not start.
+#[cfg(unix)]
+fn restart_into(
+    restart: &hoocode_code_update::Restart,
+    argv: &[String],
+    stderr: &mut dyn Write,
+    color: bool,
+) -> i32 {
+    let _ = std::io::stdout().flush();
+    let error = hoocode_code_update::exec_restart(restart, argv);
+    let message = hoocode_code_update::restart_failed_message(restart, &error);
+    let _ = writeln!(stderr, "{}", red(color, &message));
+    1
+}
+
+#[cfg(not(unix))]
+fn restart_into(
+    _restart: &hoocode_code_update::Restart,
+    _argv: &[String],
+    _stderr: &mut dyn Write,
+    _color: bool,
+) -> i32 {
+    0
 }
 
 /// The argument-handling part of `main()` in `main.ts`, then mode dispatch.

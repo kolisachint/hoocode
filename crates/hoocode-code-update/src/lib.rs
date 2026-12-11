@@ -1025,11 +1025,25 @@ fn record_latest_seen(latest: &str) {
     );
 }
 
-/// Check for a newer release and install it. `Ok` is what to print (an
-/// already-up-to-date line, or what changed and that a restart picks it up);
-/// `Err` is the failure. Blocks on the network and, for npm/bun/pip installs,
-/// on the package manager: the TUI runs this on a worker thread.
-pub fn perform_update() -> Result<String, String> {
+/// What an update did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateOutcome {
+    /// Nothing was installed: the message to show (up to date, or what
+    /// `--check` found).
+    Message(String),
+    /// A newer release is installed. `restart` is the program that runs it,
+    /// already checked to start and report `version`; `None` when no such
+    /// program was found (the user restarts by hand).
+    Installed {
+        report: String,
+        version: String,
+        restart: Option<PathBuf>,
+    },
+}
+
+/// Check for a newer release and install it: the download, or the package
+/// manager that installed hoocode. `Err` is why it failed.
+pub fn install_update() -> Result<UpdateOutcome, String> {
     if hoocode_code_paths::is_offline_mode() {
         return Err("offline mode is on (HOOCODE_OFFLINE=1): unset it to update.".to_string());
     }
@@ -1038,7 +1052,9 @@ pub fn perform_update() -> Result<String, String> {
         .ok_or_else(|| "could not check for updates: are you online?".to_string())?;
     let method = current_install_method().unwrap_or(InstallMethod::Other);
     match plan_update(&running, &latest, method, current_target()) {
-        UpdatePlan::UpToDate => Ok(format!("hoocode is up to date ({running}).")),
+        UpdatePlan::UpToDate => Ok(UpdateOutcome::Message(format!(
+            "hoocode is up to date ({running})."
+        ))),
         UpdatePlan::Manual => Err(format!(
             "hoocode {latest} is available (you have {running}), but there is no prebuilt binary for this platform yet."
         )),
@@ -1050,7 +1066,11 @@ pub fn perform_update() -> Result<String, String> {
             } else {
                 format!("Updated hoocode {running} → {latest}:\n{tail}")
             };
-            Ok(format!("{report}\nRestart hoocode to run the new binary."))
+            Ok(UpdateOutcome::Installed {
+                report,
+                restart: launcher_reporting(&latest),
+                version: latest,
+            })
         }
         UpdatePlan::ReplaceBinary { target } => {
             let path = replace_with_release(&latest, target)?;
@@ -1059,12 +1079,131 @@ pub fn perform_update() -> Result<String, String> {
                 relink_alias(&path);
             }
             record_latest_seen(&latest);
-            Ok(format!(
-                "Updated hoocode {running} → {latest} ({}).\nRestart hoocode to run the new binary.",
-                path.display()
-            ))
+            Ok(UpdateOutcome::Installed {
+                report: format!("Updated hoocode {running} → {latest} ({}).", path.display()),
+                // `replace_binary_at` already ran it and read its version.
+                restart: cfg!(unix).then_some(path),
+                version: latest,
+            })
         }
     }
+}
+
+/// `hoocode update` from the shell: install, then ask for a restart. `Ok` is
+/// what to print; `Err` is why the update failed.
+pub fn perform_update() -> Result<String, String> {
+    Ok(match install_update()? {
+        UpdateOutcome::Message(message) => message,
+        UpdateOutcome::Installed { report, .. } => {
+            format!("{report}\nRestart hoocode to run the new binary.")
+        }
+    })
+}
+
+/// After a package manager update: the `hoocode` that a shell would start
+/// now (the first one on `PATH`), when it starts and reports `version`. The
+/// npm and pip launchers live there and pick the new binary; a different
+/// install earlier on `PATH`, or a launcher that still runs the old release,
+/// gives `None`.
+fn launcher_reporting(version: &str) -> Option<PathBuf> {
+    launcher_reporting_in(&std::env::var_os("PATH")?, version)
+}
+
+fn launcher_reporting_in(path: &std::ffi::OsStr, version: &str) -> Option<PathBuf> {
+    if !cfg!(unix) {
+        return None;
+    }
+    let program = first_executable(std::env::split_paths(path), "hoocode")?;
+    check_new_binary(&program, Some(version)).ok()?;
+    Some(program)
+}
+
+/// The first `name` in `dirs` that is an executable file.
+fn first_executable(dirs: impl IntoIterator<Item = PathBuf>, name: &str) -> Option<PathBuf> {
+    dirs.into_iter()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join(name))
+        .find(|candidate| is_executable(candidate))
+}
+
+fn is_executable(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    meta.is_file()
+}
+
+/// A restart into a newly installed release: `/update` asks for it once the
+/// session is idle, and the binary's `main` carries it out after the whole
+/// shutdown (terminal restored, session flushed and released, subagents
+/// gone), so nothing of the old process is left to hold a lock or the screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Restart {
+    /// The new release's program, checked to start and report `version`.
+    pub program: PathBuf,
+    /// The session to open again; `None` for a session that is not saved
+    /// (it had nothing in it, or the restart would not have been asked).
+    pub session_file: Option<PathBuf>,
+    pub version: String,
+}
+
+static RESTART: std::sync::Mutex<Option<Restart>> = std::sync::Mutex::new(None);
+
+/// Ask `main` to restart into `restart` when the interactive mode ends.
+pub fn request_restart(restart: Restart) {
+    *RESTART.lock().unwrap_or_else(|e| e.into_inner()) = Some(restart);
+}
+
+/// The restart asked for, if any; taking it clears it.
+pub fn take_restart() -> Option<Restart> {
+    RESTART.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// The arguments the new program starts with: `args` (the original flags,
+/// without the run's own message and session choice), then `--session
+/// <file>` when the session was written to disk. A session file that does
+/// not exist yet held nothing, and the new program starts a fresh one.
+pub fn restart_args(restart: &Restart, args: &[String]) -> Vec<std::ffi::OsString> {
+    let mut all: Vec<std::ffi::OsString> = args.iter().map(Into::into).collect();
+    if let Some(file) = restart.session_file.as_ref().filter(|f| f.is_file()) {
+        all.push("--session".into());
+        all.push(file.into());
+    }
+    all
+}
+
+/// Replace this process with `restart.program` and [`restart_args`]. The
+/// process keeps its pid, terminal, working directory and environment, so
+/// job control and the shell see one program, and no parent stays behind
+/// holding memory. Returns only when the exec failed, with the error.
+#[cfg(unix)]
+pub fn exec_restart(restart: &Restart, args: &[String]) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    std::process::Command::new(&restart.program)
+        .args(restart_args(restart, args))
+        .exec()
+}
+
+/// What to tell the user when the restart could not start: the release is
+/// installed, and how to open the session again by hand.
+pub fn restart_failed_message(restart: &Restart, error: &std::io::Error) -> String {
+    let mut message = format!(
+        "hoocode {} is installed, but it did not start: {error}",
+        restart.version
+    );
+    if let Some(file) = restart.session_file.as_ref().filter(|f| f.is_file()) {
+        message.push_str(&format!(
+            "\nOpen this session again with:\n  hoocode --session {}",
+            file.display()
+        ));
+    }
+    message
 }
 
 /// The `--check` report: whether a newer release exists. `Ok` is what to
@@ -1773,6 +1912,95 @@ mod tests {
         // A `v` prefix and stderr output both count, as `--version` prints
         // to stderr when piped.
         replace_binary_at(&exe, b"#!/bin/sh\necho v1.0.8 >&2\n", Some("1.0.8")).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn after_a_package_update_the_restart_runs_the_first_hoocode_on_path_if_it_is_new() {
+        use std::os::unix::fs::PermissionsExt;
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let write = |dir: &Path, body: &str| {
+            let exe = dir.join("hoocode");
+            std::fs::write(&exe, body).unwrap();
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+            exe
+        };
+        let new = write(second.path(), "#!/bin/sh\necho 1.0.9\n");
+        let path = std::env::join_paths([first.path(), second.path()]).unwrap();
+        // Nothing in the first dir: the second one's launcher runs the new release.
+        assert_eq!(launcher_reporting_in(&path, "1.0.9"), Some(new));
+        // A file that is not executable is skipped, as a shell would.
+        std::fs::write(first.path().join("hoocode"), "#!/bin/sh\necho 1.0.9\n").unwrap();
+        assert_eq!(
+            launcher_reporting_in(&path, "1.0.9"),
+            Some(second.path().join("hoocode"))
+        );
+        // An older install first on PATH is what a shell would start: no restart.
+        write(first.path(), "#!/bin/sh\necho 1.0.8\n");
+        assert_eq!(launcher_reporting_in(&path, "1.0.9"), None);
+        // One that does not start: no restart.
+        write(first.path(), "#!/bin/sh\nexit 3\n");
+        assert_eq!(launcher_reporting_in(&path, "1.0.9"), None);
+    }
+
+    #[test]
+    fn a_restart_opens_the_saved_session_with_the_kept_flags() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("s.jsonl");
+        let restart = Restart {
+            program: PathBuf::from("/opt/hoocode"),
+            session_file: Some(file.clone()),
+            version: "1.0.9".into(),
+        };
+        let flags = vec!["--model".to_string(), "sonnet".to_string()];
+        // Not written yet: it held nothing, and the new program starts fresh.
+        assert_eq!(restart_args(&restart, &flags), ["--model", "sonnet"]);
+        assert!(
+            !restart_failed_message(&restart, &std::io::Error::other("x")).contains("--session")
+        );
+        std::fs::write(&file, "{}\n").unwrap();
+        let args = restart_args(&restart, &flags);
+        assert_eq!(args[..3], ["--model", "sonnet", "--session"]);
+        assert_eq!(PathBuf::from(&args[3]), file);
+        let message = restart_failed_message(&restart, &std::io::Error::other("no such file"));
+        assert!(
+            message.starts_with("hoocode 1.0.9 is installed, but it did not start: no such file")
+        );
+        assert!(message.contains(&format!("hoocode --session {}", file.display())));
+        let unsaved = Restart {
+            session_file: None,
+            ..restart
+        };
+        assert_eq!(
+            restart_args(&unsaved, &[]),
+            Vec::<std::ffi::OsString>::new()
+        );
+    }
+
+    #[test]
+    fn a_restart_asked_for_is_taken_once() {
+        let restart = Restart {
+            program: PathBuf::from("/opt/hoocode"),
+            session_file: None,
+            version: "1.0.9".into(),
+        };
+        request_restart(restart.clone());
+        assert_eq!(take_restart(), Some(restart));
+        assert_eq!(take_restart(), None);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_exec_that_cannot_start_returns_its_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let restart = Restart {
+            program: dir.path().join("missing"),
+            session_file: None,
+            version: "1.0.9".into(),
+        };
+        let error = exec_restart(&restart, &[]);
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     }
 
     #[test]
