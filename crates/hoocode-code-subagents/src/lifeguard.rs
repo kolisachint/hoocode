@@ -866,6 +866,20 @@ impl SubagentLifeguard {
     /// Start monitoring a child. The caller reports its exit with
     /// [`untrack`](Self::untrack).
     pub fn monitor(self: &Arc<Self>, task_id: &str, agent_type: &str, pid: u32) {
+        let base = self.state().base_deadline_ms;
+        self.monitor_with_deadline(task_id, agent_type, pid, base);
+    }
+
+    /// [`Self::monitor`] with this run's own base deadline (a retry gets what
+    /// its first attempt left), load-scaled like the pool's.
+    pub fn monitor_with_deadline(
+        self: &Arc<Self>,
+        task_id: &str,
+        agent_type: &str,
+        pid: u32,
+        base: u64,
+    ) {
+        let base = base.max(1);
         let mut state = self.state();
         if state.disposed {
             return;
@@ -881,7 +895,6 @@ impl SubagentLifeguard {
         );
         state.last_heartbeat.insert(task_id.to_string(), now);
         state.last_progress.insert(task_id.to_string(), now);
-        let base = state.base_deadline_ms;
         state.started_at.insert(task_id.to_string(), now);
         state.base_timeout_ms.insert(task_id.to_string(), base);
         let delay =

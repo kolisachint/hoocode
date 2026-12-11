@@ -11,7 +11,7 @@ use crate::native_tools::{self, NativeHolder};
 use crate::plugin_live;
 use crate::{Args, DiagnosticKind};
 use hoocode_agent_types::{AgentEvent, AgentMessage, PermissionGate, ToolOrigin, ToolSelector};
-use hoocode_ai_types::{Model, ThinkingLevel};
+use hoocode_ai_types::{Content, Model, ThinkingLevel};
 use hoocode_app_server::{ModelEntry, ScopedInfo};
 use hoocode_code_auth::AuthStorage;
 use hoocode_code_permissions::{ApprovalChannel, HeadlessClearanceRelay, HooPermissionGate};
@@ -1612,7 +1612,18 @@ fn run_print_body(
     let _deadline = args
         .deadline_ms
         .filter(|ms| (is_subagent || detached_limits) && *ms > 0)
-        .map(|ms| deadline_wrap_up(&session, ms, reached_deadline.clone()));
+        .map(|ms| {
+            deadline_wrap_up(
+                &session,
+                ms,
+                wrap_up_after(ms, is_subagent),
+                reached_deadline.clone(),
+            )
+        });
+    // A spawned subagent's own guard: its token limit and repeated calls.
+    let guard_flags = Arc::new(RunGuardFlags::default());
+    let _run_guard =
+        is_subagent.then(|| run_guard(&session, args.token_limit, guard_flags.clone()));
     // Set when the deadline stops a detached run mid-run.
     let deadline_stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let _deadline_stop = args
@@ -1635,9 +1646,14 @@ fn run_print_body(
     // The lifeguard signals before it kills: SIGUSR1 for a stall, SIGTERM at the
     // deadline. Both paths write the result file through `result_written`, so
     // exactly one of them wins.
-    let _terminator = task_id
-        .as_ref()
-        .map(|id| termination_handler(session.clone(), id.clone(), result_written.clone()));
+    let _terminator = task_id.as_ref().map(|id| {
+        termination_handler(
+            session.clone(),
+            id.clone(),
+            result_written.clone(),
+            guard_flags.clone(),
+        )
+    });
 
     // `session.prompt(initialMessage)` then each remaining message in turn. SA-12 row 4b:
     // a detached run with no message, whose session ends in tool results (the user
@@ -1719,6 +1735,12 @@ fn run_print_body(
                 reached_max_turns: reached_max_turns.load(std::sync::atomic::Ordering::SeqCst),
                 reached_deadline: reached_deadline.load(std::sync::atomic::Ordering::SeqCst),
                 stalled: false,
+                reached_token_limit: guard_flags
+                    .token_limit
+                    .load(std::sync::atomic::Ordering::SeqCst),
+                looping: guard_flags
+                    .looping
+                    .load(std::sync::atomic::Ordering::SeqCst),
             },
         );
         // This subagent's own task subtree, for the parent to render below
@@ -1760,6 +1782,7 @@ fn run_print_body(
         deadline.abort();
     }
     drop(_turn_limit);
+    drop(_run_guard);
     session.dispose();
     // Root session end: the helpers get `hoocode/sessionEnding` before process exit.
     shutdown_native_blocking();
@@ -2191,6 +2214,7 @@ fn termination_handler(
     session: AgentSession,
     task_id: String,
     result_written: Arc<std::sync::atomic::AtomicBool>,
+    guard: Arc<RunGuardFlags>,
 ) -> Option<tokio::task::JoinHandle<()>> {
     use tokio::signal::unix::{signal, SignalKind};
     // Registered here, inside the runtime context, so the handlers exist
@@ -2223,6 +2247,8 @@ fn termination_handler(
                 reached_max_turns: false,
                 reached_deadline: !stalled,
                 stalled,
+                reached_token_limit: guard.token_limit.load(std::sync::atomic::Ordering::SeqCst),
+                looping: guard.looping.load(std::sync::atomic::Ordering::SeqCst),
             },
         );
         let cwd = std::path::PathBuf::from(session.session_manager().cwd());
@@ -2243,8 +2269,223 @@ fn termination_handler(
     _session: AgentSession,
     _task_id: String,
     _result_written: Arc<std::sync::atomic::AtomicBool>,
+    _guard: Arc<RunGuardFlags>,
 ) -> Option<tokio::task::JoinHandle<()>> {
     None
+}
+
+/// Share of a subagent's time limit after which it is asked to wrap up.
+const SUBAGENT_WRAP_UP_AT: f64 = 0.8;
+
+/// When to ask a run to wrap up, measured from its start.
+///
+/// A spawned subagent is asked at 80% of its time limit, or
+/// [`DEADLINE_WRAP_UP_LEAD`] before it, whichever comes first. The fixed
+/// 90-second lead alone was too late for a run inside a long tool call (the
+/// Shell tool may run 20 minutes): the steer only lands at the next turn, by
+/// when the lifeguard has killed the run. 80% of the 60-minute default leaves
+/// 12 minutes. A detached root run keeps the fixed lead.
+fn wrap_up_after(deadline_ms: u64, is_subagent: bool) -> std::time::Duration {
+    let deadline = std::time::Duration::from_millis(deadline_ms);
+    let lead = deadline.saturating_sub(DEADLINE_WRAP_UP_LEAD);
+    if !is_subagent {
+        return lead;
+    }
+    lead.min(deadline.mul_f64(SUBAGENT_WRAP_UP_AT))
+}
+
+/// What a subagent's [`run_guard`] decided, read when its result is written.
+#[derive(Default)]
+struct RunGuardFlags {
+    /// The token-limit wrap-up landed, or the limit stopped the run.
+    token_limit: std::sync::atomic::AtomicBool,
+    /// The repeat check asked the run to wrap up, or stopped it.
+    looping: std::sync::atomic::AtomicBool,
+}
+
+/// Tool calls the repeat check looks back over.
+const REPEAT_WINDOW: usize = 10;
+/// The same call with the same result this many times in the window is a
+/// repeat.
+const REPEAT_THRESHOLD: usize = 3;
+/// Tools whose identical answers are expected: polling a run or a job that is
+/// still going.
+const POLLING_TOOLS: &[&str] = &[
+    "AgentOutput",
+    "TaskOutput",
+    "ShellOutput",
+    "BashOutput",
+    "Sleep",
+];
+
+/// The repeat check: a window of recent `(call, result)` fingerprints.
+///
+/// A call only repeats when its tool, its arguments *and* its result match: an
+/// edit-and-retest cycle runs the same command many times, but its output
+/// changes, so it never counts. Each fingerprint is a 64-bit hash, so the
+/// window costs 80 bytes and one hash of each result's text.
+#[derive(Default)]
+struct RepeatCheck {
+    window: std::collections::VecDeque<u64>,
+    /// Repeats found so far: 1 nudges, 2 asks for the summary, 3 stops.
+    strikes: u8,
+}
+
+impl RepeatCheck {
+    /// Record one finished call. `Some(tool)` when it completes a repeat; the
+    /// window is then cleared, so the next strike needs fresh repeats.
+    fn record(&mut self, name: &str, args: &serde_json::Value, result: &[Content]) -> bool {
+        use std::hash::{Hash, Hasher};
+        if POLLING_TOOLS.contains(&name) {
+            return false;
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        name.hash(&mut hasher);
+        args.to_string().hash(&mut hasher);
+        for block in result {
+            if let Content::Text(text) = block {
+                text.text.hash(&mut hasher);
+            }
+        }
+        let print = hasher.finish();
+        if self.window.len() == REPEAT_WINDOW {
+            self.window.pop_front();
+        }
+        self.window.push_back(print);
+        let seen = self.window.iter().filter(|p| **p == print).count();
+        if seen < REPEAT_THRESHOLD {
+            return false;
+        }
+        self.window.clear();
+        self.strikes = self.strikes.saturating_add(1);
+        true
+    }
+}
+
+/// A spawned subagent's own guard on two limits the turn cap and the
+/// deadline do not see:
+///
+/// - **Token limit** (`--token-limit`): the tokens the run generated (output
+///   plus cache writes, the parent's budget count; context re-sent each turn
+///   is not counted, which would grow with the square of the turns). At 80%
+///   the run is asked to wrap up; at 100% it is stopped.
+/// - **Repeats**: the same tool call with the same result three times in the
+///   last ten calls. The first time the run is told and keeps going; the
+///   second time it is asked for its summary; the third time it is stopped.
+///
+/// It reads only what each `turn_end` carries (the turn's usage, its calls
+/// and their results), never the session, so it takes no session lock.
+/// Steers and aborts are applied at the next `turn_start`, for the reason
+/// [`turn_limit`] gives.
+fn run_guard(
+    session: &AgentSession,
+    token_limit: Option<u64>,
+    flags: Arc<RunGuardFlags>,
+) -> hoocode_code_agent_session::SessionSubscription {
+    use hoocode_agent_types::AgentEvent;
+    use hoocode_code_agent_session::AgentSessionEvent;
+    use std::sync::atomic::Ordering;
+
+    enum Deferred {
+        Steer(String),
+        Abort,
+    }
+    #[derive(Default)]
+    struct State {
+        generated: u64,
+        warned: bool,
+        stopping: bool,
+        repeats: RepeatCheck,
+        deferred: Vec<Deferred>,
+    }
+    let state = Mutex::new(State::default());
+    let wrap_up_at = token_limit.map(|limit| (limit as f64 * 0.8).floor() as u64);
+    let target = session.clone();
+    session.subscribe(move |event| {
+        let AgentSessionEvent::Agent(event) = event else {
+            return;
+        };
+        match event {
+            AgentEvent::TurnStart => {
+                // Take the actions and let go of the lock before acting: a steer
+                // or an abort may emit events back into this listener.
+                let actions = std::mem::take(
+                    &mut state.lock().unwrap_or_else(|e| e.into_inner()).deferred,
+                );
+                for action in actions {
+                    match action {
+                        Deferred::Steer(text) => {
+                            let _ = target.steer(&text, &[]);
+                        }
+                        Deferred::Abort => {
+                            let session = target.clone();
+                            async_runtime().spawn(async move { session.abort().await });
+                        }
+                    }
+                }
+            }
+            AgentEvent::TurnEnd {
+                message,
+                tool_results,
+            } => {
+                let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+                if state.stopping {
+                    return;
+                }
+                state.generated = state
+                    .generated
+                    .saturating_add(message.usage.output)
+                    .saturating_add(message.usage.cache_write);
+                if let (Some(limit), Some(wrap_up_at)) = (token_limit, wrap_up_at) {
+                    if state.generated >= limit {
+                        flags.token_limit.store(true, Ordering::SeqCst);
+                        state.stopping = true;
+                        state.deferred.push(Deferred::Abort);
+                        return;
+                    }
+                    if state.generated >= wrap_up_at && !state.warned {
+                        state.warned = true;
+                        flags.token_limit.store(true, Ordering::SeqCst);
+                        let used = state.generated;
+                        state.deferred.push(Deferred::Steer(format!(
+                            "You have used {used} of your {limit}-token limit for this task. Stop investigating or making changes now and write your final summary of findings and results in your next message."
+                        )));
+                    }
+                }
+                for result in tool_results.iter() {
+                    let args = message.content.iter().find_map(|c| match c {
+                        Content::ToolCall(call) if call.id == result.tool_call_id => {
+                            Some(&call.arguments)
+                        }
+                        _ => None,
+                    });
+                    let Some(args) = args else { continue };
+                    if !state.repeats.record(&result.tool_name, args, &result.content) {
+                        continue;
+                    }
+                    let tool = &result.tool_name;
+                    match state.repeats.strikes {
+                        1 => state.deferred.push(Deferred::Steer(format!(
+                            "You have called {tool} with the same arguments and got the same result {REPEAT_THRESHOLD} times in your last {REPEAT_WINDOW} calls. Repeating it will not change the result. Try a different approach; if you are stuck, write your final summary now with what you found and what blocked you."
+                        ))),
+                        2 => {
+                            flags.looping.store(true, Ordering::SeqCst);
+                            state.deferred.push(Deferred::Steer(format!(
+                                "You are still repeating the same {tool} call with the same result. Stop now and write your final summary of findings, and what blocked you, in your next message."
+                            )));
+                        }
+                        _ => {
+                            flags.looping.store(true, Ordering::SeqCst);
+                            state.stopping = true;
+                            state.deferred.push(Deferred::Abort);
+                        }
+                    }
+                    break;
+                }
+            }
+            _ => {}
+        }
+    })
 }
 
 /// Ask a spawned subagent to wrap up shortly before its deadline.
@@ -2260,14 +2501,15 @@ fn termination_handler(
 fn deadline_wrap_up(
     session: &AgentSession,
     deadline_ms: u64,
+    wrap_up_after: std::time::Duration,
     reached: Arc<std::sync::atomic::AtomicBool>,
 ) -> tokio::task::JoinHandle<()> {
-    let wrap_up_after =
-        std::time::Duration::from_millis(deadline_ms).saturating_sub(DEADLINE_WRAP_UP_LEAD);
+    let left = std::time::Duration::from_millis(deadline_ms).saturating_sub(wrap_up_after);
     let target = session.clone();
     async_runtime().spawn(async move {
         tokio::time::sleep(wrap_up_after).await;
-        let mins = wrap_up_after.as_secs() / 60;
+        // The time left, rounded up: "0 minutes" would read as already late.
+        let mins = left.as_secs().div_ceil(60).max(1);
         let steer = target.steer(
             &format!(
                 "You are {mins} minute(s) from your time limit for this task. Stop investigating \
@@ -3542,5 +3784,90 @@ mod approval_channel_tests {
             closed()
         );
         assert_eq!(headless_approval_channel(None, false, true), closed());
+    }
+}
+
+#[cfg(test)]
+mod run_guard_tests {
+    use super::{wrap_up_after, Content, RepeatCheck};
+
+    fn text(t: &str) -> Vec<Content> {
+        vec![Content::Text(hoocode_ai_types::TextContent {
+            text: t.to_string(),
+            text_signature: None,
+        })]
+    }
+
+    #[test]
+    fn a_subagent_is_asked_to_wrap_up_at_80_percent_or_90_seconds_before() {
+        let min = |m: u64| std::time::Duration::from_secs(m * 60);
+        // 60-minute limit: 48 minutes in, 12 left.
+        assert_eq!(wrap_up_after(60 * 60_000, true), min(48));
+        // A short limit keeps the 90-second lead when 80% would be later.
+        assert_eq!(
+            wrap_up_after(5 * 60_000, true),
+            std::time::Duration::from_secs(210)
+        );
+        assert_eq!(
+            wrap_up_after(2 * 60_000, true),
+            std::time::Duration::from_secs(30)
+        );
+        // A detached root run keeps the fixed lead.
+        assert_eq!(
+            wrap_up_after(240 * 60_000, false),
+            min(240) - std::time::Duration::from_secs(90)
+        );
+        // A limit shorter than the lead asks at once.
+        assert_eq!(wrap_up_after(30_000, true), std::time::Duration::ZERO);
+    }
+
+    #[test]
+    fn the_same_call_with_the_same_result_three_times_is_a_repeat() {
+        let mut check = RepeatCheck::default();
+        let args = serde_json::json!({"command": "cargo test"});
+        assert!(!check.record("Shell", &args, &text("1 failed")));
+        assert!(!check.record("Read", &serde_json::json!({"path": "a"}), &text("x")));
+        assert!(!check.record("Shell", &args, &text("1 failed")));
+        assert!(check.record("Shell", &args, &text("1 failed")));
+        assert_eq!(check.strikes, 1);
+        // The window starts over after a strike.
+        assert!(!check.record("Shell", &args, &text("1 failed")));
+        assert!(!check.record("Shell", &args, &text("1 failed")));
+        assert!(check.record("Shell", &args, &text("1 failed")));
+        assert_eq!(check.strikes, 2);
+    }
+
+    #[test]
+    fn a_retest_whose_output_changes_is_not_a_repeat() {
+        let mut check = RepeatCheck::default();
+        let args = serde_json::json!({"command": "cargo test"});
+        for n in 0..10 {
+            let out = format!("{n} failed");
+            assert!(!check.record("Shell", &args, &text(&out)));
+        }
+        // Different arguments with the same output are different calls too.
+        for n in 0..10 {
+            let args = serde_json::json!({"path": format!("f{n}")});
+            assert!(!check.record("Read", &args, &text("same")));
+        }
+        assert_eq!(check.strikes, 0);
+    }
+
+    #[test]
+    fn polling_tools_and_calls_spread_past_the_window_are_not_repeats() {
+        let mut check = RepeatCheck::default();
+        let args = serde_json::json!({"id": "explore#1"});
+        for _ in 0..20 {
+            assert!(!check.record("AgentOutput", &args, &text("still running")));
+        }
+        let same = serde_json::json!({"path": "a"});
+        for round in 0..5 {
+            assert!(!check.record("Read", &same, &text("x")), "round {round}");
+            for n in 0..5 {
+                let other = serde_json::json!({"path": format!("o{round}{n}")});
+                check.record("Read", &other, &text("y"));
+            }
+        }
+        assert_eq!(check.strikes, 0);
     }
 }

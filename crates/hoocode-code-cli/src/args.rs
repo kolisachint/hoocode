@@ -67,6 +67,10 @@ pub struct Args {
     /// The parent passes the same per-agent deadline its lifeguard enforces; the
     /// child wraps up shortly before it rather than being killed at it.
     pub deadline_ms: Option<u64>,
+    /// Internal: the enforced token limit for a spawned subagent (generated
+    /// tokens: output plus cache writes). The child wraps up at 80% of it and
+    /// stops at 100%.
+    pub token_limit: Option<u64>,
     pub session: Option<String>,
     /// Internal: the session that dispatched this subagent. Written into the
     /// header of a new `--session` file, so the transcript names its parent.
@@ -261,6 +265,12 @@ pub fn parse_args(args: &[String]) -> Args {
                 i += 1;
                 if let Some(v) = js_parse_int(&args[i]).filter(|v| *v > 0) {
                     result.deadline_ms = Some(v as u64);
+                }
+            }
+            "--token-limit" if has_next => {
+                i += 1;
+                if let Some(v) = js_parse_int(&args[i]).filter(|v| *v > 0) {
+                    result.token_limit = Some(v as u64);
                 }
             }
             "--session" if has_next => {
@@ -1040,6 +1050,17 @@ mod tests {
         assert_eq!(parse(&["--deadline-ms", "0"]).deadline_ms, None);
         assert_eq!(parse(&["--deadline-ms", "abc"]).deadline_ms, None);
         assert_eq!(parse(&["--deadline-ms"]).deadline_ms, None);
+    }
+
+    #[test]
+    fn token_limit_uses_parse_int_semantics() {
+        assert_eq!(
+            parse(&["--token-limit", "300000"]).token_limit,
+            Some(300_000)
+        );
+        assert_eq!(parse(&["--token-limit", "0"]).token_limit, None);
+        assert_eq!(parse(&["--token-limit", "-5"]).token_limit, None);
+        assert_eq!(parse(&["--token-limit"]).token_limit, None);
     }
     #[test]
     fn platform_accumulates_across_repeats() {

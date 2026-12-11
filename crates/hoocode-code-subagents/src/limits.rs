@@ -15,7 +15,9 @@
 //! |---|---|---|---|---|
 //! | max turns | `HOOCODE_SUBAGENT_MAX_TURNS` | `subagentMaxTurns` | turns | 200 |
 //! | token budget | `HOOCODE_SUBAGENT_TOKEN_BUDGET` | `subagentTokenBudget` | tokens | 150k (general-purpose 300k) |
-//! | deadline | `HOOCODE_SUBAGENT_DEADLINE_MS` | `subagentDeadlineMinutes` | ms / min | 4 h |
+//! | time limit (deadline) | `HOOCODE_SUBAGENT_DEADLINE_MS` | `subagentDeadlineMinutes` | ms / min | 60 min |
+//! | token limit | `HOOCODE_SUBAGENT_TOKEN_LIMIT` | `subagentTokenLimit` | tokens | 2x the type's budget |
+//! | report handed to the parent | `HOOCODE_SUBAGENT_REPORT_MAX_TOKENS` | `subagentReportMaxTokens` | tokens | 8000 |
 //! | progress stall | `HOOCODE_SUBAGENT_STALL_MS` | `subagentStallSeconds` | ms / s | 20 min |
 //! | tool-in-flight stall | `HOOCODE_SUBAGENT_TOOL_STALL_MS` | `subagentToolStallSeconds` | ms / s | 30 min |
 //! | child RSS | `HOOCODE_SUBAGENT_MAX_RSS_MB` | `subagentMaxRssMb` | MiB | 4096 MiB |
@@ -35,7 +37,7 @@ use hoocode_runtime::{CHILD_RSS_LIMIT_BYTES, MIB};
 
 use crate::lifeguard::{
     max_run_budget_ms, PROGRESS_STALL_THRESHOLD_MS, SHELL_DEFAULT_TIMEOUT_ENV, STALL_THRESHOLD_ENV,
-    SUBAGENT_DEADLINE_MS, SUBAGENT_SHELL_DEFAULT_TIMEOUT_SECS, TOOL_IN_FLIGHT_STALL_MS,
+    SUBAGENT_SHELL_DEFAULT_TIMEOUT_SECS, TOOL_IN_FLIGHT_STALL_MS,
 };
 use crate::pool::DEFAULT_SUBAGENT_MAX_TURNS;
 use crate::token_budget::get_default_budget;
@@ -54,6 +56,21 @@ pub const TOOL_STALL_ENV: &str = "HOOCODE_SUBAGENT_TOOL_STALL_MS";
 pub const QUEUE_PER_SLOT_ENV: &str = "HOOCODE_SUBAGENT_QUEUE_PER_SLOT";
 /// Environment override for the `AgentOutput` wait timeout, in milliseconds.
 pub const WAIT_TIMEOUT_ENV: &str = "HOOCODE_SUBAGENT_WAIT_TIMEOUT_MS";
+/// Environment override for the enforced token limit (every type).
+pub const TOKEN_LIMIT_ENV: &str = "HOOCODE_SUBAGENT_TOKEN_LIMIT";
+/// Environment override for how much of a report the parent gets inline.
+pub const REPORT_MAX_TOKENS_ENV: &str = "HOOCODE_SUBAGENT_REPORT_MAX_TOKENS";
+
+/// Default time limit for a subagent run: 60 minutes (2026-12-11, user
+/// decision; was 4 hours). The child is asked to wrap up at 80% of it and the
+/// lifeguard reaps it at 100% (load-scaled). Detached root runs keep
+/// [`crate::lifeguard::SUBAGENT_DEADLINE_MS`].
+pub const SUBAGENT_TIME_LIMIT_MS: u64 = 60 * 60 * 1000;
+/// The enforced token limit is this many times the type's advisory budget
+/// when nothing sets it: the budget stays the early warning.
+pub const TOKEN_LIMIT_BUDGET_MULTIPLE: u64 = 2;
+/// Default inline report size, in tokens (about four characters each).
+pub const DEFAULT_REPORT_MAX_TOKENS: u64 = 8_000;
 
 /// Queue slots per running slot before a dispatch is refused outright.
 pub const DEFAULT_QUEUE_PER_SLOT: usize = 8;
@@ -77,6 +94,8 @@ pub struct SubagentLimitSettings {
     pub queue_per_slot: Option<f64>,
     pub shell_timeout_seconds: Option<f64>,
     pub wait_timeout_seconds: Option<f64>,
+    pub token_limit: Option<f64>,
+    pub report_max_tokens: Option<f64>,
 }
 
 impl SubagentLimitSettings {
@@ -92,6 +111,8 @@ impl SubagentLimitSettings {
             queue_per_slot: manager.subagent_queue_per_slot(),
             shell_timeout_seconds: manager.subagent_shell_timeout_seconds(),
             wait_timeout_seconds: manager.subagent_wait_timeout_seconds(),
+            token_limit: manager.subagent_token_limit(),
+            report_max_tokens: manager.subagent_report_max_tokens(),
         }
     }
 }
@@ -119,6 +140,11 @@ pub struct SubagentLimits {
     pub shell_timeout_secs: f64,
     /// `AgentOutput` wait timeout when the call names none, in milliseconds.
     pub wait_timeout_ms: u64,
+    /// Enforced token limit for every type, or `None` for each type's default
+    /// ([`TOKEN_LIMIT_BUDGET_MULTIPLE`] times its budget).
+    pub token_limit_override: Option<u64>,
+    /// How much of a report the parent gets inline, in tokens.
+    pub report_max_tokens: u64,
 }
 
 impl Default for SubagentLimits {
@@ -126,13 +152,15 @@ impl Default for SubagentLimits {
         Self {
             max_turns: DEFAULT_SUBAGENT_MAX_TURNS,
             token_budget_override: None,
-            deadline_ms: SUBAGENT_DEADLINE_MS,
+            deadline_ms: SUBAGENT_TIME_LIMIT_MS,
             stall_ms: PROGRESS_STALL_THRESHOLD_MS,
             tool_stall_ms: TOOL_IN_FLIGHT_STALL_MS,
             max_rss_bytes: CHILD_RSS_LIMIT_BYTES,
             queue_per_slot: DEFAULT_QUEUE_PER_SLOT,
             shell_timeout_secs: SUBAGENT_SHELL_DEFAULT_TIMEOUT_SECS,
             wait_timeout_ms: DEFAULT_WAIT_TIMEOUT_MS,
+            token_limit_override: None,
+            report_max_tokens: DEFAULT_REPORT_MAX_TOKENS,
         }
     }
 }
@@ -210,7 +238,21 @@ impl SubagentLimits {
                 settings.wait_timeout_seconds.map(|s| s * 1_000.0),
             )
             .unwrap_or(defaults.wait_timeout_ms),
+            token_limit_override: pick(env, TOKEN_LIMIT_ENV, settings.token_limit),
+            report_max_tokens: pick(env, REPORT_MAX_TOKENS_ENV, settings.report_max_tokens)
+                .unwrap_or(defaults.report_max_tokens),
         }
+    }
+
+    /// Enforced token limit for a run whose advisory budget is `budget`: the
+    /// env or setting override, else [`TOKEN_LIMIT_BUDGET_MULTIPLE`] times the
+    /// budget. Never below the budget, so the budget's warning still comes
+    /// first.
+    pub fn token_limit_for(&self, budget: u64) -> u64 {
+        let limit = self
+            .token_limit_override
+            .unwrap_or_else(|| budget.saturating_mul(TOKEN_LIMIT_BUDGET_MULTIPLE));
+        limit.max(budget).max(1)
     }
 
     /// Turn cap for an agent: its `maxTurns` frontmatter when set (and above 0),

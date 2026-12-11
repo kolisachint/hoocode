@@ -63,6 +63,10 @@ pub struct SubagentResultFile {
     pub usage: Option<SubagentUsage>,
     /// The child's own task subtree (extra field; ignored by the verifier).
     pub task_tree: Option<Vec<SubagentTaskNode>>,
+    /// Why the run ended (extra field; ignored by the verifier): `done`,
+    /// `failed`, `turn_limit`, `time_limit`, `token_limit`, `looping` or
+    /// `stalled`. `None` in a file written before the field existed.
+    pub stop_reason: Option<&'static str>,
 }
 
 /// A JSON number as JS holds it: integral values print without `.0`.
@@ -134,6 +138,9 @@ impl SubagentResultFile {
                 "task_tree".into(),
                 Value::Array(tree.iter().map(SubagentTaskNode::to_json).collect()),
             );
+        }
+        if let Some(reason) = self.stop_reason {
+            map.insert("stop_reason".into(), Value::from(reason));
         }
         Value::Object(map)
     }
@@ -246,18 +253,46 @@ pub struct BuildSubagentResultOptions {
     /// The supervisor stopped the run for lack of progress or over the memory
     /// limit. Not a deadline: the run did not use up its time.
     pub stalled: bool,
+    /// The run was asked to wrap up, or stopped, at its token limit.
+    pub reached_token_limit: bool,
+    /// The run kept repeating the same tool call with the same result and was
+    /// asked to wrap up, or stopped.
+    pub looping: bool,
 }
 
 impl BuildSubagentResultOptions {
     /// Whether the run was cut short rather than finished on its own terms.
     fn cut_short(&self) -> bool {
-        self.reached_max_turns || self.reached_deadline || self.stalled
+        self.reached_max_turns
+            || self.reached_deadline
+            || self.stalled
+            || self.reached_token_limit
+            || self.looping
+    }
+
+    /// The `stop_reason` field for a run cut short (most specific first).
+    fn cut_short_reason(&self) -> &'static str {
+        if self.stalled {
+            "stalled"
+        } else if self.looping {
+            "looping"
+        } else if self.reached_token_limit {
+            "token_limit"
+        } else if self.reached_deadline {
+            "time_limit"
+        } else {
+            "turn_limit"
+        }
     }
 
     /// The stop reason named in the summary when the run has no final text.
     fn stop_reason(&self) -> Option<&'static str> {
         if self.stalled {
             Some("stalled")
+        } else if self.looping {
+            Some("looping")
+        } else if self.reached_token_limit {
+            Some("token-limit")
         } else if self.reached_deadline {
             Some("deadline")
         } else if self.reached_max_turns {
@@ -333,6 +368,7 @@ pub fn build_subagent_result(
             status: ResultStatus::Partial,
             usage,
             task_tree: None,
+            stop_reason: Some(options.cut_short_reason()),
         };
     }
     if derive_failed(messages) {
@@ -348,6 +384,7 @@ pub fn build_subagent_result(
             status: ResultStatus::Failed,
             usage,
             task_tree: None,
+            stop_reason: Some("failed"),
         };
     }
     SubagentResultFile {
@@ -357,6 +394,7 @@ pub fn build_subagent_result(
         status: ResultStatus::Complete,
         usage,
         task_tree: None,
+        stop_reason: Some("done"),
     }
 }
 

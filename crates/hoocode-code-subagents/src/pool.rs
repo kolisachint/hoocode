@@ -212,7 +212,15 @@ pub struct SubagentPoolTask {
     /// When this task entered the queue (epoch ms). Ageing uses it so a long
     /// wait eventually outranks the priority tiers above it.
     pub queued_at: Option<u64>,
+    /// Internal: the time this run has left, in milliseconds. `None` is the
+    /// pool's whole time limit. A retry on the inherited model gets what the
+    /// first attempt left, so a fallback never restarts the clock.
+    pub time_left_ms: Option<u64>,
 }
+
+/// Least time a retry on the inherited model must have left to be worth
+/// starting: under this, the first attempt's failure is the answer.
+const MIN_RETRY_TIME_MS: u64 = 2 * 60 * 1000;
 
 /// Terminal status of a result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1444,6 +1452,21 @@ impl PoolInner {
     }
 
     /// The child's command line.
+    /// This run's time limit: what a retry has left, else the pool's limit.
+    fn deadline_for(&self, task: &SubagentPoolTask) -> u64 {
+        task.time_left_ms
+            .unwrap_or(self.limits.deadline_ms)
+            .min(self.limits.deadline_ms)
+            .max(1)
+    }
+
+    /// The time a retry of `task` would have, after an attempt that ran
+    /// `ran_ms`. `None` when too little is left to be worth a retry.
+    fn retry_time_left(&self, task: &SubagentPoolTask, ran_ms: u64) -> Option<u64> {
+        let left = self.deadline_for(task).saturating_sub(ran_ms);
+        (left >= MIN_RETRY_TIME_MS).then_some(left)
+    }
+
     fn build_args(&self, task: &SubagentPoolTask) -> Vec<String> {
         let session_file = self.child_session_file(task);
         // `prefix_args` belongs to the runner now: it prepends them, so a
@@ -1529,11 +1552,23 @@ impl PoolInner {
             .limits
             .turns_for(def.as_ref().and_then(|d| d.max_turns));
         args.extend(["--max-turns".into(), max_turns.to_string()]);
-        // The same deadline `SubagentLifeguard` enforces (the resolved base,
-        // 4 hours by default), so the child can ask to wrap up and write a
-        // result before we kill it. The base is sent, not the load-scaled
-        // budget: under load we widen the kill, so the wrap-up still lands first.
-        args.extend(["--deadline-ms".into(), self.limits.deadline_ms.to_string()]);
+        // The same deadline `SubagentLifeguard` enforces (the resolved time
+        // limit, 60 minutes by default, or what a retry has left), so the
+        // child can ask to wrap up and write a result before we kill it. The
+        // base is sent, not the load-scaled budget: under load we widen the
+        // kill, so the wrap-up still lands first.
+        args.extend(["--deadline-ms".into(), self.deadline_for(task).to_string()]);
+        // The enforced token limit: the child asks itself to wrap up at 80%
+        // and stops at 100%, counting what it generated (output plus cache
+        // writes, the same count as the advisory budget).
+        let budget = task.token_budget.unwrap_or_else(|| {
+            self.limits
+                .token_budget_for(&task.agent_type, def.as_ref().and_then(|d| d.token_budget))
+        });
+        args.extend([
+            "--token-limit".into(),
+            self.limits.token_limit_for(budget).to_string(),
+        ]);
 
         for path in self.state().skill_paths.clone() {
             args.extend(["--skill".into(), path]);
@@ -1743,7 +1778,9 @@ impl PoolInner {
                 },
             );
         }
-        self.lifeguard.monitor(&task.task_id, &task.agent_type, pid);
+        let deadline_ms = self.deadline_for(&task);
+        self.lifeguard
+            .monitor_with_deadline(&task.task_id, &task.agent_type, pid, deadline_ms);
         // What a live row needs and nothing else could tell it: which attempt
         // this is, the model the child *actually* resolved to (the caller asked
         // for a tier, not a model), and when the run's own deadline is.
@@ -1755,7 +1792,7 @@ impl PoolInner {
                 "model": self.resolve_task_model(&task),
                 "provider": task.provider,
                 "attempt": if task.use_inherited_model_fallback { 2 } else { 1 },
-                "deadline_at": now_ms().saturating_add(self.limits.deadline_ms),
+                "deadline_at": now_ms().saturating_add(deadline_ms),
                 "spawned_at": spawned_at,
             }),
         );
@@ -2117,7 +2154,9 @@ impl PoolInner {
             // reads the child's captured stderr, where a provider error lives;
             // `error` stays unset so the parent's message is still hoocode's
             // "subagent <status>".
+            let time_left = self.retry_time_left(task, duration);
             if reason.worth_retrying_on_another_model()
+                && time_left.is_some()
                 && self.should_retry_with_inherited_model(task, &result)
             {
                 agent_log(&format!(
@@ -2136,6 +2175,7 @@ impl PoolInner {
                 self.cleanup_retry_artifacts(task);
                 self.state().queue.push_front(SubagentPoolTask {
                     use_inherited_model_fallback: true,
+                    time_left_ms: time_left,
                     ..task.clone()
                 });
                 return true;
@@ -2253,7 +2293,8 @@ impl PoolInner {
         if result.error.is_none() {
             result.error = Some(derive_failure_reason(&result));
         }
-        if self.should_retry_with_inherited_model(task, &result) {
+        let time_left = self.retry_time_left(task, duration);
+        if time_left.is_some() && self.should_retry_with_inherited_model(task, &result) {
             agent_log(&format!(
                 "[DISPATCH] agent={} task_id={task_id} preferred model failed; retrying with inherited model",
                 task.agent_type
@@ -2270,6 +2311,7 @@ impl PoolInner {
             self.cleanup_retry_artifacts(task);
             self.state().queue.push_front(SubagentPoolTask {
                 use_inherited_model_fallback: true,
+                time_left_ms: time_left,
                 ..task.clone()
             });
             return true;

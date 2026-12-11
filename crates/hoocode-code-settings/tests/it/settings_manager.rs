@@ -723,6 +723,8 @@ fn subagent_limit_settings_read_as_numbers_and_are_unset_by_default() {
     assert_eq!(empty.subagent_queue_per_slot(), None);
     assert_eq!(empty.subagent_shell_timeout_seconds(), None);
     assert_eq!(empty.subagent_wait_timeout_seconds(), None);
+    assert_eq!(empty.subagent_token_limit(), None);
+    assert_eq!(empty.subagent_report_max_tokens(), None);
     assert_eq!(empty.max_output_tokens(), None);
 
     let set = SettingsManager::in_memory(
@@ -736,6 +738,8 @@ fn subagent_limit_settings_read_as_numbers_and_are_unset_by_default() {
             "subagentQueuePerSlot": 5,
             "subagentShellTimeoutSeconds": 900.5,
             "subagentWaitTimeoutSeconds": 60,
+            "subagentTokenLimit": 500000,
+            "subagentReportMaxTokens": 4000,
             "maxOutputTokens": 16000,
         })
         .as_object()
@@ -751,6 +755,8 @@ fn subagent_limit_settings_read_as_numbers_and_are_unset_by_default() {
     assert_eq!(set.subagent_queue_per_slot(), Some(5.0));
     assert_eq!(set.subagent_shell_timeout_seconds(), Some(900.5));
     assert_eq!(set.subagent_wait_timeout_seconds(), Some(60.0));
+    assert_eq!(set.subagent_token_limit(), Some(500_000.0));
+    assert_eq!(set.subagent_report_max_tokens(), Some(4_000.0));
     assert_eq!(set.max_output_tokens(), Some(16_000.0));
 
     let text = SettingsManager::in_memory(

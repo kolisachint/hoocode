@@ -271,7 +271,7 @@ fn produces_output_that_passes_output_verifier() {
     // JSON.stringify(result, null, 2)
     assert_eq!(
         text,
-        "{\n  \"summary\": \"all good\",\n  \"files_changed\": [],\n  \"confidence\": 0.9,\n  \"status\": \"complete\"\n}"
+        "{\n  \"summary\": \"all good\",\n  \"files_changed\": [],\n  \"confidence\": 0.9,\n  \"status\": \"complete\",\n  \"stop_reason\": \"done\"\n}"
     );
     assert!(OutputVerifier::new(cwd.path()).verify("task-1", None).valid);
 }
@@ -337,4 +337,89 @@ fn forest_returns_multiple_roots_and_preserves_sibling_order() {
         forest[0].children.iter().map(|c| c.id).collect::<Vec<_>>(),
         vec![3, 4]
     );
+}
+
+/// Every result names why it ended, so the parent (and the ledger) can tell a
+/// run that finished from one a limit cut short.
+#[test]
+fn each_result_names_its_stop_reason() {
+    let text = [assistant_text("Done: mapped the module.")];
+    let reason = |options: BuildSubagentResultOptions| {
+        build_subagent_result(&text, None, options).stop_reason
+    };
+    assert_eq!(reason(BuildSubagentResultOptions::default()), Some("done"));
+    let cases = [
+        (
+            BuildSubagentResultOptions {
+                reached_max_turns: true,
+                ..Default::default()
+            },
+            "turn_limit",
+        ),
+        (
+            BuildSubagentResultOptions {
+                reached_deadline: true,
+                ..Default::default()
+            },
+            "time_limit",
+        ),
+        (
+            BuildSubagentResultOptions {
+                reached_token_limit: true,
+                reached_deadline: true,
+                ..Default::default()
+            },
+            "token_limit",
+        ),
+        (
+            BuildSubagentResultOptions {
+                looping: true,
+                reached_token_limit: true,
+                ..Default::default()
+            },
+            "looping",
+        ),
+        (
+            BuildSubagentResultOptions {
+                stalled: true,
+                looping: true,
+                ..Default::default()
+            },
+            "stalled",
+        ),
+    ];
+    for (options, expected) in cases {
+        let result = build_subagent_result(&text, None, options);
+        assert_eq!(result.status, ResultStatus::Partial, "{expected}");
+        assert_eq!(result.stop_reason, Some(expected));
+        assert_eq!(result.to_json()["stop_reason"], expected);
+    }
+}
+
+/// A token-limit or looping stop with no final text names that reason.
+#[test]
+fn a_token_limit_or_loop_stop_without_text_names_it() {
+    let calls = [assistant_tool_call("Read", json!({"path": "a.rs"}))];
+    let token = build_subagent_result(
+        &calls,
+        None,
+        BuildSubagentResultOptions {
+            reached_token_limit: true,
+            ..Default::default()
+        },
+    );
+    assert!(token
+        .summary
+        .starts_with("No final text. Stop reason: token-limit;"));
+    let looping = build_subagent_result(
+        &calls,
+        None,
+        BuildSubagentResultOptions {
+            looping: true,
+            ..Default::default()
+        },
+    );
+    assert!(looping
+        .summary
+        .starts_with("No final text. Stop reason: looping;"));
 }
