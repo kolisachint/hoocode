@@ -742,6 +742,11 @@ impl SubagentPool {
         self.inner.select(agent_type, request.clone(), true)
     }
 
+    /// The most of a finished run's report, in tokens, handed back inline.
+    pub fn report_max_tokens(&self) -> u64 {
+        self.inner.limits.report_max_tokens
+    }
+
     /// Queue a task; it runs when a slot is free.
     /// The longest a run's budget can get under load (the resolved deadline
     /// plus the load headroom). `AgentOutput` derives its reconcile age from it.

@@ -175,7 +175,6 @@ fn write_subagent_result_persists_atomically_under_the_dispatch_dir() {
         status: hoocode_code_subagents::result::ResultStatus::Complete,
         usage: None,
         task_tree: None,
-        stop_reason: Some("done"),
     };
     write_subagent_result(dir.path(), "task-1", &result("first"));
     write_subagent_result(dir.path(), "task-1", &result("done"));

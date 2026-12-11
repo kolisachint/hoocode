@@ -271,7 +271,7 @@ fn produces_output_that_passes_output_verifier() {
     // JSON.stringify(result, null, 2)
     assert_eq!(
         text,
-        "{\n  \"summary\": \"all good\",\n  \"files_changed\": [],\n  \"confidence\": 0.9,\n  \"status\": \"complete\",\n  \"stop_reason\": \"done\"\n}"
+        "{\n  \"summary\": \"all good\",\n  \"files_changed\": [],\n  \"confidence\": 0.9,\n  \"status\": \"complete\"\n}"
     );
     assert!(OutputVerifier::new(cwd.path()).verify("task-1", None).valid);
 }
@@ -339,60 +339,25 @@ fn forest_returns_multiple_roots_and_preserves_sibling_order() {
     );
 }
 
-/// Every result names why it ended, so the parent (and the ledger) can tell a
-/// run that finished from one a limit cut short.
+/// A limit or a loop cuts the run short: the result is partial.
 #[test]
-fn each_result_names_its_stop_reason() {
+fn a_token_limit_or_loop_stop_is_partial() {
     let text = [assistant_text("Done: mapped the module.")];
-    let reason = |options: BuildSubagentResultOptions| {
-        build_subagent_result(&text, None, options).stop_reason
-    };
-    assert_eq!(reason(BuildSubagentResultOptions::default()), Some("done"));
-    let cases = [
-        (
-            BuildSubagentResultOptions {
-                reached_max_turns: true,
-                ..Default::default()
-            },
-            "turn_limit",
-        ),
-        (
-            BuildSubagentResultOptions {
-                reached_deadline: true,
-                ..Default::default()
-            },
-            "time_limit",
-        ),
-        (
-            BuildSubagentResultOptions {
-                reached_token_limit: true,
-                reached_deadline: true,
-                ..Default::default()
-            },
-            "token_limit",
-        ),
-        (
-            BuildSubagentResultOptions {
-                looping: true,
-                reached_token_limit: true,
-                ..Default::default()
-            },
-            "looping",
-        ),
-        (
-            BuildSubagentResultOptions {
-                stalled: true,
-                looping: true,
-                ..Default::default()
-            },
-            "stalled",
-        ),
-    ];
-    for (options, expected) in cases {
+    for options in [
+        BuildSubagentResultOptions {
+            reached_token_limit: true,
+            ..Default::default()
+        },
+        BuildSubagentResultOptions {
+            looping: true,
+            ..Default::default()
+        },
+    ] {
         let result = build_subagent_result(&text, None, options);
-        assert_eq!(result.status, ResultStatus::Partial, "{expected}");
-        assert_eq!(result.stop_reason, Some(expected));
-        assert_eq!(result.to_json()["stop_reason"], expected);
+        assert_eq!(result.status, ResultStatus::Partial);
+        assert_eq!(result.summary, "Done: mapped the module.");
+        // The file keeps the reference implementation's fields only.
+        assert!(result.to_json().get("stop_reason").is_none());
     }
 }
 

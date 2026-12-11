@@ -586,7 +586,8 @@ async fn task_tool_execute_paths() {
     assert_eq!(row.state, Some(TaskAgentState::Done));
     pool.dispose();
 
-    // Background: a compact notification; the body waits in the inbox.
+    // Background: the notification carries the whole report, so the run is
+    // collected; the report is also saved beside its result.
     let pool = install_pool(
         &cwd,
         mock_child(&cwd, "Mapped the module\nwith details", "complete", 0),
@@ -599,15 +600,26 @@ async fn task_tool_execute_paths() {
     .await
     .unwrap();
     assert!(
-        text(&r).starts_with(
-            "explore#1 (\"Map it\") finished ✓ — Mapped the module.\nRead the full result with AgentOutput(\"explore#1\")."
-        ),
+        text(&r).starts_with("explore#1 (\"Map it\") finished ✓ — Mapped the module.\n[model: "),
         "{}",
         text(&r)
     );
+    assert!(
+        text(&r).ends_with("\n\nMapped the module\nwith details"),
+        "{}",
+        text(&r)
+    );
+    assert!(!text(&r).contains("AgentOutput"), "{}", text(&r));
     assert_subset(&r.details, json!({"ok": true, "background": true}));
-    let (_, body) = subagent_inbox().collect("explore#1").unwrap();
-    assert_eq!(body, "Mapped the module\nwith details");
+    assert!(subagent_inbox().collect("explore#1").is_none());
+    let rec = subagent_inbox()
+        .list()
+        .into_iter()
+        .find(|r| r.label == "explore#1")
+        .unwrap();
+    assert_eq!(rec.lifecycle, TaskLifecycle::Collected);
+    let saved = std::fs::read_to_string(rec.report_path.unwrap()).unwrap();
+    assert_eq!(saved, "Mapped the module\nwith details");
     pool.dispose();
 
     // A failed foreground run is an error carrying the child's reason.

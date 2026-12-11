@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: subagent limits, handoff and reports (2026-12-11)
+- **Subagents stop sooner when stuck.** The time limit is 60 minutes (was 4 hours; `subagentDeadlineMinutes`), and a run is asked to wrap up at 80% of it. A new token limit (`subagentTokenLimit`, default twice the token budget) counts the tokens a run generates and stops it at the limit. A run that repeats the same call with the same result is told, then asked for its summary, then stopped. A model-fallback retry no longer restarts the clock.
+- **The main agent gets the whole report at once.** A background subagent's notification now carries its full report, so no `AgentOutput` call is needed. Reports over `subagentReportMaxTokens` (8000) are cut at a line break, and the full text is saved as `report.md` in the run's dispatch folder.
+- **Subagent reports render as Markdown** when you open an Agent or AgentOutput row (headings, lists, code and emphasis), capped at 400 rows.
+
 ## [1.0.0] - 2026-12-03
 
 ### Changed: first stable release
