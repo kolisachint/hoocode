@@ -217,16 +217,38 @@ fn agent_output_peek_keeps_every_wrapped_row_at_the_body_column() {
 }
 
 #[test]
-fn agent_output_peek_strips_markdown_from_the_summary() {
+fn agent_output_open_renders_the_report_as_markdown() {
     let _g = lock();
-    let lines = output_peek("# Findings\n- **Mapped** the `module`\nlast", 60);
+    let lines = output_peek("# Findings\n- **Mapped** the `module`\n\nlast", 60);
     let joined = lines.join("\n");
+    // The heading keeps its words, not its marks; the list keeps its bullet.
     assert!(joined.contains("    Findings"), "{lines:?}");
-    assert!(joined.contains("    Mapped the module"), "{lines:?}");
+    assert!(!joined.contains("# "), "{lines:?}");
+    assert!(joined.contains("    - Mapped the module"), "{lines:?}");
     assert!(!joined.contains("**"), "{lines:?}");
     assert!(!joined.contains('`'), "{lines:?}");
-    assert!(!joined.contains("# "), "{lines:?}");
-    assert!(!joined.contains("- "), "{lines:?}");
+    assert!(joined.contains("    last"), "{lines:?}");
+}
+
+#[test]
+fn agent_output_open_caps_a_long_report_with_a_pointer() {
+    let _g = lock();
+    let body: &'static str = Box::leak(
+        (1..=450)
+            .map(|n| format!("row {n}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into_boxed_str(),
+    );
+    let lines = output_peek(body, 60);
+    let joined = lines.join("\n");
+    assert!(joined.contains("row 400"), "{lines:?}");
+    assert!(!joined.contains("row 401"), "{lines:?}");
+    assert!(
+        joined.contains("50 more"),
+        "{:?}",
+        &lines[lines.len() - 3..]
+    );
 }
 
 #[test]
