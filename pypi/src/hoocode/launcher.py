@@ -6,6 +6,8 @@ checks its sha256 against the release SHA256SUMS, extracts the binary into
 a user cache dir, and execs it. Later runs reuse the cached binary.
 
 Refresh the cache with `hoocode --hoocode-update ...` or `HOOCODE_UPDATE=1`.
+The binary is started with `HOOCODE_LAUNCHER_PYTHON` set to this interpreter,
+so `hoocode update` upgrades the environment it was installed into.
 Override the cache location with `HOOCODE_CACHE_DIR`.
 """
 
@@ -124,6 +126,9 @@ def main(argv: list | None = None) -> None:
     if os.environ.get("HOOCODE_UPDATE"):
         force = True
     binary = ensure_binary(package_version(), current_target(), force)
+    # `hoocode update` reinstalls through this same Python (or its pipx / uv
+    # tool env), not whichever `pip` comes first on PATH.
+    os.environ["HOOCODE_LAUNCHER_PYTHON"] = sys.executable
     try:
         os.execv(binary, [binary, *args])
     except OSError as error:

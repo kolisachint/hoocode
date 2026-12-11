@@ -101,7 +101,7 @@ Settings key `scopedModels` in `~/.hoocode/settings.json` (or the project file).
 | Feature | Rule | Setting or switch |
 |---|---|---|
 | Version check | Once a day. Never in print, json or rpc. Asks npm for `@kolisachint/hoocode`. State in `~/.hoocode/version-check.json`. Never replaces the binary by itself; `hoocode update` and `/update` install on request. | `checkForUpdates` (default true), `HOOCODE_OFFLINE=1`, `--offline` |
-| Update command | `hoocode update` and `/update` install it (`--check` only reports). Curl and direct installs swap the checked release archive over the binary; inside `node_modules` it is npm or bun; the pip cache goes through pip. | none |
+| Update command | `hoocode update` and `/update` install it (`--check` only reports). Curl and direct installs swap the checked release archive over the real binary (links resolved, so a run through `hoo` on macOS updates `hoocode`; the new binary must report the new version before the swap; Windows moves the running file aside first); inside `node_modules` it is npm or bun, under the package that was installed (`hoocode` or `@kolisachint/hoocode`); the pip cache goes through the launcher's own Python, or `pipx upgrade` / `uv tool upgrade` for those envs. Package managers run with stdin closed and stop after 10 minutes. | none |
 | Completion chime | One terminal bell for a turn over 10 s, not on abort. Right away for an `AskUserQuestion` question. Not for MCP elicitation. | `terminal.chimeOnTurnComplete` (default **false**) |
 | Install telemetry | Sends nothing. The key is accepted and kept. | `enableInstallTelemetry` (default true) |
 | OpenRouter attribution | Env switch. | `HOOCODE_TELEMETRY` |
