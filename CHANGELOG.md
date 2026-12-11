@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: `/update` and `hoocode update` (2026-12-11)
+- **macOS: an update started as `hoo` now updates `hoocode`.** macOS names the link a binary was started through, so the update replaced the `hoo` link with a copy and left `hoocode` on the old release. The update now resolves links first, and a curl install's `hoo` copy left by an earlier update is linked back to `hoocode`.
+- **pipx, uv and scoped npm installs update the right package.** The pip launcher passes its Python to the binary, so the update runs `pipx upgrade`, `uv tool upgrade` or that Python's pip; `@kolisachint/hoocode` installs update under that name.
+- **`/update` restarts into the new version.** Once the release is installed and checked to start, the session restarts into it with the same flags and the same session, as soon as nothing is running (no turn, `!` command, background job or subagent, and nothing typed in the editor). Until then it says what it waits for. The update outcome now shows in the chat; before, only "Updating hoocode…" appeared. The startup check still only tells you a new version is out. `hoocode update` from the shell is unchanged: it installs and asks you to restart.
+- **Safer swap.** The new binary is written under a per-process name, flushed to disk, and must report the new version before it replaces the old one. Package managers run with stdin closed (they can no longer read keys meant for the session) and stop after 10 minutes. A release whose files are still uploading says so, instead of "are you online?".
+
+### Changed: subagent limits, handoff and reports (2026-12-11)
+- **Subagents stop sooner when stuck.** The time limit is 60 minutes (was 4 hours; `subagentDeadlineMinutes`), and a run is asked to wrap up at 80% of it. A new token limit (`subagentTokenLimit`, default twice the token budget) counts the tokens a run generates and stops it at the limit. A run that repeats the same call with the same result is told, then asked for its summary, then stopped. A model-fallback retry no longer restarts the clock.
+- **The main agent gets the whole report at once.** A background subagent's notification now carries its full report, so no `AgentOutput` call is needed. Reports over `subagentReportMaxTokens` (8000) are cut at a line break, and the full text is saved as `report.md` in the run's dispatch folder.
+- **Subagent reports render as Markdown** when you open an Agent or AgentOutput row (headings, lists, code and emphasis), capped at 400 rows.
+
 ## [1.0.0] - 2026-12-03
 
 ### Changed: first stable release

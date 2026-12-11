@@ -720,11 +720,11 @@ async fn passes_a_default_max_turns_cap_and_a_persisted_session() {
 /// lost. Four of the ten recorded runs died that way holding 4-11 turns each.
 #[tokio::test]
 async fn passes_the_deadline_so_the_child_can_wrap_up() {
-    let four_hours_ms = 4 * 60 * 60 * 1000;
+    let one_hour_ms = 60 * 60 * 1000;
     for (agent, expected_ms) in [
-        ("code-review", four_hours_ms),
-        ("general-purpose", four_hours_ms),
-        ("explore", four_hours_ms),
+        ("code-review", one_hour_ms),
+        ("general-purpose", one_hour_ms),
+        ("explore", one_hour_ms),
     ] {
         let dir = setup();
         let p = pool(argv_recorder(dir.path()), 1, dir.path());
@@ -740,11 +740,32 @@ async fn passes_the_deadline_so_the_child_can_wrap_up() {
         );
         // The base is sent, never the load-scaled budget: under load the parent
         // widens its kill, so the child's wrap-up lands first either way.
+        let deadline = argv.iter().position(|a| a == "--deadline-ms").unwrap() + 1;
         assert!(
             !argv
                 .iter()
-                .any(|a| a.parse::<u64>().is_ok_and(|v| v > expected_ms)),
+                .enumerate()
+                .any(|(i, a)| i == deadline && a.parse::<u64>().is_ok_and(|v| v > expected_ms)),
             "deadline must not exceed the lifeguard's base for {agent}"
+        );
+        p.dispose();
+    }
+}
+
+#[tokio::test]
+async fn passes_a_token_limit_of_twice_the_budget() {
+    for (agent, expected) in [("explore", 300_000u64), ("general-purpose", 600_000)] {
+        let dir = setup();
+        let p = pool(argv_recorder(dir.path()), 1, dir.path());
+        let id = format!("tokens-{agent}");
+        write_valid_result(dir.path(), &id);
+        p.spawn(task(&id, agent, "scan")).unwrap();
+        p.wait_for(&id).await.unwrap();
+        let argv = read_argv(dir.path());
+        assert_eq!(
+            arg_after(&argv, "--token-limit"),
+            Some(expected.to_string()),
+            "agent {agent}"
         );
         p.dispose();
     }

@@ -1036,6 +1036,19 @@ impl SettingsManager {
         finite(self.get("subagentWaitTimeoutSeconds"))
     }
 
+    /// `subagentTokenLimit`: the generated tokens (output plus cache writes)
+    /// a subagent may use before it is asked to wrap up (80%) and stopped
+    /// (100%).
+    pub fn subagent_token_limit(&self) -> Option<f64> {
+        finite(self.get("subagentTokenLimit"))
+    }
+
+    /// `subagentReportMaxTokens`: how much of a subagent's report the main
+    /// agent receives inline; the rest is saved to a file it can read.
+    pub fn subagent_report_max_tokens(&self) -> Option<f64> {
+        finite(self.get("subagentReportMaxTokens"))
+    }
+
     /// `maxOutputTokens`: the per-request output token cap a provider uses when
     /// the request names none (still limited by the model's own maximum). The
     /// CLI passes it to the providers through `HOOCODE_MAX_OUTPUT_TOKENS`.

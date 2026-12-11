@@ -32,6 +32,23 @@ pub const BUN_UPDATE_COMMAND: &str = "bun add -g hoocode@latest";
 /// the user cache dir on first run (`pypi/src/hoocode/launcher.py`), so the
 /// binary is refreshed through pip.
 pub const PIP_UPDATE_COMMAND: &str = "pip install -U hoocode";
+/// The scoped package (`@kolisachint/hoocode`) ships the same bins, so it is
+/// updated under its own name: `npm install -g hoocode@latest` beside it fails
+/// on the bins both own.
+pub const NPM_SCOPED_UPDATE_COMMAND: &str = "npm install -g @kolisachint/hoocode@latest";
+pub const BUN_SCOPED_UPDATE_COMMAND: &str = "bun add -g @kolisachint/hoocode@latest";
+/// `pipx install hoocode` keeps hoocode in its own venv, which `pip install -U`
+/// never reaches.
+pub const PIPX_UPDATE_COMMAND: &str = "pipx upgrade hoocode";
+pub const UV_TOOL_UPDATE_COMMAND: &str = "uv tool upgrade hoocode";
+/// The pip launcher sets this to its `sys.executable` before it runs the
+/// binary, so an update reinstalls into the same Python (`launcher.py`).
+pub const LAUNCHER_PYTHON_ENV: &str = "HOOCODE_LAUNCHER_PYTHON";
+/// A package manager that has not finished by then is stopped, so `/update`
+/// never waits forever on a hung network or a prompt.
+const PACKAGE_MANAGER_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// `--version` of a downloaded binary answers at once; anything slower is broken.
+const VERSION_CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 /// Release archives live under the tag: `v{version}/hoocode-{target}.tar.gz`
 /// next to a `SHA256SUMS` file.
 pub const GITHUB_RELEASE_BASE_URL: &str =
@@ -274,8 +291,101 @@ pub fn current_install_method() -> Option<InstallMethod> {
 }
 
 /// The update command for the running binary, if its install method has one.
+/// It names the package that was installed (scoped or not) and the Python tool
+/// that installed it (pip, pipx or uv), so the notice shows a command that works.
 pub fn current_update_command() -> Option<&'static str> {
-    current_install_method().and_then(update_command)
+    let method = current_install_method()?;
+    let exe = running_exe_path()?;
+    update_command_in(method, &manager_context(&exe))
+}
+
+/// What a package manager install looks like beyond its method.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ManagerContext {
+    /// `@kolisachint/hoocode` was installed, not `hoocode`.
+    pub npm_scoped: bool,
+    /// The Python the pip launcher runs under ([`LAUNCHER_PYTHON_ENV`]).
+    pub python: Option<PathBuf>,
+}
+
+/// Which tool owns the Python the pip launcher runs under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PythonTool {
+    /// A pipx venv (`.../pipx/venvs/hoocode/bin/python`).
+    Pipx,
+    /// A uv tool env (`.../uv/tools/hoocode/bin/python`).
+    UvTool,
+    /// Any other Python: pip through that interpreter.
+    Pip,
+}
+
+/// [`PythonTool`] from the interpreter path, as the launcher reported it (not
+/// resolved: a venv's `python` links to the base interpreter).
+pub(crate) fn python_tool(python: &Path) -> PythonTool {
+    let parts: Vec<&str> = python.iter().filter_map(|part| part.to_str()).collect();
+    let has_pair = |first: &str, second: &str| {
+        parts
+            .windows(2)
+            .any(|pair| pair[0] == first && pair[1] == second)
+    };
+    if parts.contains(&"pipx") && parts.contains(&"venvs") {
+        PythonTool::Pipx
+    } else if has_pair("uv", "tools") {
+        PythonTool::UvTool
+    } else {
+        PythonTool::Pip
+    }
+}
+
+/// The context of the running binary at `exe`: which npm package holds it and
+/// which Python started it.
+pub(crate) fn manager_context(exe: &Path) -> ManagerContext {
+    let real = real_binary_path(exe);
+    ManagerContext {
+        npm_scoped: npm_package_is_scoped(&real, &|path| path.exists()),
+        // Only an absolute path to a file: the value picks the program the
+        // update runs.
+        python: std::env::var_os(LAUNCHER_PYTHON_ENV)
+            .map(PathBuf::from)
+            .filter(|python| python.is_absolute() && python.is_file()),
+    }
+}
+
+/// Whether the npm or bun install at `exe` is the scoped `@kolisachint/hoocode`.
+/// npm nests the platform package under the package that was installed
+/// (`node_modules/@kolisachint/hoocode/node_modules/...`); bun hoists it, so
+/// then the package beside it in the same `node_modules` tells.
+pub(crate) fn npm_package_is_scoped(exe: &Path, exists: &dyn Fn(&Path) -> bool) -> bool {
+    let parts: Vec<&std::ffi::OsStr> = exe.iter().collect();
+    let Some(first) = parts.iter().position(|part| *part == "node_modules") else {
+        return false;
+    };
+    match (parts.get(first + 1), parts.get(first + 2)) {
+        (Some(scope), Some(name)) if *scope == "@kolisachint" && *name == "hoocode" => true,
+        (Some(name), _) if *name == "hoocode" => false,
+        _ => {
+            let root: PathBuf = parts[..=first].iter().collect();
+            exists(&root.join("@kolisachint/hoocode/package.json"))
+                && !exists(&root.join("hoocode/package.json"))
+        }
+    }
+}
+
+/// The update command to show for an install, in its context.
+pub(crate) fn update_command_in(
+    method: InstallMethod,
+    context: &ManagerContext,
+) -> Option<&'static str> {
+    match method {
+        InstallMethod::Npm if context.npm_scoped => Some(NPM_SCOPED_UPDATE_COMMAND),
+        InstallMethod::Bun if context.npm_scoped => Some(BUN_SCOPED_UPDATE_COMMAND),
+        InstallMethod::Pip => match context.python.as_deref().map(python_tool) {
+            Some(PythonTool::Pipx) => Some(PIPX_UPDATE_COMMAND),
+            Some(PythonTool::UvTool) => Some(UV_TOOL_UPDATE_COMMAND),
+            Some(PythonTool::Pip) | None => Some(PIP_UPDATE_COMMAND),
+        },
+        _ => update_command(method),
+    }
 }
 
 /// A newer release than the running one.
@@ -349,31 +459,118 @@ pub(crate) fn plan_update(
     }
 }
 
-/// `(programs, args)` to reinstall through an install method's package manager.
-/// Pip tries `pip` then `pip3`: the same installer under either name.
-pub(crate) fn package_manager_command(
+/// The command lines that reinstall through an install method's package
+/// manager, tried in order while a program is missing. Pip without a known
+/// Python tries `pip` then `pip3`: the same installer under either name. With
+/// the launcher's Python, pip runs through that interpreter, so the update
+/// lands in the environment hoocode runs from; pipx and uv tool envs are
+/// upgraded by their own tool. Empty when the method has no package manager.
+pub(crate) fn package_manager_commands(
     method: InstallMethod,
-) -> Option<(&'static [&'static str], &'static [&'static str])> {
+    context: &ManagerContext,
+) -> Vec<Vec<String>> {
+    let line = |words: &[&str]| -> Vec<String> { words.iter().map(|w| w.to_string()).collect() };
+    let package = if context.npm_scoped {
+        "@kolisachint/hoocode@latest"
+    } else {
+        "hoocode@latest"
+    };
     match method {
-        InstallMethod::Npm => Some((&["npm"], &["install", "-g", "hoocode@latest"])),
-        InstallMethod::Bun => Some((&["bun"], &["add", "-g", "hoocode@latest"])),
-        InstallMethod::Pip => Some((&["pip", "pip3"], &["install", "-U", "hoocode"])),
-        InstallMethod::Curl | InstallMethod::Other => None,
+        // npm is `npm.cmd` on Windows, which `Command` does not find by bare name.
+        InstallMethod::Npm => vec![line(&[npm_program(), "install", "-g", package])],
+        InstallMethod::Bun => vec![line(&["bun", "add", "-g", package])],
+        InstallMethod::Pip => match context.python.as_deref() {
+            Some(python) => match python_tool(python) {
+                PythonTool::Pipx => vec![line(&["pipx", "upgrade", "hoocode"])],
+                PythonTool::UvTool => vec![line(&["uv", "tool", "upgrade", "hoocode"])],
+                PythonTool::Pip => {
+                    let mut words = vec![python.display().to_string()];
+                    words.extend(line(&["-m", "pip", "install", "-U", "hoocode"]));
+                    vec![words]
+                }
+            },
+            None => vec![
+                line(&["pip", "install", "-U", "hoocode"]),
+                line(&["pip3", "install", "-U", "hoocode"]),
+            ],
+        },
+        InstallMethod::Curl | InstallMethod::Other => Vec::new(),
     }
 }
 
-/// One GET body, or `None`. `DOWNLOAD_TIMEOUT` covers a whole archive, not
-/// just the first byte.
-async fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
+/// `npm`, or `npm.cmd` on Windows.
+fn npm_program() -> &'static str {
+    if cfg!(windows) {
+        "npm.cmd"
+    } else {
+        "npm"
+    }
+}
+
+/// A plain-words hint for a package manager failure the user can fix.
+pub(crate) fn package_manager_hint(output: &str) -> Option<&'static str> {
+    if output.contains("externally-managed-environment") {
+        Some(
+            "This Python refuses pip installs (it is managed by the system or Homebrew). \
+             Install hoocode with pipx instead: pipx install hoocode",
+        )
+    } else if output.contains("EACCES") {
+        Some(
+            "npm's global folder is not writable by you. \
+             Run the update command yourself with the rights that folder needs.",
+        )
+    } else {
+        None
+    }
+}
+
+/// Why a download failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FetchError {
+    /// The server answered with this HTTP status.
+    Status(u16),
+    /// No answer: offline, DNS, TLS or the timeout.
+    Network,
+}
+
+/// One GET body. `DOWNLOAD_TIMEOUT` covers a whole archive, not just the
+/// first byte.
+async fn fetch_bytes(url: &str) -> Result<Vec<u8>, FetchError> {
     let client = hoocode_ai_util::tls::http_client_builder()
         .timeout(DOWNLOAD_TIMEOUT)
         .build()
-        .ok()?;
-    let response = client.get(url).send().await.ok()?;
+        .map_err(|_| FetchError::Network)?;
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|_| FetchError::Network)?;
     if !response.status().is_success() {
-        return None;
+        return Err(FetchError::Status(response.status().as_u16()));
     }
-    response.bytes().await.ok().map(|body| body.to_vec())
+    response
+        .bytes()
+        .await
+        .map(|body| body.to_vec())
+        .map_err(|_| FetchError::Network)
+}
+
+/// [`fetch_bytes`] driven to completion, with a failure in plain words. A 404
+/// right after a release means its files are still being uploaded: the npm
+/// registry can name a version a few minutes before GitHub serves its archives.
+fn download(url: &str, what: &str, version: &str) -> Result<Vec<u8>, String> {
+    match block_on_fetch(async { Some(fetch_bytes(url).await) }) {
+        Some(Ok(bytes)) => Ok(bytes),
+        Some(Err(FetchError::Status(404))) => Err(format!(
+            "the v{version} release has no {what} yet: its files may still be uploading. Try again in a few minutes."
+        )),
+        Some(Err(FetchError::Status(code))) => {
+            Err(format!("could not download {what}: the server answered {code}."))
+        }
+        Some(Err(FetchError::Network)) | None => {
+            Err(format!("could not download {what}: are you online?"))
+        }
+    }
 }
 
 /// Drive an async fetch to completion. The CLI has no runtime, and `/update`
@@ -448,47 +645,61 @@ pub fn extract_binary_from_archive(archive: &[u8], target: &str) -> Result<Vec<u
     Err(format!("the archive did not contain {member}."))
 }
 
+/// The real file behind an executable path: the Linux ` (deleted)` marker
+/// dropped and symlinks resolved. macOS reports the path the binary was
+/// started by, so a run through the `hoo` link names the link: replacing that
+/// path would swap the link for a copy and leave `hoocode` on the old release.
+/// A path that cannot be resolved is used as it is.
+pub(crate) fn real_binary_path(exe: &Path) -> PathBuf {
+    let cleaned = strip_deleted_suffix(exe);
+    std::fs::canonicalize(&cleaned).unwrap_or(cleaned)
+}
+
 /// Atomically swap the running binary for `new_bytes`: write beside it, check
-/// the copy starts (`install.sh` runs it before replacing anything), then
-/// rename over the old binary. A hoocode already running from that path keeps
-/// working; this process still runs the old code until it restarts.
-pub fn replace_current_binary(new_bytes: &[u8]) -> Result<PathBuf, String> {
+/// the copy starts and reports `version` (`install.sh` runs it before
+/// replacing anything), then rename over the old binary. A hoocode already
+/// running from that path keeps working; this process still runs the old code
+/// until it restarts.
+pub fn replace_current_binary(new_bytes: &[u8], version: &str) -> Result<PathBuf, String> {
     let exe = running_exe_path().ok_or_else(|| "could not find the running binary.".to_string())?;
-    replace_binary_at(&exe, new_bytes)
+    replace_binary_at(&exe, new_bytes, Some(version))
 }
 
 /// [`replace_current_binary`] for an explicit path, so tests cover it without
-/// touching the test runner's own binary.
-pub(crate) fn replace_binary_at(exe: &Path, new_bytes: &[u8]) -> Result<PathBuf, String> {
-    // Defensive: callers may pass `std::env::current_exe()` directly, which
-    // carries the ` (deleted)` marker when the binary was replaced under a
-    // running process. Without this, the rename below creates a sibling file
-    // literally named `hoocode (deleted)` and the real binary never updates.
-    let cleaned = strip_deleted_suffix(exe);
-    let exe = cleaned.as_path();
+/// touching the test runner's own binary. `version`, when given, must appear
+/// in the new binary's `--version` output.
+pub(crate) fn replace_binary_at(
+    exe: &Path,
+    new_bytes: &[u8],
+    version: Option<&str>,
+) -> Result<PathBuf, String> {
+    // Resolve to the real file. `current_exe()` can carry the Linux
+    // ` (deleted)` marker (the binary was replaced under a running process) or,
+    // on macOS, name the `hoo` link it was started through.
+    let exe = real_binary_path(exe);
     let dir = exe
         .parent()
         .ok_or_else(|| "could not find the install directory.".to_string())?;
-    let tmp = dir.join(".hoocode.new");
-    std::fs::write(&tmp, new_bytes)
-        .map_err(|error| format!("could not write the new binary: {error}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
-            .map_err(|error| format!("could not make the new binary executable: {error}"))?;
-    }
-    let runs = std::process::Command::new(&tmp)
-        .arg("--version")
-        .output()
-        .map(|output| output.status.success())
-        .unwrap_or(false);
-    if !runs {
+    // A name of our own per process: two updates at once (two sessions, or a
+    // session and `install.sh`) never write into each other's file.
+    let tmp = dir.join(format!(
+        ".hoocode.new.{}{}",
+        std::process::id(),
+        std::env::consts::EXE_SUFFIX
+    ));
+    if let Err(error) = write_new_binary(&tmp, new_bytes) {
         let _ = std::fs::remove_file(&tmp);
-        return Err("the downloaded binary does not run on this machine.".to_string());
+        return Err(write_error(dir, &error));
     }
-    std::fs::rename(&tmp, exe)
-        .map_err(|error| format!("could not replace {}: {error}", exe.display()))?;
+    if let Err(error) = check_new_binary(&tmp, version) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
+    if let Err(error) = swap_into_place(&tmp, &exe, cfg!(windows)) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("could not replace {}: {error}", exe.display()));
+    }
+    sync_dir(dir);
     // Clean up after earlier buggy updates that wrote a sibling file literally
     // named `hoocode (deleted)` (see `running_exe_path`). It is never executed
     // (the `hoo`/`hoocode` links point at the real binary), so removing it
@@ -496,32 +707,273 @@ pub(crate) fn replace_binary_at(exe: &Path, new_bytes: &[u8]) -> Result<PathBuf,
     let mut stale_name = exe.as_os_str().to_owned();
     stale_name.push(" (deleted)");
     let _ = std::fs::remove_file(PathBuf::from(stale_name));
-    Ok(exe.to_path_buf())
+    Ok(exe)
+}
+
+/// Write the new binary in full and flush it to disk before it is renamed
+/// into place, so a crash or power loss never leaves a short file as `hoocode`.
+fn write_new_binary(tmp: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    // A leftover from a crashed run of this same process id.
+    let _ = std::fs::remove_file(tmp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o755);
+    }
+    let mut file = options.open(tmp)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    #[cfg(unix)]
+    {
+        // `mode` above is filtered by the umask.
+        use std::os::unix::fs::PermissionsExt as _;
+        file.set_permissions(std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}
+
+/// The failure to write beside the binary, in plain words.
+fn write_error(dir: &Path, error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        format!(
+            "{} is not writable by you, so hoocode cannot replace itself there. \
+             Run `sudo hoocode update` if you installed it there as an administrator.",
+            dir.display()
+        )
+    } else {
+        format!("could not write the new binary: {error}")
+    }
+}
+
+/// Run the new binary's `--version` before anything is replaced: it must start
+/// and, when `version` is given, report that version.
+fn check_new_binary(tmp: &Path, version: Option<&str>) -> Result<(), String> {
+    let run = run_captured(
+        &tmp.as_os_str().to_owned(),
+        &[std::ffi::OsString::from("--version")],
+        VERSION_CHECK_TIMEOUT,
+    );
+    let output = match run {
+        Ok(output) if output.success => output,
+        _ => return Err("the downloaded binary does not run on this machine.".to_string()),
+    };
+    if let Some(want) = version {
+        // `--version` prints the bare version, on stdout or stderr.
+        let text = format!(
+            "{} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let want = want.trim().trim_start_matches('v');
+        if !text
+            .split_whitespace()
+            .any(|word| word.trim_start_matches('v') == want)
+        {
+            return Err(format!(
+                "the downloaded binary reports {:?}, not {want}. Refusing to install.",
+                text.trim()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Rename `tmp` over `exe`. A running binary cannot be overwritten on Windows
+/// but can be renamed, so there (`move_aside`) the old file moves to
+/// `<exe>.old` first and comes back if the new one cannot take its place; the
+/// `.old` file goes on the next update. Elsewhere one rename is atomic.
+pub(crate) fn swap_into_place(tmp: &Path, exe: &Path, move_aside: bool) -> std::io::Result<()> {
+    if !move_aside {
+        return std::fs::rename(tmp, exe);
+    }
+    let mut aside = exe.as_os_str().to_owned();
+    aside.push(".old");
+    let aside = PathBuf::from(aside);
+    let _ = std::fs::remove_file(&aside);
+    let moved = exe.exists();
+    if moved {
+        std::fs::rename(exe, &aside)?;
+    }
+    if let Err(error) = std::fs::rename(tmp, exe) {
+        if moved {
+            let _ = std::fs::rename(&aside, exe);
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// Flush the directory entry of a rename, where the platform allows it.
+fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    if let Ok(dir) = std::fs::File::open(dir) {
+        let _ = dir.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
+/// Point the `hoo` alias beside a curl install's `hoocode` back at it. An
+/// earlier macOS update started through `hoo` replaced that link with a copy
+/// of the binary, which then stayed on its release while `hoocode` moved on.
+/// `install.sh` links `hoo` the same way (`ln -sf hoocode hoo`). Only a
+/// regular file is replaced; a link, or no `hoo` at all, is left as it is.
+#[cfg(unix)]
+pub(crate) fn relink_alias(exe: &Path) -> bool {
+    let (Some(dir), Some(name)) = (exe.parent(), exe.file_name()) else {
+        return false;
+    };
+    if name != "hoocode" {
+        return false;
+    }
+    let alias = dir.join("hoo");
+    let is_file = std::fs::symlink_metadata(&alias)
+        .map(|meta| meta.file_type().is_file())
+        .unwrap_or(false);
+    if !is_file {
+        return false;
+    }
+    let tmp = dir.join(format!(".hoo.new.{}", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    if std::os::unix::fs::symlink("hoocode", &tmp).is_err() {
+        return false;
+    }
+    if std::fs::rename(&tmp, &alias).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    true
+}
+
+/// A finished child process.
+pub(crate) struct Captured {
+    pub success: bool,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// Run `program` with `args`, its output captured and stdin closed, so it can
+/// never read keys meant for the TUI or wait on a prompt. A run past `timeout`
+/// is killed and reads as `TimedOut`. The output pipes are drained on their
+/// own threads so a chatty child never blocks on a full pipe.
+pub(crate) fn run_captured(
+    program: &std::ffi::OsString,
+    args: &[std::ffi::OsString],
+    timeout: Duration,
+) -> std::io::Result<Captured> {
+    use std::process::Stdio;
+    let mut child = std::process::Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let drain = |pipe: Option<Box<dyn Read + Send>>, name: &str| {
+        hoocode_runtime::spawn_named_thread(name, move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = drain(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        "hoocode-update-out",
+    )?;
+    let stderr = drain(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        "hoocode-update-err",
+    )?;
+    let deadline = std::time::Instant::now() + timeout;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            // The drain threads end once every holder of the pipes exits; a
+            // grandchild may hold them longer, so they are not waited for.
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("stopped after {} seconds", timeout.as_secs()),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    Ok(Captured {
+        success: status.success(),
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
 }
 
 /// Reinstall through the package manager that installed hoocode. `Ok` is the
 /// tail of its output; the new binary runs on restart.
 pub fn run_package_manager_update(method: InstallMethod) -> Result<String, String> {
-    let Some((programs, args)) = package_manager_command(method) else {
+    let context = running_exe_path()
+        .map(|exe| manager_context(&exe))
+        .unwrap_or_default();
+    run_package_manager_in(method, &context)
+}
+
+/// [`run_package_manager_update`] in an explicit context.
+pub(crate) fn run_package_manager_in(
+    method: InstallMethod,
+    context: &ManagerContext,
+) -> Result<String, String> {
+    let commands = package_manager_commands(method, context);
+    if commands.is_empty() {
         return Err("this install has no package manager to update through.".to_string());
-    };
+    }
     let mut missing = String::new();
-    for program in programs {
-        match std::process::Command::new(program).args(args).output() {
+    for words in &commands {
+        let Some((program, args)) = words.split_first() else {
+            continue;
+        };
+        let args: Vec<std::ffi::OsString> = args.iter().map(Into::into).collect();
+        match run_captured(&program.into(), &args, PACKAGE_MANAGER_TIMEOUT) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 missing = format!("{program}: {error}");
                 continue;
             }
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                return Err(format!(
+                    "`{}` did not finish ({error}). Run it yourself to see what it waits on.",
+                    words.join(" ")
+                ))
+            }
             Err(error) => return Err(format!("could not start {program}: {error}")),
             Ok(output) => {
                 let tail = command_output_tail(&output.stdout, &output.stderr);
-                if output.status.success() {
+                if output.success {
                     return Ok(tail);
                 }
-                return Err(format!("{program} failed:\n{tail}"));
+                let whole = format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                let hint = package_manager_hint(&whole)
+                    .map(|hint| format!("\n{hint}"))
+                    .unwrap_or_default();
+                return Err(format!("{program} failed:\n{tail}{hint}"));
             }
         }
     }
+    let programs: Vec<&str> = commands
+        .iter()
+        .filter_map(|words| words.first().map(String::as_str))
+        .collect();
     Err(format!(
         "could not start {}: {missing}",
         programs.join(" or ")
@@ -550,18 +1002,15 @@ fn command_output_tail(stdout: &[u8], stderr: &[u8]) -> String {
 /// Download `version`'s archive for `target`, check it against the release's
 /// `SHA256SUMS`, and swap it over the running binary. Returns the path
 /// installed to.
-fn replace_with_release(version: &str, target: &str) -> Result<String, String> {
+fn replace_with_release(version: &str, target: &str) -> Result<PathBuf, String> {
     let asset = release_asset_name(target);
-    let archive = block_on_fetch(fetch_bytes(&release_asset_url(version, target)))
-        .ok_or_else(|| format!("could not download {asset}: are you online?"))?;
-    let sums = block_on_fetch(fetch_bytes(&release_sums_url(version)))
-        .ok_or_else(|| format!("could not download the v{version} SHA256SUMS: are you online?"))?;
+    let archive = download(&release_asset_url(version, target), &asset, version)?;
+    let sums = download(&release_sums_url(version), "SHA256SUMS", version)?;
     let sums = String::from_utf8(sums)
         .map_err(|_| "the release SHA256SUMS is not valid text.".to_string())?;
     verify_sha256(&archive, &sums, &asset)?;
     let bytes = extract_binary_from_archive(&archive, target)?;
-    let path = replace_current_binary(&bytes)?;
-    Ok(path.display().to_string())
+    replace_current_binary(&bytes, version)
 }
 
 /// Remember `latest` in `version-check.json` without moving the check clock.
@@ -576,11 +1025,25 @@ fn record_latest_seen(latest: &str) {
     );
 }
 
-/// Check for a newer release and install it. `Ok` is what to print (an
-/// already-up-to-date line, or what changed and that a restart picks it up);
-/// `Err` is the failure. Blocks on the network and, for npm/bun/pip installs,
-/// on the package manager: the TUI runs this on a worker thread.
-pub fn perform_update() -> Result<String, String> {
+/// What an update did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateOutcome {
+    /// Nothing was installed: the message to show (up to date, or what
+    /// `--check` found).
+    Message(String),
+    /// A newer release is installed. `restart` is the program that runs it,
+    /// already checked to start and report `version`; `None` when no such
+    /// program was found (the user restarts by hand).
+    Installed {
+        report: String,
+        version: String,
+        restart: Option<PathBuf>,
+    },
+}
+
+/// Check for a newer release and install it: the download, or the package
+/// manager that installed hoocode. `Err` is why it failed.
+pub fn install_update() -> Result<UpdateOutcome, String> {
     if hoocode_code_paths::is_offline_mode() {
         return Err("offline mode is on (HOOCODE_OFFLINE=1): unset it to update.".to_string());
     }
@@ -589,7 +1052,9 @@ pub fn perform_update() -> Result<String, String> {
         .ok_or_else(|| "could not check for updates: are you online?".to_string())?;
     let method = current_install_method().unwrap_or(InstallMethod::Other);
     match plan_update(&running, &latest, method, current_target()) {
-        UpdatePlan::UpToDate => Ok(format!("hoocode is up to date ({running}).")),
+        UpdatePlan::UpToDate => Ok(UpdateOutcome::Message(format!(
+            "hoocode is up to date ({running})."
+        ))),
         UpdatePlan::Manual => Err(format!(
             "hoocode {latest} is available (you have {running}), but there is no prebuilt binary for this platform yet."
         )),
@@ -601,16 +1066,144 @@ pub fn perform_update() -> Result<String, String> {
             } else {
                 format!("Updated hoocode {running} → {latest}:\n{tail}")
             };
-            Ok(format!("{report}\nRestart hoocode to run the new binary."))
+            Ok(UpdateOutcome::Installed {
+                report,
+                restart: launcher_reporting(&latest),
+                version: latest,
+            })
         }
         UpdatePlan::ReplaceBinary { target } => {
-            let detail = replace_with_release(&latest, target)?;
+            let path = replace_with_release(&latest, target)?;
+            #[cfg(unix)]
+            if method == InstallMethod::Curl {
+                relink_alias(&path);
+            }
             record_latest_seen(&latest);
-            Ok(format!(
-                "Updated hoocode {running} → {latest} ({detail}).\nRestart hoocode to run the new binary."
-            ))
+            Ok(UpdateOutcome::Installed {
+                report: format!("Updated hoocode {running} → {latest} ({}).", path.display()),
+                // `replace_binary_at` already ran it and read its version.
+                restart: cfg!(unix).then_some(path),
+                version: latest,
+            })
         }
     }
+}
+
+/// `hoocode update` from the shell: install, then ask for a restart. `Ok` is
+/// what to print; `Err` is why the update failed.
+pub fn perform_update() -> Result<String, String> {
+    Ok(match install_update()? {
+        UpdateOutcome::Message(message) => message,
+        UpdateOutcome::Installed { report, .. } => {
+            format!("{report}\nRestart hoocode to run the new binary.")
+        }
+    })
+}
+
+/// After a package manager update: the `hoocode` that a shell would start
+/// now (the first one on `PATH`), when it starts and reports `version`. The
+/// npm and pip launchers live there and pick the new binary; a different
+/// install earlier on `PATH`, or a launcher that still runs the old release,
+/// gives `None`.
+fn launcher_reporting(version: &str) -> Option<PathBuf> {
+    launcher_reporting_in(&std::env::var_os("PATH")?, version)
+}
+
+fn launcher_reporting_in(path: &std::ffi::OsStr, version: &str) -> Option<PathBuf> {
+    if !cfg!(unix) {
+        return None;
+    }
+    let program = first_executable(std::env::split_paths(path), "hoocode")?;
+    check_new_binary(&program, Some(version)).ok()?;
+    Some(program)
+}
+
+/// The first `name` in `dirs` that is an executable file.
+fn first_executable(dirs: impl IntoIterator<Item = PathBuf>, name: &str) -> Option<PathBuf> {
+    dirs.into_iter()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join(name))
+        .find(|candidate| is_executable(candidate))
+}
+
+fn is_executable(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    meta.is_file()
+}
+
+/// A restart into a newly installed release: `/update` asks for it once the
+/// session is idle, and the binary's `main` carries it out after the whole
+/// shutdown (terminal restored, session flushed and released, subagents
+/// gone), so nothing of the old process is left to hold a lock or the screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Restart {
+    /// The new release's program, checked to start and report `version`.
+    pub program: PathBuf,
+    /// The session to open again; `None` for a session that is not saved
+    /// (it had nothing in it, or the restart would not have been asked).
+    pub session_file: Option<PathBuf>,
+    pub version: String,
+}
+
+static RESTART: std::sync::Mutex<Option<Restart>> = std::sync::Mutex::new(None);
+
+/// Ask `main` to restart into `restart` when the interactive mode ends.
+pub fn request_restart(restart: Restart) {
+    *RESTART.lock().unwrap_or_else(|e| e.into_inner()) = Some(restart);
+}
+
+/// The restart asked for, if any; taking it clears it.
+pub fn take_restart() -> Option<Restart> {
+    RESTART.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// The arguments the new program starts with: `args` (the original flags,
+/// without the run's own message and session choice), then `--session
+/// <file>` when the session was written to disk. A session file that does
+/// not exist yet held nothing, and the new program starts a fresh one.
+pub fn restart_args(restart: &Restart, args: &[String]) -> Vec<std::ffi::OsString> {
+    let mut all: Vec<std::ffi::OsString> = args.iter().map(Into::into).collect();
+    if let Some(file) = restart.session_file.as_ref().filter(|f| f.is_file()) {
+        all.push("--session".into());
+        all.push(file.into());
+    }
+    all
+}
+
+/// Replace this process with `restart.program` and [`restart_args`]. The
+/// process keeps its pid, terminal, working directory and environment, so
+/// job control and the shell see one program, and no parent stays behind
+/// holding memory. Returns only when the exec failed, with the error.
+#[cfg(unix)]
+pub fn exec_restart(restart: &Restart, args: &[String]) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    std::process::Command::new(&restart.program)
+        .args(restart_args(restart, args))
+        .exec()
+}
+
+/// What to tell the user when the restart could not start: the release is
+/// installed, and how to open the session again by hand.
+pub fn restart_failed_message(restart: &Restart, error: &std::io::Error) -> String {
+    let mut message = format!(
+        "hoocode {} is installed, but it did not start: {error}",
+        restart.version
+    );
+    if let Some(file) = restart.session_file.as_ref().filter(|f| f.is_file()) {
+        message.push_str(&format!(
+            "\nOpen this session again with:\n  hoocode --session {}",
+            file.display()
+        ));
+    }
+    message
 }
 
 /// The `--check` report: whether a newer release exists. `Ok` is what to
@@ -1043,24 +1636,151 @@ mod tests {
 
     #[test]
     fn each_package_manager_has_its_command() {
+        let plain = ManagerContext::default();
+        let words = |line: &[&str]| -> Vec<String> { line.iter().map(|w| w.to_string()).collect() };
         assert_eq!(
-            package_manager_command(InstallMethod::Npm),
-            Some((&["npm"][..], &["install", "-g", "hoocode@latest"][..]))
+            package_manager_commands(InstallMethod::Npm, &plain),
+            vec![words(&[npm_program(), "install", "-g", "hoocode@latest"])]
         );
         assert_eq!(
-            package_manager_command(InstallMethod::Bun),
-            Some((&["bun"][..], &["add", "-g", "hoocode@latest"][..]))
+            package_manager_commands(InstallMethod::Bun, &plain),
+            vec![words(&["bun", "add", "-g", "hoocode@latest"])]
         );
         assert_eq!(
-            package_manager_command(InstallMethod::Pip),
-            Some((&["pip", "pip3"][..], &["install", "-U", "hoocode"][..]))
+            package_manager_commands(InstallMethod::Pip, &plain),
+            vec![
+                words(&["pip", "install", "-U", "hoocode"]),
+                words(&["pip3", "install", "-U", "hoocode"])
+            ]
         );
-        assert_eq!(package_manager_command(InstallMethod::Curl), None);
-        assert_eq!(package_manager_command(InstallMethod::Other), None);
+        assert!(package_manager_commands(InstallMethod::Curl, &plain).is_empty());
+        assert!(package_manager_commands(InstallMethod::Other, &plain).is_empty());
         // Nothing to spawn without a manager.
-        assert!(run_package_manager_update(InstallMethod::Curl)
+        assert!(run_package_manager_in(InstallMethod::Curl, &plain)
             .unwrap_err()
             .contains("no package manager"));
+    }
+
+    #[test]
+    fn a_scoped_install_updates_its_own_package() {
+        let scoped = ManagerContext {
+            npm_scoped: true,
+            python: None,
+        };
+        assert_eq!(
+            package_manager_commands(InstallMethod::Npm, &scoped)[0][3],
+            "@kolisachint/hoocode@latest"
+        );
+        assert_eq!(
+            package_manager_commands(InstallMethod::Bun, &scoped)[0][3],
+            "@kolisachint/hoocode@latest"
+        );
+        assert_eq!(
+            update_command_in(InstallMethod::Npm, &scoped),
+            Some(NPM_SCOPED_UPDATE_COMMAND)
+        );
+        assert_eq!(
+            update_command_in(InstallMethod::Bun, &scoped),
+            Some(BUN_SCOPED_UPDATE_COMMAND)
+        );
+        assert_eq!(
+            update_command_in(InstallMethod::Npm, &ManagerContext::default()),
+            Some(NPM_UPDATE_COMMAND)
+        );
+    }
+
+    #[test]
+    fn the_npm_package_comes_from_the_path() {
+        let none = |_: &Path| false;
+        // npm nests the platform package under the installed one.
+        assert!(!npm_package_is_scoped(
+            Path::new("/opt/homebrew/lib/node_modules/hoocode/node_modules/@kolisachint/hoocode-darwin-arm64/bin/hoocode"),
+            &none
+        ));
+        assert!(npm_package_is_scoped(
+            Path::new("/usr/lib/node_modules/@kolisachint/hoocode/node_modules/@kolisachint/hoocode-linux-x64/bin/hoocode"),
+            &none
+        ));
+        // bun hoists it: the package beside it tells.
+        let hoisted = Path::new(
+            "/home/u/.bun/install/global/node_modules/@kolisachint/hoocode-linux-x64/bin/hoocode",
+        );
+        let scoped_only = |path: &Path| path.ends_with("@kolisachint/hoocode/package.json");
+        assert!(npm_package_is_scoped(hoisted, &scoped_only));
+        let both = |path: &Path| path.ends_with("package.json");
+        assert!(
+            !npm_package_is_scoped(hoisted, &both),
+            "plain wins when both are there"
+        );
+        assert!(!npm_package_is_scoped(hoisted, &none));
+        assert!(!npm_package_is_scoped(
+            Path::new("/home/u/.hoocode/bin/hoocode"),
+            &none
+        ));
+    }
+
+    #[test]
+    fn pip_updates_through_the_launchers_python() {
+        let with = |python: &str| ManagerContext {
+            npm_scoped: false,
+            python: Some(PathBuf::from(python)),
+        };
+        let words = |line: &[&str]| -> Vec<String> { line.iter().map(|w| w.to_string()).collect() };
+        // pipx and uv keep hoocode in their own env: `pip install -U` never reaches it.
+        let pipx = with("/Users/s/.local/pipx/venvs/hoocode/bin/python");
+        assert_eq!(
+            package_manager_commands(InstallMethod::Pip, &pipx),
+            vec![words(&["pipx", "upgrade", "hoocode"])]
+        );
+        assert_eq!(
+            update_command_in(InstallMethod::Pip, &pipx),
+            Some(PIPX_UPDATE_COMMAND)
+        );
+        let pipx_xdg = with("/home/s/.local/share/pipx/venvs/hoocode/bin/python3");
+        assert_eq!(
+            python_tool(pipx_xdg.python.as_deref().unwrap()),
+            PythonTool::Pipx
+        );
+        let uv = with("/home/s/.local/share/uv/tools/hoocode/bin/python");
+        assert_eq!(
+            package_manager_commands(InstallMethod::Pip, &uv),
+            vec![words(&["uv", "tool", "upgrade", "hoocode"])]
+        );
+        assert_eq!(
+            update_command_in(InstallMethod::Pip, &uv),
+            Some(UV_TOOL_UPDATE_COMMAND)
+        );
+        // Any other Python: pip through that interpreter, so the update lands
+        // in the environment hoocode runs from.
+        let venv = with("/work/.venv/bin/python");
+        assert_eq!(
+            package_manager_commands(InstallMethod::Pip, &venv),
+            vec![words(&[
+                "/work/.venv/bin/python",
+                "-m",
+                "pip",
+                "install",
+                "-U",
+                "hoocode"
+            ])]
+        );
+        assert_eq!(
+            update_command_in(InstallMethod::Pip, &venv),
+            Some(PIP_UPDATE_COMMAND)
+        );
+    }
+
+    #[test]
+    fn package_manager_failures_get_a_hint() {
+        assert!(
+            package_manager_hint("error: externally-managed-environment\n")
+                .unwrap()
+                .contains("pipx install hoocode")
+        );
+        assert!(package_manager_hint("npm ERR! code EACCES")
+            .unwrap()
+            .contains("not writable"));
+        assert_eq!(package_manager_hint("npm ERR! 404"), None);
     }
 
     #[test]
@@ -1129,16 +1849,230 @@ mod tests {
         let exe = dir.path().join("hoocode");
         std::fs::write(&exe, b"old").unwrap();
         let script = b"#!/bin/sh\necho hoocode 9.9.9\n";
-        let out = replace_binary_at(&exe, script).unwrap();
-        assert_eq!(out, exe);
+        let out = replace_binary_at(&exe, script, Some("9.9.9")).unwrap();
+        // The real path: macOS temp dirs sit under the `/private` link.
+        assert_eq!(out, std::fs::canonicalize(&exe).unwrap());
         assert_eq!(std::fs::read(&exe).unwrap(), script);
-        assert!(!dir.path().join(".hoocode.new").exists());
+        assert_no_temp_left(dir.path());
         // A replacement that cannot start is refused and the old file stays.
         let before = std::fs::read(&exe).unwrap();
-        let err = replace_binary_at(&exe, b"not an executable").unwrap_err();
+        let err = replace_binary_at(&exe, b"not an executable", None).unwrap_err();
         assert!(err.contains("does not run"), "{err}");
         assert_eq!(std::fs::read(&exe).unwrap(), before);
-        assert!(!dir.path().join(".hoocode.new").exists());
+        assert_no_temp_left(dir.path());
+    }
+
+    /// No `.hoocode.new.*` or `.hoo.new.*` file is left in `dir`.
+    fn assert_no_temp_left(dir: &Path) {
+        let left: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| name.starts_with(".hoocode.new") || name.starts_with(".hoo.new"))
+            .collect();
+        assert!(left.is_empty(), "temp files left: {left:?}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_update_started_through_the_hoo_link_replaces_the_real_binary() {
+        // macOS reports the path a binary was started by: run as `hoo`, the
+        // running exe is `~/.hoocode/bin/hoo`, the link. The update must land
+        // in `hoocode` and leave `hoo` a link to it.
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("hoocode");
+        std::fs::write(&exe, b"old").unwrap();
+        let alias = dir.path().join("hoo");
+        std::os::unix::fs::symlink("hoocode", &alias).unwrap();
+        let script = b"#!/bin/sh\necho 9.9.9\n";
+        let out = replace_binary_at(&alias, script, Some("9.9.9")).unwrap();
+        assert_eq!(out, std::fs::canonicalize(&exe).unwrap());
+        assert_eq!(std::fs::read(&exe).unwrap(), script);
+        assert!(std::fs::symlink_metadata(&alias)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            std::fs::read(&alias).unwrap(),
+            script,
+            "hoo runs the new binary"
+        );
+        assert_no_temp_left(dir.path());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_binary_reporting_another_version_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("hoocode");
+        std::fs::write(&exe, b"old").unwrap();
+        let err = replace_binary_at(&exe, b"#!/bin/sh\necho 1.0.7\n", Some("1.0.8")).unwrap_err();
+        assert!(err.contains("not 1.0.8"), "{err}");
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        assert_no_temp_left(dir.path());
+        // A `v` prefix and stderr output both count, as `--version` prints
+        // to stderr when piped.
+        replace_binary_at(&exe, b"#!/bin/sh\necho v1.0.8 >&2\n", Some("1.0.8")).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn after_a_package_update_the_restart_runs_the_first_hoocode_on_path_if_it_is_new() {
+        use std::os::unix::fs::PermissionsExt;
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let write = |dir: &Path, body: &str| {
+            let exe = dir.join("hoocode");
+            std::fs::write(&exe, body).unwrap();
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+            exe
+        };
+        let new = write(second.path(), "#!/bin/sh\necho 1.0.9\n");
+        let path = std::env::join_paths([first.path(), second.path()]).unwrap();
+        // Nothing in the first dir: the second one's launcher runs the new release.
+        assert_eq!(launcher_reporting_in(&path, "1.0.9"), Some(new));
+        // A file that is not executable is skipped, as a shell would.
+        std::fs::write(first.path().join("hoocode"), "#!/bin/sh\necho 1.0.9\n").unwrap();
+        assert_eq!(
+            launcher_reporting_in(&path, "1.0.9"),
+            Some(second.path().join("hoocode"))
+        );
+        // An older install first on PATH is what a shell would start: no restart.
+        write(first.path(), "#!/bin/sh\necho 1.0.8\n");
+        assert_eq!(launcher_reporting_in(&path, "1.0.9"), None);
+        // One that does not start: no restart.
+        write(first.path(), "#!/bin/sh\nexit 3\n");
+        assert_eq!(launcher_reporting_in(&path, "1.0.9"), None);
+    }
+
+    #[test]
+    fn a_restart_opens_the_saved_session_with_the_kept_flags() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("s.jsonl");
+        let restart = Restart {
+            program: PathBuf::from("/opt/hoocode"),
+            session_file: Some(file.clone()),
+            version: "1.0.9".into(),
+        };
+        let flags = vec!["--model".to_string(), "sonnet".to_string()];
+        // Not written yet: it held nothing, and the new program starts fresh.
+        assert_eq!(restart_args(&restart, &flags), ["--model", "sonnet"]);
+        assert!(
+            !restart_failed_message(&restart, &std::io::Error::other("x")).contains("--session")
+        );
+        std::fs::write(&file, "{}\n").unwrap();
+        let args = restart_args(&restart, &flags);
+        assert_eq!(args[..3], ["--model", "sonnet", "--session"]);
+        assert_eq!(PathBuf::from(&args[3]), file);
+        let message = restart_failed_message(&restart, &std::io::Error::other("no such file"));
+        assert!(
+            message.starts_with("hoocode 1.0.9 is installed, but it did not start: no such file")
+        );
+        assert!(message.contains(&format!("hoocode --session {}", file.display())));
+        let unsaved = Restart {
+            session_file: None,
+            ..restart
+        };
+        assert_eq!(
+            restart_args(&unsaved, &[]),
+            Vec::<std::ffi::OsString>::new()
+        );
+    }
+
+    #[test]
+    fn a_restart_asked_for_is_taken_once() {
+        let restart = Restart {
+            program: PathBuf::from("/opt/hoocode"),
+            session_file: None,
+            version: "1.0.9".into(),
+        };
+        request_restart(restart.clone());
+        assert_eq!(take_restart(), Some(restart));
+        assert_eq!(take_restart(), None);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_exec_that_cannot_start_returns_its_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let restart = Restart {
+            program: dir.path().join("missing"),
+            session_file: None,
+            version: "1.0.9".into(),
+        };
+        let error = exec_restart(&restart, &[]);
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_hoo_copy_left_by_an_old_update_is_linked_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("hoocode");
+        std::fs::write(&exe, b"new").unwrap();
+        let alias = dir.path().join("hoo");
+        std::fs::write(&alias, b"old copy").unwrap();
+        assert!(relink_alias(&exe));
+        assert!(std::fs::symlink_metadata(&alias)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(std::fs::read(&alias).unwrap(), b"new");
+        // Already a link, or not beside `hoocode`: left alone.
+        assert!(!relink_alias(&exe));
+        assert!(!relink_alias(&dir.path().join("other")));
+        assert_no_temp_left(dir.path());
+    }
+
+    #[test]
+    fn moving_the_old_binary_aside_swaps_and_rolls_back() {
+        // The Windows path, run everywhere: a running exe there can be
+        // renamed but not overwritten.
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("hoocode.exe");
+        let tmp = dir.path().join(".hoocode.new.1.exe");
+        std::fs::write(&exe, b"old").unwrap();
+        std::fs::write(&tmp, b"new").unwrap();
+        swap_into_place(&tmp, &exe, true).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        assert_eq!(
+            std::fs::read(dir.path().join("hoocode.exe.old")).unwrap(),
+            b"old"
+        );
+        assert!(!tmp.exists());
+        // The next swap drops the previous `.old` first.
+        std::fs::write(&tmp, b"newer").unwrap();
+        swap_into_place(&tmp, &exe, true).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"newer");
+        assert_eq!(
+            std::fs::read(dir.path().join("hoocode.exe.old")).unwrap(),
+            b"new"
+        );
+        // A missing new file fails and puts the old binary back.
+        let err = swap_into_place(&dir.path().join("missing"), &exe, true);
+        assert!(err.is_err());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"newer");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_child_gets_no_stdin_and_is_stopped_at_its_timeout() {
+        // stdin is closed: `cat` ends at once instead of reading the TUI's keys.
+        let out = run_captured(&"cat".into(), &[], Duration::from_secs(10)).unwrap();
+        assert!(out.success);
+        let started = std::time::Instant::now();
+        let err = run_captured(&"sleep".into(), &["5".into()], Duration::from_millis(300))
+            .err()
+            .unwrap();
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(3));
+        let missing = run_captured(
+            &"no-such-program-hoocode".into(),
+            &[],
+            Duration::from_secs(1),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
     }
 
     #[test]
@@ -1172,14 +2106,14 @@ mod tests {
         std::fs::write(&exe, b"old").unwrap();
         let deleted = PathBuf::from(format!("{} (deleted)", exe.display()));
         let script = b"#!/bin/sh\necho hoocode 9.9.9\n";
-        let out = replace_binary_at(&deleted, script).unwrap();
-        assert_eq!(out, exe);
+        let out = replace_binary_at(&deleted, script, Some("9.9.9")).unwrap();
+        assert_eq!(out, std::fs::canonicalize(&exe).unwrap());
         assert_eq!(std::fs::read(&exe).unwrap(), script);
         assert!(
             !deleted.exists(),
             "must not create a `hoocode (deleted)` file"
         );
-        assert!(!dir.path().join(".hoocode.new").exists());
+        assert_no_temp_left(dir.path());
     }
 
     #[test]

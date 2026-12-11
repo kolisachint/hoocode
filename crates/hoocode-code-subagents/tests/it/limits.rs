@@ -10,12 +10,13 @@ use std::sync::{Arc, Mutex};
 
 use hoocode_code_subagents::lifeguard::{
     PROGRESS_STALL_THRESHOLD_MS, SHELL_DEFAULT_TIMEOUT_ENV, STALL_THRESHOLD_ENV,
-    SUBAGENT_DEADLINE_MS, SUBAGENT_SHELL_DEFAULT_TIMEOUT_SECS, TOOL_IN_FLIGHT_STALL_MS,
+    SUBAGENT_SHELL_DEFAULT_TIMEOUT_SECS, TOOL_IN_FLIGHT_STALL_MS,
 };
 use hoocode_code_subagents::limits::{
     SubagentLimitSettings, SubagentLimits, DEADLINE_ENV, DEFAULT_QUEUE_PER_SLOT,
-    DEFAULT_WAIT_TIMEOUT_MS, MAX_RSS_ENV, MAX_TURNS_ENV, QUEUE_PER_SLOT_ENV, TOKEN_BUDGET_ENV,
-    TOOL_STALL_ENV, WAIT_TIMEOUT_ENV,
+    DEFAULT_REPORT_MAX_TOKENS, DEFAULT_WAIT_TIMEOUT_MS, MAX_RSS_ENV, MAX_TURNS_ENV,
+    QUEUE_PER_SLOT_ENV, REPORT_MAX_TOKENS_ENV, SUBAGENT_TIME_LIMIT_MS, TOKEN_BUDGET_ENV,
+    TOKEN_LIMIT_ENV, TOOL_STALL_ENV, WAIT_TIMEOUT_ENV,
 };
 use hoocode_code_subagents::pool::{
     SubagentPool, SubagentPoolOptions, SubagentPoolTask, DEFAULT_SUBAGENT_MAX_TURNS,
@@ -44,6 +45,8 @@ fn settings() -> SubagentLimitSettings {
         queue_per_slot: Some(5.0),
         shell_timeout_seconds: Some(900.0),
         wait_timeout_seconds: Some(60.0),
+        token_limit: Some(400_000.0),
+        report_max_tokens: Some(2_000.0),
     }
 }
 
@@ -54,8 +57,8 @@ fn defaults_apply_with_nothing_set() {
     assert_eq!(limits.max_turns, 200);
     assert_eq!(DEFAULT_SUBAGENT_MAX_TURNS, 200);
     assert_eq!(limits.token_budget_override, None);
-    assert_eq!(limits.deadline_ms, 4 * 60 * MINUTE);
-    assert_eq!(limits.deadline_ms, SUBAGENT_DEADLINE_MS);
+    assert_eq!(limits.deadline_ms, 60 * MINUTE);
+    assert_eq!(limits.deadline_ms, SUBAGENT_TIME_LIMIT_MS);
     assert_eq!(limits.stall_ms, 20 * MINUTE);
     assert_eq!(limits.stall_ms, PROGRESS_STALL_THRESHOLD_MS);
     assert_eq!(limits.max_rss_bytes, 4096 * MIB);
@@ -70,6 +73,9 @@ fn defaults_apply_with_nothing_set() {
     );
     assert_eq!(limits.wait_timeout_ms, 300_000);
     assert_eq!(limits.wait_timeout_ms, DEFAULT_WAIT_TIMEOUT_MS);
+    assert_eq!(limits.token_limit_override, None);
+    assert_eq!(limits.report_max_tokens, 8_000);
+    assert_eq!(limits.report_max_tokens, DEFAULT_REPORT_MAX_TOKENS);
 }
 
 #[test]
@@ -84,6 +90,8 @@ fn settings_apply_in_their_own_units() {
     assert_eq!(limits.queue_per_slot, 5);
     assert_eq!(limits.shell_timeout_secs, 900.0);
     assert_eq!(limits.wait_timeout_ms, 60_000);
+    assert_eq!(limits.token_limit_override, Some(400_000));
+    assert_eq!(limits.report_max_tokens, 2_000);
 }
 
 #[test]
@@ -145,6 +153,8 @@ fn bad_setting_falls_back_to_the_default() {
         queue_per_slot: Some(0.0),
         shell_timeout_seconds: Some(-1.0),
         wait_timeout_seconds: Some(f64::INFINITY),
+        token_limit: Some(0.0),
+        report_max_tokens: Some(-1.0),
     };
     let limits = SubagentLimits::resolve(&bad, &env(&[]));
     assert_eq!(limits, SubagentLimits::default());
@@ -218,7 +228,7 @@ fn the_run_budget_follows_the_resolved_deadline() {
     let default = SubagentLimits::default();
     assert_eq!(
         default.max_run_budget_ms(),
-        SUBAGENT_DEADLINE_MS + 30 * MINUTE,
+        SUBAGENT_TIME_LIMIT_MS + 30 * MINUTE,
         "the default base plus the 30 minute headroom"
     );
 }
@@ -389,4 +399,28 @@ fn huge_settings_saturate_instead_of_overflowing() {
         "the Shell timeout is clamped so the child's Duration conversion cannot panic"
     );
     assert!(limits.shell_timeout_secs.is_finite());
+}
+
+#[test]
+fn token_limit_defaults_to_twice_the_budget_and_never_sits_below_it() {
+    let limits = SubagentLimits::default();
+    assert_eq!(limits.token_limit_for(150_000), 300_000);
+    assert_eq!(limits.token_limit_for(300_000), 600_000);
+    let set = SubagentLimits::resolve(&settings(), &env(&[]));
+    assert_eq!(set.token_limit_for(150_000), 400_000, "the setting wins");
+    assert_eq!(
+        set.token_limit_for(900_000),
+        900_000,
+        "a limit below the budget would stop a run before its warning"
+    );
+    let env_set = SubagentLimits::resolve(
+        &settings(),
+        &env(&[(TOKEN_LIMIT_ENV, "250000"), (REPORT_MAX_TOKENS_ENV, "500")]),
+    );
+    assert_eq!(
+        env_set.token_limit_for(100_000),
+        250_000,
+        "env beats setting"
+    );
+    assert_eq!(env_set.report_max_tokens, 500);
 }

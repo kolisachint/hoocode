@@ -88,6 +88,9 @@ pub struct InboxRecord {
     pub summary_line: Option<String>,
     /// The full summary, only while `done` and uncollected.
     pub body: Option<String>,
+    /// Where the full report was written, so a collected run can still be
+    /// read in full (after the context was compacted, say).
+    pub report_path: Option<String>,
     pub error: Option<String>,
 }
 
@@ -500,6 +503,7 @@ impl SubagentInbox {
                 last_activity: None,
                 summary_line: None,
                 body: None,
+                report_path: None,
                 error: None,
             },
         );
@@ -715,6 +719,7 @@ impl SubagentInbox {
             last_activity: None,
             summary_line: None,
             body: None,
+            report_path: None,
             error: None,
         };
         state.records.insert(task_id.to_string(), rec.clone());
@@ -874,6 +879,30 @@ impl SubagentInbox {
     pub fn collect_in(&self, session: Option<&str>, handle: &str) -> Option<(InboxRecord, String)> {
         let key = self.state().key_in(session, handle)?;
         self.collect_key(&key)
+    }
+
+    /// Hand a finished run's report to its notification: collect the body
+    /// (as `AgentOutput` would) and remember where the full report was
+    /// written. `None` when it was already collected, by an `AgentOutput`
+    /// that got there first.
+    pub fn deliver_in(
+        &self,
+        session: Option<&str>,
+        handle: &str,
+        report_path: Option<String>,
+    ) -> Option<String> {
+        let key = self.state().key_in(session, handle)?;
+        let mut state = self.state();
+        let rec = state.records.get_mut(&key)?;
+        if report_path.is_some() {
+            rec.report_path = report_path;
+        }
+        if rec.lifecycle != TaskLifecycle::Done {
+            return None;
+        }
+        let body = rec.body.take()?;
+        rec.lifecycle = TaskLifecycle::Collected;
+        Some(body)
     }
 
     fn collect_key(&self, key: &str) -> Option<(InboxRecord, String)> {

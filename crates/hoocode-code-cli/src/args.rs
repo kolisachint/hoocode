@@ -67,6 +67,10 @@ pub struct Args {
     /// The parent passes the same per-agent deadline its lifeguard enforces; the
     /// child wraps up shortly before it rather than being killed at it.
     pub deadline_ms: Option<u64>,
+    /// Internal: the enforced token limit for a spawned subagent (generated
+    /// tokens: output plus cache writes). The child wraps up at 80% of it and
+    /// stops at 100%.
+    pub token_limit: Option<u64>,
     pub session: Option<String>,
     /// Internal: the session that dispatched this subagent. Written into the
     /// header of a new `--session` file, so the transcript names its parent.
@@ -120,6 +124,10 @@ pub struct Args {
     /// Unknown flags (potentially extension flags), in first-seen order.
     pub unknown_flags: Vec<(String, FlagValue)>,
     pub diagnostics: Vec<Diagnostic>,
+    /// The argv positions that belong to this run alone: its message words,
+    /// `@file`s, the session it opened (`-c`, `-r`, `--session`, `--fork`)
+    /// and the one-shot flags. A restart after `/update` leaves them out.
+    pub restart_skips: Vec<usize>,
 }
 
 impl Args {
@@ -206,6 +214,18 @@ fn push(list: &mut Option<Vec<String>>, value: &str) {
     list.get_or_insert_with(Vec::new).push(value.to_string());
 }
 
+/// The flags a restart after `/update` starts the new release with: `argv`
+/// without the positions [`Args::restart_skips`] names. The caller adds
+/// `--session <file>`, so the same session opens with the same options
+/// (model, tools, modes, permissions) and no message is sent twice.
+pub fn restart_argv(argv: &[String], args: &Args) -> Vec<String> {
+    argv.iter()
+        .enumerate()
+        .filter(|(i, _)| !args.restart_skips.contains(i))
+        .map(|(_, arg)| arg.clone())
+        .collect()
+}
+
 /// Port of `parseArgs`.
 pub fn parse_args(args: &[String]) -> Args {
     let mut result = Args::default();
@@ -217,8 +237,14 @@ pub fn parse_args(args: &[String]) -> Args {
         let has_next = i + 1 < n;
 
         match arg {
-            "--help" | "-h" => result.help = Some(true),
-            "--version" | "-v" => result.version = Some(true),
+            "--help" | "-h" => {
+                result.help = Some(true);
+                result.restart_skips.push(i);
+            }
+            "--version" | "-v" => {
+                result.version = Some(true);
+                result.restart_skips.push(i);
+            }
             "--mode" if has_next => {
                 i += 1;
                 match args[i].as_str() {
@@ -228,8 +254,14 @@ pub fn parse_args(args: &[String]) -> Args {
                     _ => {}
                 }
             }
-            "--continue" | "-c" => result.continue_ = Some(true),
-            "--resume" | "-r" => result.resume = Some(true),
+            "--continue" | "-c" => {
+                result.continue_ = Some(true);
+                result.restart_skips.push(i);
+            }
+            "--resume" | "-r" => {
+                result.resume = Some(true);
+                result.restart_skips.push(i);
+            }
             "--provider" if has_next => {
                 i += 1;
                 result.provider = Some(args[i].clone());
@@ -263,7 +295,14 @@ pub fn parse_args(args: &[String]) -> Args {
                     result.deadline_ms = Some(v as u64);
                 }
             }
+            "--token-limit" if has_next => {
+                i += 1;
+                if let Some(v) = js_parse_int(&args[i]).filter(|v| *v > 0) {
+                    result.token_limit = Some(v as u64);
+                }
+            }
             "--session" if has_next => {
+                result.restart_skips.extend([i, i + 1]);
                 i += 1;
                 result.session = Some(args[i].clone());
             }
@@ -272,6 +311,7 @@ pub fn parse_args(args: &[String]) -> Args {
                 result.parent_session = Some(args[i].clone());
             }
             "--fork" if has_next => {
+                result.restart_skips.extend([i, i + 1]);
                 i += 1;
                 result.fork = Some(args[i].clone());
             }
@@ -352,15 +392,18 @@ pub fn parse_args(args: &[String]) -> Args {
             }
             "--print" | "-p" => {
                 result.print = Some(true);
+                result.restart_skips.push(i);
                 if let Some(next) = args.get(i + 1) {
                     if !next.starts_with('@') && (!next.starts_with('-') || next.starts_with("---"))
                     {
+                        result.restart_skips.push(i + 1);
                         result.messages.push(next.clone());
                         i += 1;
                     }
                 }
             }
             "--export" if has_next => {
+                result.restart_skips.extend([i, i + 1]);
                 i += 1;
                 result.export = Some(args[i].clone());
             }
@@ -399,9 +442,11 @@ pub fn parse_args(args: &[String]) -> Args {
             "--no-themes" => result.no_themes = Some(true),
             "--no-context-files" | "-nc" => result.no_context_files = Some(true),
             "--list-models" => {
+                result.restart_skips.push(i);
                 // A following arg is a search pattern unless it is a flag or file arg.
                 match args.get(i + 1) {
                     Some(next) if !next.starts_with('-') && !next.starts_with('@') => {
+                        result.restart_skips.push(i + 1);
                         result.list_models = Some(ListModels::Search(next.clone()));
                         i += 1;
                     }
@@ -411,7 +456,10 @@ pub fn parse_args(args: &[String]) -> Args {
             "--verbose" => result.verbose = Some(true),
             "--offline" => result.offline = Some(true),
             "--skip-permissions" => result.skip_permissions = Some(true),
-            _ if arg.starts_with('@') => result.file_args.push(arg[1..].to_string()),
+            _ if arg.starts_with('@') => {
+                result.restart_skips.push(i);
+                result.file_args.push(arg[1..].to_string());
+            }
             _ if arg.starts_with("--") => {
                 if let Some(eq) = arg.find('=') {
                     result.set_unknown_flag(
@@ -433,7 +481,10 @@ pub fn parse_args(args: &[String]) -> Args {
                 kind: DiagnosticKind::Error,
                 message: format!("Unknown option: {}", arg),
             }),
-            _ => result.messages.push(arg.to_string()),
+            _ => {
+                result.restart_skips.push(i);
+                result.messages.push(arg.to_string());
+            }
         }
 
         i += 1;
@@ -1041,6 +1092,17 @@ mod tests {
         assert_eq!(parse(&["--deadline-ms", "abc"]).deadline_ms, None);
         assert_eq!(parse(&["--deadline-ms"]).deadline_ms, None);
     }
+
+    #[test]
+    fn token_limit_uses_parse_int_semantics() {
+        assert_eq!(
+            parse(&["--token-limit", "300000"]).token_limit,
+            Some(300_000)
+        );
+        assert_eq!(parse(&["--token-limit", "0"]).token_limit, None);
+        assert_eq!(parse(&["--token-limit", "-5"]).token_limit, None);
+        assert_eq!(parse(&["--token-limit"]).token_limit, None);
+    }
     #[test]
     fn platform_accumulates_across_repeats() {
         assert_eq!(
@@ -1070,5 +1132,48 @@ mod tests {
                 ("b".to_string(), FlagValue::String("x".into())),
             ]
         );
+    }
+
+    #[test]
+    fn a_restart_keeps_the_options_and_drops_the_runs_message_and_session() {
+        let argv: Vec<String> = [
+            "--model",
+            "sonnet",
+            "-c",
+            "--session",
+            "old.jsonl",
+            "fix the bug",
+            "@notes.md",
+            "--tools",
+            "read,bash",
+            "--skip-permissions",
+            "--fork",
+            "f.jsonl",
+            "-r",
+            "--offline",
+        ]
+        .iter()
+        .map(|a| a.to_string())
+        .collect();
+        let args = parse_args(&argv);
+        assert_eq!(
+            restart_argv(&argv, &args),
+            [
+                "--model",
+                "sonnet",
+                "--tools",
+                "read,bash",
+                "--skip-permissions",
+                "--offline"
+            ]
+        );
+        // A message that looks like a flag value stays a message, and goes.
+        let argv: Vec<String> = ["--print", "hi", "--thinking", "high", "two", "words"]
+            .iter()
+            .map(|a| a.to_string())
+            .collect();
+        let args = parse_args(&argv);
+        assert_eq!(restart_argv(&argv, &args), ["--thinking", "high"]);
+        assert!(restart_argv(&[], &parse_args(&[])).is_empty());
     }
 }

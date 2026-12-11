@@ -110,4 +110,4 @@ cargo install --locked --path crates/hoocode-code-main --bin hoocode
 
 ## Updating
 
-`hoocode update` (or `/update` in a session) checks for a newer release and installs it: the release archive, checked against the release's `SHA256SUMS`, for curl and direct installs, or the package manager for npm, bun and pip installs. `hoocode update --check` only reports whether an update is available.
+`hoocode update` (or `/update` in a session) checks for a newer release and installs it: the release archive, checked against the release's `SHA256SUMS`, for curl and direct installs, or the package manager for npm, bun and pip installs (pipx and `uv tool` installs are upgraded with pipx and uv). `hoocode update --check` only reports whether an update is available.

@@ -279,6 +279,8 @@ enum AppEvent {
     CopyRawDone(String, Result<usize, String>),
     /// The clipboard image read ended.
     PastedImage(Option<ClipboardImage>),
+    /// `/update` (or `/update --check`) ended: what it did, or why it failed.
+    UpdateDone(Result<hoocode_code_update::UpdateOutcome, String>),
     /// A `/subagent` run ended: its mode, and its summary or error.
     SubagentDone(String, Result<Option<String>, String>),
     /// A live event of a subagent run (`hoocode_code_subagents::live`): its pool
@@ -444,6 +446,10 @@ struct Mode {
     /// gate's questions) wait for their answer.
     dialog_select: Rc<Cell<u32>>,
     update_notice: Option<std::sync::mpsc::Receiver<hoocode_code_update::UpdateAvailable>>,
+    /// `/update` is running on its worker; a second one waits for it.
+    update_running: bool,
+    /// A release `/update` installed, to restart into once the session is idle.
+    pending_restart: Option<update::PendingRestart>,
     hide_thinking_block: bool,
     chain_closed_for_current_message: bool,
     dial_reverse_taught: HashSet<&'static str>,
@@ -964,6 +970,8 @@ impl Mode {
             osc: None,
             dialog_select: Rc::new(Cell::new(0)),
             update_notice: options.update_notice,
+            update_running: false,
+            pending_restart: None,
             hide_thinking_block,
             chain_closed_for_current_message: false,
             dial_reverse_taught: HashSet::new(),
@@ -1607,6 +1615,7 @@ impl Mode {
                         self.finish_raw_copy(&subject, result)
                     }
                     AppEvent::PastedImage(image) => self.insert_pasted_image(image),
+                    AppEvent::UpdateDone(outcome) => self.finish_update(outcome),
                     AppEvent::SubagentDone(mode, result) => self.finish_subagent(&mode, result),
                     AppEvent::Subagent(task_id, event) => {
                         self.apply_subagent_event(&task_id, event)
@@ -1730,6 +1739,7 @@ impl Mode {
                 self.dirty.set(true);
             }
             self.sync_herdr();
+            self.tick_pending_restart();
             if self.ready_to_quit() {
                 break;
             }

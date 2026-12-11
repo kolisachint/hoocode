@@ -338,3 +338,53 @@ fn forest_returns_multiple_roots_and_preserves_sibling_order() {
         vec![3, 4]
     );
 }
+
+/// A limit or a loop cuts the run short: the result is partial.
+#[test]
+fn a_token_limit_or_loop_stop_is_partial() {
+    let text = [assistant_text("Done: mapped the module.")];
+    for options in [
+        BuildSubagentResultOptions {
+            reached_token_limit: true,
+            ..Default::default()
+        },
+        BuildSubagentResultOptions {
+            looping: true,
+            ..Default::default()
+        },
+    ] {
+        let result = build_subagent_result(&text, None, options);
+        assert_eq!(result.status, ResultStatus::Partial);
+        assert_eq!(result.summary, "Done: mapped the module.");
+        // The file keeps the reference implementation's fields only.
+        assert!(result.to_json().get("stop_reason").is_none());
+    }
+}
+
+/// A token-limit or looping stop with no final text names that reason.
+#[test]
+fn a_token_limit_or_loop_stop_without_text_names_it() {
+    let calls = [assistant_tool_call("Read", json!({"path": "a.rs"}))];
+    let token = build_subagent_result(
+        &calls,
+        None,
+        BuildSubagentResultOptions {
+            reached_token_limit: true,
+            ..Default::default()
+        },
+    );
+    assert!(token
+        .summary
+        .starts_with("No final text. Stop reason: token-limit;"));
+    let looping = build_subagent_result(
+        &calls,
+        None,
+        BuildSubagentResultOptions {
+            looping: true,
+            ..Default::default()
+        },
+    );
+    assert!(looping
+        .summary
+        .starts_with("No final text. Stop reason: looping;"));
+}

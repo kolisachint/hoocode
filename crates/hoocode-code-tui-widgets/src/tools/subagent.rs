@@ -11,9 +11,9 @@ use hoocode_ai_types::Content;
 use hoocode_code_agent_session::format::format_duration_secs;
 use hoocode_code_subagents::inbox::subagent_inbox;
 use hoocode_code_subagents::live::{self as live, run_for_tool_call};
-use hoocode_code_tui_theme::{agent_color_for, theme};
+use hoocode_code_tui_theme::{agent_color_for, get_markdown_theme, theme};
 use hoocode_tui_components::markdown::js_trim;
-use hoocode_tui_components::Text;
+use hoocode_tui_components::{DefaultTextStyle, Markdown, Text};
 use hoocode_tui_render::{Component, ComponentHandle};
 use hoocode_tui_util::{truncate_to_width, wrap_text_with_ansi};
 use once_cell::sync::Lazy;
@@ -306,13 +306,12 @@ pub(crate) fn strip_markdown(line: &str) -> String {
 }
 
 /// The peek rows of a body: the first `SUMMARY_ROWS` rows of its plain prose,
-/// wrapped to `width` behind a gutter, then how many rows are left. Expanded
-/// (the full stop) keeps every row.
-fn summary_rows(body: &str, width: usize, expanded: bool) -> Vec<String> {
+/// wrapped to `width` behind a gutter, then how many rows are left. The open
+/// row renders the whole report as Markdown instead (see [`ReportRows`]).
+fn summary_rows(body: &str, width: usize) -> Vec<String> {
     let t = theme();
     let gutter = String::new();
     let inner = width.saturating_sub(GUTTER_WIDTH).max(1);
-    let budget = if expanded { usize::MAX } else { SUMMARY_ROWS };
     let rows: Vec<String> = body
         .split('\n')
         .map(strip_markdown)
@@ -321,30 +320,133 @@ fn summary_rows(body: &str, width: usize, expanded: bool) -> Vec<String> {
         .collect();
     let mut out: Vec<String> = rows
         .iter()
-        .take(budget)
+        .take(SUMMARY_ROWS)
         .map(|row| format!("{gutter}{}", t.fg("toolOutput", row)))
         .collect();
-    if rows.len() > budget {
-        out.push(format!("{gutter}{}", more_lines_hint(rows.len() - budget)));
+    if rows.len() > SUMMARY_ROWS {
+        out.push(format!(
+            "{gutter}{}",
+            more_lines_hint(rows.len() - SUMMARY_ROWS)
+        ));
     }
     out
 }
 
-/// A result body at peek: three rows of plain prose, no box.
+/// Most rows the open row draws of a report. A subagent's report can run to
+/// thousands of lines; past this the rest is a pointer, so one open block
+/// cannot flood the transcript (or its per-frame layout).
+pub(crate) const REPORT_MAX_ROWS: usize = 400;
+
+/// A report in the open row: rendered as Markdown (headings, lists, code
+/// blocks and tables keep their shape), in the tool body's ink, capped at
+/// [`REPORT_MAX_ROWS`].
+///
+/// The `Markdown` is built once, on first render, and keeps its own lines per
+/// width, so a frame that redraws an unchanged block costs a cache lookup,
+/// not a parse. The peek (closed) row never builds it.
+#[derive(Default)]
+struct ReportRows {
+    md: Option<Markdown>,
+    /// The body last handed to the parser, so an unchanged body is neither
+    /// copied nor compared inside the parser on every frame.
+    source: String,
+    /// Source lines left out of the parse (past [`REPORT_MAX_ROWS`]).
+    rest_lines: usize,
+}
+
+/// The key a block keeps its [`ReportRows`] under in its renderer objects.
+const REPORT_KEY: &str = "subagent.report";
+
+/// This block's report renderer, kept across rebuilds: a toggle or a live
+/// update rebuilds the block's components, and the parsed report survives.
+fn report_rows(objects: &mut HashMap<String, Rc<dyn Any>>) -> Rc<RefCell<ReportRows>> {
+    if let Some(rows) = objects
+        .get(REPORT_KEY)
+        .and_then(|o| o.clone().downcast::<RefCell<ReportRows>>().ok())
+    {
+        return rows;
+    }
+    let rows = Rc::new(RefCell::new(ReportRows::default()));
+    objects.insert(REPORT_KEY.into(), rows.clone());
+    rows
+}
+
+impl ReportRows {
+    fn render(&mut self, body: &str, width: usize) -> Vec<String> {
+        let md = self.md.get_or_insert_with(|| {
+            Markdown::new(
+                "",
+                0,
+                0,
+                get_markdown_theme(),
+                Some(DefaultTextStyle {
+                    color: Some(Box::new(|s: &str| theme().fg("toolOutput", s))),
+                    ..Default::default()
+                }),
+            )
+        });
+        if self.source != body {
+            // Parse only the lines that can show: each source line draws at
+            // least one row, so the first REPORT_MAX_ROWS lines are enough.
+            // A 32k-character report parsed whole took 125 ms cold.
+            let head_end = body
+                .match_indices('\n')
+                .nth(REPORT_MAX_ROWS - 1)
+                .map_or(body.len(), |(i, _)| i);
+            // `head_end` is a line break's byte, so both halves are whole.
+            let (head, rest) = (
+                body.get(..head_end).unwrap_or(body),
+                body.get(head_end..).unwrap_or(""),
+            );
+            self.rest_lines = rest.lines().filter(|l| !l.is_empty()).count();
+            md.set_text(head);
+            self.source = body.to_string();
+        }
+        let rendered = md.render_shared(width.max(1) as u16);
+        // Markdown pads blocks with blank rows; the block draws its own gap.
+        let start = rendered
+            .iter()
+            .position(|row| !row.trim().is_empty())
+            .unwrap_or(rendered.len());
+        let end = rendered
+            .iter()
+            .rposition(|row| !row.trim().is_empty())
+            .map_or(start, |i| i + 1);
+        let rows = &rendered[start..end];
+        let mut out: Vec<String> = rows.iter().take(REPORT_MAX_ROWS).cloned().collect();
+        let hidden = rows.len().saturating_sub(REPORT_MAX_ROWS) + self.rest_lines;
+        if hidden > 0 {
+            out.push(more_lines_hint(hidden));
+        }
+        out
+    }
+}
+
+/// A result body: three rows of plain prose at peek, the Markdown report
+/// when open.
 struct PeekBody {
     text: String,
     expanded: bool,
+    report: Rc<RefCell<ReportRows>>,
 }
 
 impl Component for PeekBody {
     fn render(&mut self, width: u16) -> Vec<String> {
-        summary_rows(&self.text, width as usize, self.expanded)
+        if self.expanded {
+            self.report.borrow_mut().render(&self.text, width as usize)
+        } else {
+            summary_rows(&self.text, width as usize)
+        }
     }
 }
 
-/// A result's body at peek, as the three-row summary.
-fn peek_body(text: String, expanded: bool) -> ComponentHandle {
-    Rc::new(RefCell::new(PeekBody { text, expanded }))
+/// A result's body: the three-row summary at peek, the report when open.
+fn peek_body(text: String, expanded: bool, report: Rc<RefCell<ReportRows>>) -> ComponentHandle {
+    Rc::new(RefCell::new(PeekBody {
+        text,
+        expanded,
+        report,
+    }))
 }
 
 /// The renderer state key a block sets while its subagent run is live (the
@@ -361,6 +463,8 @@ struct LiveTail {
     partial: bool,
     /// The full stop: nothing is cut, long rows wrap.
     expanded: bool,
+    /// The settled report, as the open row draws it.
+    report: Rc<RefCell<ReportRows>>,
 }
 
 impl LiveTail {
@@ -372,7 +476,13 @@ impl LiveTail {
 impl Component for LiveTail {
     fn render(&mut self, width: u16) -> Vec<String> {
         if !self.is_live() {
-            return summary_rows(&self.fallback, width as usize, self.expanded);
+            return if self.expanded {
+                self.report
+                    .borrow_mut()
+                    .render(&self.fallback, width as usize)
+            } else {
+                summary_rows(&self.fallback, width as usize)
+            };
         }
         let t = theme();
         let gutter = String::new();
@@ -415,6 +525,7 @@ fn agent_result(
         fallback: result_text(result.content),
         partial: options.is_partial,
         expanded: options.expanded,
+        report: report_rows(ctx.objects),
     };
     if view.is_live() {
         ctx.state.insert(LIVE_KEY.into(), Value::Bool(true));
@@ -572,7 +683,11 @@ pub fn task_output_definition() -> ToolRenderDefinition {
                     .and_then(Value::as_str)
                     .and_then(elapsed_for_run);
             }
-            Ok(peek_body(result_text(result.content), options.expanded))
+            Ok(peek_body(
+                result_text(result.content),
+                options.expanded,
+                report_rows(ctx.objects),
+            ))
         })),
     }
 }

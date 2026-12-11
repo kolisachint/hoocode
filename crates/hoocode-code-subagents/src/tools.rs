@@ -489,6 +489,7 @@ fn announce_run(
 
 /// Update the task panel from a finished dispatch and shape the tool result.
 /// A foreground failure is an error; a background one is a notification.
+#[allow(clippy::too_many_arguments)]
 fn finalize_dispatch_result(
     model_line: &str,
     dispatch: &TaskResult,
@@ -497,6 +498,7 @@ fn finalize_dispatch_result(
     task_id: u64,
     resume_label: Option<&str>,
     background: Option<&Background>,
+    handoff: &Handoff,
 ) -> Result<AgentToolResult, ToolError> {
     let result = dispatch.result.as_ref();
     // Every outcome names the label to resume by, when the run left a session.
@@ -637,11 +639,25 @@ fn finalize_dispatch_result(
         } else {
             String::new()
         };
+        // The report rides in the notification itself, so the main agent
+        // does not spend a turn on AgentOutput to read it. The first line is
+        // kept as it was: the TUI's notice card is drawn from it alone.
+        let report = handoff.report(run_id, &answer, true);
+        let delivered = subagent_inbox().deliver_in(
+            background.session.as_deref(),
+            &background.task_id,
+            report.path.clone(),
+        );
+        let body = if delivered.is_some() {
+            report.text
+        } else {
+            // An AgentOutput call collected it first: it is already in context.
+            format!("(Already read with AgentOutput(\"{}\").)", background.label)
+        };
         let text = format!(
-            "{} finished ✓{partial_note} — {}.{tail}\nRead the full result with AgentOutput(\"{}\").\n{line}{resume_line}",
+            "{} finished ✓{partial_note} — {}.{tail}\n{line}{resume_line}\n\n{body}",
             background.named(),
             summarize(&answer),
-            background.label
         );
         return Ok(text_result(
             text,
@@ -655,10 +671,87 @@ fn finalize_dispatch_result(
             ),
         ));
     }
+    let report = handoff.report(run_id, &answer, false);
     Ok(text_result(
-        format!("{line}\n\n{answer}{resume_line}"),
+        format!("{line}\n\n{}{resume_line}", report.text),
         details(subagent_type, true, None, task_id, Some(run_id), false),
     ))
+}
+
+/// Where and how much of a finished run's report goes back to the caller.
+struct Handoff<'a> {
+    cwd: &'a Path,
+    /// `subagentReportMaxTokens`: past it, the report is cut and the rest
+    /// left in a file.
+    max_tokens: u64,
+}
+
+/// A report as handed back: the text for the tool result, and the file
+/// holding it in full when one was written.
+struct HandedReport {
+    text: String,
+    path: Option<String>,
+}
+
+/// Characters per token, the usual estimate for English and code.
+const CHARS_PER_TOKEN: u64 = 4;
+
+impl Handoff<'_> {
+    /// The report for the tool result, cut at about `max_tokens`.
+    ///
+    /// A background report is always written to `report.md` in the run's
+    /// dispatch directory (the notification collects it, so `AgentOutput`
+    /// can then only point there). A foreground one is written only when it
+    /// is cut. Writing fails quietly: the cut text still says how long the
+    /// report was.
+    fn report(&self, run_id: &str, answer: &str, always_save: bool) -> HandedReport {
+        let cap = usize::try_from(self.max_tokens.saturating_mul(CHARS_PER_TOKEN))
+            .unwrap_or(usize::MAX)
+            .max(1);
+        let cut = cut_report(answer, cap);
+        if cut.is_none() && !always_save {
+            return HandedReport {
+                text: answer.to_string(),
+                path: None,
+            };
+        }
+        let path = hoocode_code_paths::dispatch_task_dir(self.cwd, run_id).join("report.md");
+        let written = crate::result::write_file_atomic(&path, answer).is_ok();
+        let path = written.then(|| path.display().to_string());
+        let Some(kept) = cut else {
+            return HandedReport {
+                text: answer.to_string(),
+                path,
+            };
+        };
+        let total = answer.chars().count() as u64 / CHARS_PER_TOKEN;
+        let kept_tokens = kept.chars().count() as u64 / CHARS_PER_TOKEN;
+        let pointer = match &path {
+            Some(path) => format!(
+                "[Report cut at about {kept_tokens} of about {total} tokens. The full report is in {path}: Read it for the rest.]"
+            ),
+            None => format!(
+                "[Report cut at about {kept_tokens} of about {total} tokens; the rest could not be saved.]"
+            ),
+        };
+        HandedReport {
+            text: format!("{kept}\n\n{pointer}"),
+            path,
+        }
+    }
+}
+
+/// The report cut to at most `cap` characters, at the last line break in its
+/// last fifth when there is one; `None` when it fits.
+fn cut_report(answer: &str, cap: usize) -> Option<&str> {
+    let (end, _) = answer.char_indices().nth(cap)?;
+    let head = &answer[..end];
+    let floor = head.len() - head.len() / 5;
+    let end = match head.rfind('\n') {
+        Some(i) if i >= floor => i,
+        _ => end,
+    };
+    Some(answer[..end].trim_end())
 }
 
 /// Bind a background run's inbox record (reserved at its placeholder, or new).
@@ -1146,6 +1239,10 @@ async fn execute_task_inner(
                     resumable_label(&cwd, parent_session.as_deref(), &session_id, &label)
                         .as_deref(),
                     None,
+                    &Handoff {
+                        cwd: &cwd,
+                        max_tokens: pool.report_max_tokens(),
+                    },
                 )
             }
             Err(error) => {
@@ -1277,6 +1374,10 @@ async fn execute_task_inner(
                             resumable_label(&cwd, parent_session.as_deref(), &pool_task_id, &label)
                                 .as_deref(),
                             Some(&background),
+                            &Handoff {
+                                cwd: &cwd,
+                                max_tokens: pool.report_max_tokens(),
+                            },
                         );
                     }
                     Err(error) => agent_log(&format!(
@@ -1304,6 +1405,10 @@ async fn execute_task_inner(
                     resumable_label(&cwd, parent_session.as_deref(), &pool_task_id, &label)
                         .as_deref(),
                     Some(&background),
+                    &Handoff {
+                        cwd: &cwd,
+                        max_tokens: pool.report_max_tokens(),
+                    },
                 )
             }
             Err(error) => {
@@ -1351,6 +1456,10 @@ async fn execute_task_inner(
                         resumable_label(&cwd, parent_session.as_deref(), &pool_task_id, &label)
                             .as_deref(),
                         None,
+                        &Handoff {
+                            cwd: &cwd,
+                            max_tokens: pool.report_max_tokens(),
+                        },
                     );
                 }
                 Err(error) => agent_log(&format!(
@@ -1377,6 +1486,10 @@ async fn execute_task_inner(
             task_id,
             resumable_label(&cwd, parent_session.as_deref(), &pool_task_id, &label).as_deref(),
             None,
+            &Handoff {
+                cwd: &cwd,
+                max_tokens: pool.report_max_tokens(),
+            },
         ),
         Err(error) => {
             mark_dispatch_failed(task_id, &pool_task_id);
@@ -1776,9 +1889,13 @@ fn describe_record(
         }
         TaskLifecycle::Collected => text_result(
             format!(
-                "{} was already delivered — {}.",
+                "{} was already delivered — {}.{}",
                 rec.named(),
-                rec.summary_line.as_deref().unwrap_or("(no summary kept)")
+                rec.summary_line.as_deref().unwrap_or("(no summary kept)"),
+                rec.report_path
+                    .as_deref()
+                    .map(|path| format!(" The full report is in {path}."))
+                    .unwrap_or_default()
             ),
             output_details(Some(&handle), "collected", true, None),
         ),
@@ -1798,5 +1915,53 @@ fn describe_record(
                 output_details(Some(&handle), other.as_str(), false, None),
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod handoff_tests {
+    use super::{cut_report, Handoff};
+
+    #[test]
+    fn a_report_that_fits_is_not_cut() {
+        assert_eq!(cut_report("short", 100), None);
+        assert_eq!(cut_report("12345", 5), None);
+    }
+
+    #[test]
+    fn a_long_report_is_cut_at_a_late_line_break_or_at_the_cap() {
+        let text = format!("{}\n{}", "a".repeat(90), "b".repeat(50));
+        assert_eq!(cut_report(&text, 100), Some("a".repeat(90).as_str()));
+        // A line break early in the text is not used: too much would be lost.
+        let text = format!("{}\n{}", "a".repeat(10), "b".repeat(200));
+        assert_eq!(cut_report(&text, 100).unwrap().chars().count(), 100);
+        // Cut on a character, never inside one.
+        let text = "é".repeat(300);
+        assert_eq!(cut_report(&text, 100).unwrap().chars().count(), 100);
+    }
+
+    #[test]
+    fn a_cut_report_points_to_the_full_text_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let handoff = Handoff {
+            cwd: dir.path(),
+            max_tokens: 10,
+        };
+        let answer = "line one is here\n".repeat(20);
+        let report = handoff.report("dispatch-x", &answer, false);
+        let path = report.path.unwrap();
+        assert!(report.text.len() < answer.len());
+        assert!(report
+            .text
+            .contains(&format!("The full report is in {path}")));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), answer);
+        // A short foreground report is handed back whole, with no file.
+        let report = handoff.report("dispatch-y", "short", false);
+        assert_eq!(report.text, "short");
+        assert!(report.path.is_none());
+        // A short background report is saved too.
+        let report = handoff.report("dispatch-z", "short", true);
+        assert_eq!(report.text, "short");
+        assert!(report.path.is_some());
     }
 }

@@ -246,18 +246,31 @@ pub struct BuildSubagentResultOptions {
     /// The supervisor stopped the run for lack of progress or over the memory
     /// limit. Not a deadline: the run did not use up its time.
     pub stalled: bool,
+    /// The run was asked to wrap up, or stopped, at its token limit.
+    pub reached_token_limit: bool,
+    /// The run kept repeating the same tool call with the same result and was
+    /// asked to wrap up, or stopped.
+    pub looping: bool,
 }
 
 impl BuildSubagentResultOptions {
     /// Whether the run was cut short rather than finished on its own terms.
     fn cut_short(&self) -> bool {
-        self.reached_max_turns || self.reached_deadline || self.stalled
+        self.reached_max_turns
+            || self.reached_deadline
+            || self.stalled
+            || self.reached_token_limit
+            || self.looping
     }
 
     /// The stop reason named in the summary when the run has no final text.
     fn stop_reason(&self) -> Option<&'static str> {
         if self.stalled {
             Some("stalled")
+        } else if self.looping {
+            Some("looping")
+        } else if self.reached_token_limit {
+            Some("token-limit")
         } else if self.reached_deadline {
             Some("deadline")
         } else if self.reached_max_turns {

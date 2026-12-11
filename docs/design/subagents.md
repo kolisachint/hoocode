@@ -34,7 +34,10 @@ Resolution: frontmatter (where the agent has the key), then `HOOCODE_*` env, the
 |---|---|---|---|---|
 | Turns per run | 200 | `subagentMaxTurns` | `HOOCODE_SUBAGENT_MAX_TURNS` (frontmatter `maxTurns`) | Asked to wrap up at 90%; stopped at the cap |
 | Token budget (advisory) | 150k; general-purpose 300k | `subagentTokenBudget` | `HOOCODE_SUBAGENT_TOKEN_BUDGET` (frontmatter `tokenBudget`) | `budget_warning` 80%, `budget_exceeded` 100%. Never stops |
-| Deadline | 4 h base; load-scaled to 4 h 30 m | `subagentDeadlineMinutes` | `HOOCODE_SUBAGENT_DEADLINE_MS` | Child wraps up 90 s before the base; parent kills at the scaled deadline |
+| Time limit (deadline) | 60 min base; load-scaled to 90 min | `subagentDeadlineMinutes` | `HOOCODE_SUBAGENT_DEADLINE_MS` | Child wraps up at 80% of the base (or 90 s before it, if sooner); parent kills at the scaled deadline. A model-fallback retry gets only the time left (skipped under 2 min) |
+| Token limit | 2× the token budget: 300k; general-purpose 600k | `subagentTokenLimit` | `HOOCODE_SUBAGENT_TOKEN_LIMIT` | Counts generated tokens (output + cache writes). Child wraps up at 80%; stopped at 100%. Settles `partial` |
+| Repeated calls | Same call, same result, 3 times in the last 10 calls | none | none | 1st: told to change approach. 2nd: asked for its summary. 3rd: stopped. Polling tools (`AgentOutput`, `ShellOutput`) never count |
+| Report handed back | 8000 tokens (about 32k chars) | `subagentReportMaxTokens` | `HOOCODE_SUBAGENT_REPORT_MAX_TOKENS` | Longer reports are cut at a line break with a pointer to `report.md` in the run's dispatch dir |
 | Progress stall | 20 min, load-scaled | `subagentStallSeconds` | `HOOCODE_SUBAGENT_STALL_MS` | SIGUSR1, 30 s grace, SIGKILL |
 | Tool in flight | 30 min × load; a Shell call gets max(this, its timeout + 60 s) | `subagentToolStallSeconds` | `HOOCODE_SUBAGENT_TOOL_STALL_MS` | As progress stall. `timeout: 0` = unbounded |
 | Child RSS | 4096 MiB | `subagentMaxRssMb` | `HOOCODE_SUBAGENT_MAX_RSS_MB` | Child reaped |
@@ -105,8 +108,9 @@ Report: status (complete | partial | failed) · summary · files changed · comm
 | Heartbeat | Stdout silent past 60 s is one signal. Silence alone is not progress |
 | Stall | No progress (turn end or tool event) for 20 min, load-scaled. Also a tool in flight past its bound |
 | Reap | SIGUSR1 to the child pid only. The child writes a partial `result.json` and exits. 30 s grace, then SIGKILL. A valid partial result is accepted |
-| Wrap-up | The child gets `--deadline-ms` = base 4 h and wraps up 90 s before it. Settles `partial`, confidence 0.6 |
-| Deadline kill | Parent SIGTERMs the child group at the scaled deadline (≤ 4 h 30 m). A valid result is still accepted |
+| Wrap-up | The child gets `--deadline-ms` = base 60 min and `--token-limit`. It wraps up at 80% of either. Settles `partial`, confidence 0.6 |
+| Deadline kill | Parent SIGTERMs the child group at the scaled deadline (≤ 90 min). A valid result is still accepted |
+| Handoff | A background run's notification carries its whole report (up to `subagentReportMaxTokens`); the run is collected then, so no `AgentOutput` turn is needed. The report is also saved as `report.md` in its dispatch dir, which a later `AgentOutput` names. The first line stays `label ("…") finished ✓ — summary`, which the TUI notice draws |
 | Settle | Valid `result.json` = success. Killed with a valid result = `partial`, never `complete`. Killed without one = `failed` or `cancelled`, with cause and an 8 KB stderr tail in `output.json` |
 | Fallback | Region error or `finish_reason: error` retries on the parent's concrete model (`inherited_model`). Never a user cancel |
 | Write error | `result.json` written atomically. A failed write is logged and the child exits non-zero |
@@ -254,6 +258,11 @@ Decided 2026-11-25 (Decisions): the parked-call entry format, the follow view, `
 | 2026-10-05 | Stall is a signal: SIGUSR1, grace, SIGKILL. A valid partial result is accepted |
 | 2026-10-05 | Killed with a valid result settles `partial`. No prose `error` on killed tasks |
 | 2026-10-10 | One deadline for every agent type: 4 h base, load-scaled to 4 h 30 m |
+| 2026-12-11 | Subagent time limit 60 min (was 4 h); detached sessions keep 4 h. Wrap-up at 80% so a run inside a long Shell call still gets its steer before the kill |
+| 2026-12-11 | Enforced token limit beside the advisory budget: 2× the budget in generated tokens (output + cache writes). Not total tokens: those re-count the context every turn and grow with the square of the turns, and they depend on whether the provider caches |
+| 2026-12-11 | Repeat check: tool, arguments and result must all match, so an edit-and-retest cycle never counts. It reads only `turn_end`, no session lock |
+| 2026-12-11 | A background notification carries the full report (capped, the rest in `report.md`). `result.json` keeps the reference fields; no `stop_reason` field (the replay snapshot pins the format) |
+| 2026-12-11 | Deferred: an idle main loop that waits on subagents without a turn, auto-background of long foreground runs, cost limits, per-call time or token overrides |
 | 2026-10-10 | Parent can poll and cancel a run (`AgentOutput` with or without `cancel: true`) |
 | 2026-10-08 | Tool names `Agent` and `AgentOutput`. No aliases |
 | 2026-10-09 | Background by default. Frontmatter `background: false` is honoured. The parent's argument wins |
