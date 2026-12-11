@@ -347,6 +347,11 @@ pub(crate) const REPORT_MAX_ROWS: usize = 400;
 #[derive(Default)]
 struct ReportRows {
     md: Option<Markdown>,
+    /// The body last handed to the parser, so an unchanged body is neither
+    /// copied nor compared inside the parser on every frame.
+    source: String,
+    /// Source lines left out of the parse (past [`REPORT_MAX_ROWS`]).
+    rest_lines: usize,
 }
 
 /// The key a block keeps its [`ReportRows`] under in its renderer objects.
@@ -370,7 +375,7 @@ impl ReportRows {
     fn render(&mut self, body: &str, width: usize) -> Vec<String> {
         let md = self.md.get_or_insert_with(|| {
             Markdown::new(
-                body,
+                "",
                 0,
                 0,
                 get_markdown_theme(),
@@ -380,7 +385,23 @@ impl ReportRows {
                 }),
             )
         });
-        md.set_text(body);
+        if self.source != body {
+            // Parse only the lines that can show: each source line draws at
+            // least one row, so the first REPORT_MAX_ROWS lines are enough.
+            // A 32k-character report parsed whole took 125 ms cold.
+            let head_end = body
+                .match_indices('\n')
+                .nth(REPORT_MAX_ROWS - 1)
+                .map_or(body.len(), |(i, _)| i);
+            // `head_end` is a line break's byte, so both halves are whole.
+            let (head, rest) = (
+                body.get(..head_end).unwrap_or(body),
+                body.get(head_end..).unwrap_or(""),
+            );
+            self.rest_lines = rest.lines().filter(|l| !l.is_empty()).count();
+            md.set_text(head);
+            self.source = body.to_string();
+        }
         let rendered = md.render_shared(width.max(1) as u16);
         // Markdown pads blocks with blank rows; the block draws its own gap.
         let start = rendered
@@ -393,8 +414,9 @@ impl ReportRows {
             .map_or(start, |i| i + 1);
         let rows = &rendered[start..end];
         let mut out: Vec<String> = rows.iter().take(REPORT_MAX_ROWS).cloned().collect();
-        if rows.len() > REPORT_MAX_ROWS {
-            out.push(more_lines_hint(rows.len() - REPORT_MAX_ROWS));
+        let hidden = rows.len().saturating_sub(REPORT_MAX_ROWS) + self.rest_lines;
+        if hidden > 0 {
+            out.push(more_lines_hint(hidden));
         }
         out
     }
