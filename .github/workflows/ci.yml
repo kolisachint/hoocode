@@ -156,7 +156,8 @@ jobs:
   test-macos:
     # The full suite already runs on Linux (`test`); macOS runs only the
     # platform-sensitive packages, so the macOS-only failures (/private temp
-    # paths, NFD names, option+ key labels, pbcopy, OS appearance, memory
+    # paths, NFD names, option+ key labels, pbcopy, OS appearance, the path
+    # a binary started through a link reports for self-update, memory
     # limits) must not come back without paying for the whole workspace on a
     # scarce runner.
     needs: changes
@@ -186,6 +187,7 @@ jobs:
           -p hoocode-code-tui-keybindings
           -p hoocode-code-media
           -p hoocode-code-tui-theme
+          -p hoocode-code-update
           -p hoocode-runtime
       - run: sccache --show-stats
         if: always()

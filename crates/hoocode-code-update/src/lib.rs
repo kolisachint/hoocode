@@ -1711,7 +1711,8 @@ mod tests {
         std::fs::write(&exe, b"old").unwrap();
         let script = b"#!/bin/sh\necho hoocode 9.9.9\n";
         let out = replace_binary_at(&exe, script, Some("9.9.9")).unwrap();
-        assert_eq!(out, exe);
+        // The real path: macOS temp dirs sit under the `/private` link.
+        assert_eq!(out, std::fs::canonicalize(&exe).unwrap());
         assert_eq!(std::fs::read(&exe).unwrap(), script);
         assert_no_temp_left(dir.path());
         // A replacement that cannot start is refused and the old file stays.
@@ -1878,7 +1879,7 @@ mod tests {
         let deleted = PathBuf::from(format!("{} (deleted)", exe.display()));
         let script = b"#!/bin/sh\necho hoocode 9.9.9\n";
         let out = replace_binary_at(&deleted, script, Some("9.9.9")).unwrap();
-        assert_eq!(out, exe);
+        assert_eq!(out, std::fs::canonicalize(&exe).unwrap());
         assert_eq!(std::fs::read(&exe).unwrap(), script);
         assert!(
             !deleted.exists(),
