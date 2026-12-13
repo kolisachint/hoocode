@@ -6,14 +6,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
-use hoocode_agent_types::{AgentToolResult, PermissionGate};
+use hoocode_agent_types::AgentToolResult;
 use hoocode_ai_provider_faux::{
     faux_assistant_message, faux_tool_call, register_faux_provider, FauxModelDefinition,
     FauxProvider, FauxProviderRegistration, FauxResponseStep, RegisterFauxProviderOptions,
 };
 use hoocode_ai_types::{Content, Model, StopReason, ThinkingLevel};
 use hoocode_app_server::{
-    AppServer, ModelEntry, SavedSession, ScopedInfo, ServerConfig, SessionFactory,
+    AppServer, ModelEntry, SavedSession, ScopedInfo, ServerConfig, SessionFactory, SessionHooks,
 };
 use hoocode_code_agent_session::{
     create_agent_session, AgentSession, AgentSessionServices, BaseTools, CreateAgentSessionOptions,
@@ -167,12 +167,7 @@ impl Factory {
         }
     }
 
-    fn session(
-        &self,
-        model: Model,
-        manager: SessionManager,
-        gate: Arc<dyn PermissionGate>,
-    ) -> AgentSession {
+    fn session(&self, model: Model, manager: SessionManager, hooks: SessionHooks) -> AgentSession {
         let services = AgentSessionServices {
             cwd: self.dir.clone(),
             agent_dir: self.dir.clone(),
@@ -188,9 +183,12 @@ impl Factory {
             CreateAgentSessionOptions {
                 model: Some(model),
                 base_tools: Some(BaseTools::Override(vec![])),
-                custom_tools: vec![fake_bash()],
+                custom_tools: vec![
+                    fake_bash(),
+                    hoocode_code_tools_optin::create_ask_options_tool_definition(hooks.ask),
+                ],
                 stream_fn: Some(Arc::new(self.faux.stream_fn())),
-                permission_gate: Some(gate),
+                permission_gate: Some(hooks.gate),
                 ..Default::default()
             },
         )
@@ -203,21 +201,17 @@ impl Factory {
 }
 
 impl SessionFactory for Factory {
-    fn create(
-        &self,
-        model: Option<&str>,
-        gate: Arc<dyn PermissionGate>,
-    ) -> Result<AgentSession, String> {
+    fn create(&self, model: Option<&str>, hooks: SessionHooks) -> Result<AgentSession, String> {
         let model = self.pick(model)?;
         let manager = SessionManager::create(self.dir.to_string_lossy(), Some(self.sessions_dir()));
-        Ok(self.session(model, manager, gate))
+        Ok(self.session(model, manager, hooks))
     }
 
     fn open(
         &self,
         path: &Path,
         model: Option<&str>,
-        gate: Arc<dyn PermissionGate>,
+        hooks: SessionHooks,
     ) -> Result<AgentSession, String> {
         let manager = SessionManager::open(path, Some(self.sessions_dir()), None);
         // Like the real factory: no model named means the saved one.
@@ -229,7 +223,7 @@ impl SessionFactory for Factory {
             (None, Some(saved)) => saved,
             (model, _) => self.pick(model)?,
         };
-        Ok(self.session(model, manager, gate))
+        Ok(self.session(model, manager, hooks))
     }
 
     fn models(&self) -> Vec<ModelEntry> {
@@ -430,9 +424,13 @@ impl Client {
     }
 
     async fn initialize(&mut self) {
+        self.initialize_with(json!({"experimentalApi": true})).await;
+    }
+
+    async fn initialize_with(&mut self, capabilities: Value) {
         self.ok(
             "initialize",
-            json!({"clientInfo": {"name": "test", "version": "1"}, "capabilities": {"experimentalApi": true}}),
+            json!({"clientInfo": {"name": "test", "version": "1"}, "capabilities": capabilities}),
         )
         .await;
         self.send(json!({"method": "initialized"})).await;
@@ -1740,5 +1738,136 @@ async fn interrupt_ends_an_open_client_tool_call_and_a_resume_replays_it() {
     let resolved = a.notification("serverRequest/resolved").await;
     assert_eq!(resolved["requestId"], first["id"]);
     let completed = a.notification("turn/completed").await;
+    assert_eq!(completed["turn"]["status"], json!("interrupted"));
+}
+
+/// The model's `AskUserQuestion` with one question: a recommended option and a free answer.
+fn ask_call() -> FauxResponseStep {
+    client_tool_call(
+        "AskUserQuestion",
+        json!({"questions": [{"question": "Which database?", "detail": "Both work.",
+            "options": [{"label": "Postgres", "recommended": true},
+                {"label": "SQLite", "description": "One file"}],
+            "allow_custom": true}]}),
+    )
+}
+
+/// A client that answers questions, on a new thread.
+async fn asking_client(s: &Setup) -> (Client, String) {
+    let mut c = Client::connect(&s.server);
+    c.initialize_with(json!({"experimentalApi": true, "requestUserInput": true}))
+        .await;
+    let thread = start_thread(&mut c).await;
+    (c, thread)
+}
+
+fn item_text(completed: &Value) -> String {
+    dynamic_item(completed)["contentItems"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_question_goes_to_a_client_that_answers_questions_and_its_answer_is_the_result() {
+    let s = setup(false);
+    s.faux
+        .set_responses(vec![ask_call(), reply("going with it")]);
+    let (mut c, thread) = asking_client(&s).await;
+    let turn = start_turn(&mut c, &thread, "set up storage").await;
+
+    let request = c.server_request("item/tool/requestUserInput").await;
+    assert_eq!(
+        request["params"],
+        json!({"threadId": thread, "turnId": turn, "itemId": "call-1", "isBlocking": true,
+            "autoResolutionMs": null,
+            "questions": [{"id": "q0", "header": "Which database?",
+                "question": "Which database?\n\nBoth work.", "isOther": true, "isSecret": false,
+                "options": [{"label": "Postgres", "description": "", "recommended": true},
+                    {"label": "SQLite", "description": "One file"}]}]})
+    );
+    c.next_where("waitingOnUserInput", |v| {
+        v["method"] == "thread/status/changed"
+            && v["params"]["status"]["activeFlags"]
+                .as_array()
+                .is_some_and(|f| f.contains(&json!("waitingOnUserInput")))
+    })
+    .await;
+    c.send(json!({"id": request["id"], "result": {"answers": {"q0": {"answers": ["SQLite"]}}}}))
+        .await;
+
+    let resolved = c.notification("serverRequest/resolved").await;
+    assert_eq!(resolved["requestId"], request["id"]);
+    let completed = c.notification("turn/completed").await;
+    assert_eq!(completed["turn"]["status"], json!("completed"));
+    let item = dynamic_item(&completed);
+    assert_eq!(item["tool"], json!("AskUserQuestion"));
+    assert!(item_text(&completed).contains("→ SQLite"), "{item}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_empty_answer_or_an_error_skips_the_question() {
+    let s = setup(false);
+    s.faux.set_responses(vec![
+        ask_call(),
+        reply("skipped once"),
+        ask_call(),
+        reply("skipped twice"),
+    ]);
+    let (mut c, thread) = asking_client(&s).await;
+    for answer in [
+        json!({"result": {"answers": {}}}),
+        json!({"error": {"code": -32000, "message": "closed"}}),
+    ] {
+        start_turn(&mut c, &thread, "ask").await;
+        let request = c.server_request("item/tool/requestUserInput").await;
+        let mut message = answer.clone();
+        message["id"] = request["id"].clone();
+        c.send(message).await;
+        let completed = c.notification("turn/completed").await;
+        assert!(
+            item_text(&completed).starts_with("Skipped by user"),
+            "{answer}: {completed}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_client_that_does_not_answer_questions_is_never_asked() {
+    let s = setup(false);
+    s.faux
+        .set_responses(vec![ask_call(), reply("my best guess")]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let thread = start_thread(&mut c).await;
+    start_turn(&mut c, &thread, "ask").await;
+    let completed = c.notification("turn/completed").await;
+    assert!(
+        item_text(&completed).contains("no interactive UI"),
+        "{completed}"
+    );
+    assert!(
+        !c.drain_backlog()
+            .iter()
+            .any(|v| v["method"] == "item/tool/requestUserInput"),
+        "no question is sent"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn interrupt_ends_an_open_question() {
+    let s = setup(false);
+    s.faux.set_responses(vec![ask_call(), reply("never")]);
+    let (mut c, thread) = asking_client(&s).await;
+    let turn = start_turn(&mut c, &thread, "ask").await;
+    let request = c.server_request("item/tool/requestUserInput").await;
+    c.ok(
+        "turn/interrupt",
+        json!({"threadId": thread, "turnId": turn}),
+    )
+    .await;
+    let resolved = c.notification("serverRequest/resolved").await;
+    assert_eq!(resolved["requestId"], request["id"]);
+    let completed = c.notification("turn/completed").await;
     assert_eq!(completed["turn"]["status"], json!("interrupted"));
 }

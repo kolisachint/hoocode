@@ -407,11 +407,12 @@ fn custom_tools(
     cwd: &std::path::Path,
     interactive: bool,
     jobs: Option<&hoocode_code_tool_bash::JobRegistry>,
+    ask_host: Option<Arc<dyn hoocode_code_tools_optin::AskOptionsHost>>,
 ) -> Vec<ToolDefinition> {
-    let ask_host: Arc<dyn hoocode_code_tools_optin::AskOptionsHost> = if interactive {
-        Arc::new(hoocode_code_tui_app::dialog_bridge::TuiAskOptionsHost)
-    } else {
-        Arc::new(hoocode_code_tools_optin::NoUi)
+    let ask_host: Arc<dyn hoocode_code_tools_optin::AskOptionsHost> = match ask_host {
+        Some(host) => host,
+        None if interactive => Arc::new(hoocode_code_tui_app::dialog_bridge::TuiAskOptionsHost),
+        None => Arc::new(hoocode_code_tools_optin::NoUi),
     };
     let mut tools = vec![hoocode_code_tools_optin::create_ask_options_tool_definition(ask_host)];
     // hoocode-ts's `loop` extension registers the Cron tools after ask_options,
@@ -883,7 +884,7 @@ fn create_runtime(
     session_manager: SessionManager,
     session_start_event: Option<SessionStartEvent>,
     interactive: bool,
-    gate: Option<Arc<dyn PermissionGate>>,
+    server_hooks: Option<hoocode_app_server::SessionHooks>,
     is_app_server: bool,
     auto_name: AutoNameMode,
 ) -> (AgentSession, AgentSessionServices, Diagnostics) {
@@ -960,7 +961,7 @@ fn create_runtime(
         options,
         session_start_event,
         interactive,
-        gate,
+        server_hooks,
         &plugins,
         &mut diagnostics,
         is_app_server,
@@ -1006,7 +1007,7 @@ fn assemble_session(
     model_options: ModelOptions,
     session_start_event: Option<SessionStartEvent>,
     interactive: bool,
-    gate: Option<Arc<dyn PermissionGate>>,
+    server_hooks: Option<hoocode_app_server::SessionHooks>,
     plugins: &hoocode_code_plugins::PluginSet,
     diagnostics: &mut Diagnostics,
     is_app_server: bool,
@@ -1015,7 +1016,11 @@ fn assemble_session(
     let light = args.light.unwrap_or_else(|| settings.light());
     // The gate is built here, not at `create_agent_session`, so the plugin tools' network
     // calls can ask the same one (see `ext_tools`).
-    let gate = gate.unwrap_or_else(|| build_permission_gate(args, interactive, &cwd));
+    // The app-server installs its own gate and `AskUserQuestion` host in its sessions.
+    let (gate, ask_host) = match server_hooks {
+        Some(hooks) => (hooks.gate, Some(hooks.ask)),
+        None => (build_permission_gate(args, interactive, &cwd), None),
+    };
     // Tier C native helpers (PL-18): one supervisor per root session, created here without
     // starting any process. The plugin source and the Shell env share it (see `native_tools`);
     // it is rebuilt when the plugin set changes and shut down when the session ends. A subagent
@@ -1106,7 +1111,14 @@ fn assemble_session(
     } else {
         // The plugin tools (`ext_`) are attached after the session exists, from its plugin
         // source, so they can follow the plugins (see `plugin_live`).
-        let custom = custom_tools(args, &settings, &cwd, interactive, jobs.as_ref());
+        let custom = custom_tools(
+            args,
+            &settings,
+            &cwd,
+            interactive,
+            jobs.as_ref(),
+            ask_host.clone(),
+        );
         // Shell commands get the tier C identity plus the started helpers' sockets (spec D5)
         // through the spawn hook; a session with no helper gets no extra variable, so these
         // match the default tools exactly until a helper exists. In a subagent the hook
@@ -1971,7 +1983,7 @@ impl AppServerSessions {
         &self,
         manager: SessionManager,
         model: Option<&str>,
-        gate: Arc<dyn PermissionGate>,
+        hooks: hoocode_app_server::SessionHooks,
     ) -> Result<AgentSession, String> {
         let mut args = self.args.clone();
         // Clients send their own default model (e.g. the Codex TUI's). Only
@@ -1988,7 +2000,7 @@ impl AppServerSessions {
             manager,
             None,
             false,
-            Some(gate),
+            Some(hooks),
             true,
             AutoNameMode::Interactive,
         );
@@ -2005,24 +2017,24 @@ impl AppServerSessions {
     pub fn create(
         &self,
         model: Option<&str>,
-        gate: Arc<dyn PermissionGate>,
+        hooks: hoocode_app_server::SessionHooks,
     ) -> Result<AgentSession, String> {
         let manager = SessionManager::create(self.cwd.to_string_lossy(), self.session_dir.clone());
-        self.build(manager, model, gate)
+        self.build(manager, model, hooks)
     }
 
     pub fn open(
         &self,
         path: &std::path::Path,
         model: Option<&str>,
-        gate: Arc<dyn PermissionGate>,
+        hooks: hoocode_app_server::SessionHooks,
     ) -> Result<AgentSession, String> {
         let manager = SessionManager::open(path, self.session_dir.clone(), None);
         // Another process holds the file: refuse rather than hand out a read-only session.
         if let Some(pid) = manager.lock_held_by() {
             return Err(hoocode_code_session::session_in_use_message(pid, path));
         }
-        self.build(manager, model, gate)
+        self.build(manager, model, hooks)
     }
 
     /// The directory sessions for this workspace are saved in.
@@ -3655,10 +3667,17 @@ mod plugin_tool_gate_tests {
 
     fn names_for(argv: &[&str], settings: &SettingsManager) -> Vec<String> {
         let args = crate::args::parse_args(&argv.iter().map(|a| a.to_string()).collect::<Vec<_>>());
-        custom_tools(&args, settings, std::path::Path::new("/w"), false, None)
-            .into_iter()
-            .map(|t| t.name)
-            .collect()
+        custom_tools(
+            &args,
+            settings,
+            std::path::Path::new("/w"),
+            false,
+            None,
+            None,
+        )
+        .into_iter()
+        .map(|t| t.name)
+        .collect()
     }
 
     fn plugin_tools_in(names: &[String]) -> Vec<String> {
@@ -3684,7 +3703,7 @@ mod plugin_tool_gate_tests {
         assert!(settings.enable_background_shell());
         let args = crate::args::parse_args(&[]);
         let cwd = std::path::Path::new("/w");
-        let off: Vec<String> = custom_tools(&args, &settings, cwd, false, None)
+        let off: Vec<String> = custom_tools(&args, &settings, cwd, false, None, None)
             .into_iter()
             .map(|t| t.name)
             .collect();
@@ -3692,7 +3711,7 @@ mod plugin_tool_gate_tests {
         assert!(!off.iter().any(|n| n == SHELL_KILL_TOOL_NAME), "{off:?}");
 
         let jobs = JobRegistry::new("/unused/jobs", LocalBashOperations::new(None));
-        let on: Vec<String> = custom_tools(&args, &settings, cwd, false, Some(&jobs))
+        let on: Vec<String> = custom_tools(&args, &settings, cwd, false, Some(&jobs), None)
             .into_iter()
             .map(|t| t.name)
             .collect();

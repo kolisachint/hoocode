@@ -40,6 +40,8 @@ pub mod methods {
     pub const FILE_CHANGE_REQUEST_APPROVAL: &str = "item/fileChange/requestApproval";
     /// Server request: run one of the client's own tools (`dynamicTools`).
     pub const DYNAMIC_TOOL_CALL: &str = "item/tool/call";
+    /// Server request: put the model's `AskUserQuestion` questions to the user.
+    pub const TOOL_REQUEST_USER_INPUT: &str = "item/tool/requestUserInput";
 }
 
 // ---------------------------------------------------------------------------
@@ -61,6 +63,10 @@ pub struct InitializeCapabilities {
     pub experimental_api: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opt_out_notification_methods: Option<Vec<String>>,
+    /// hoocode's addition: the client answers `item/tool/requestUserInput`. Without it the model's
+    /// `AskUserQuestion` is told there is no UI.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub request_user_input: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -523,6 +529,64 @@ pub struct DynamicToolCallResponse {
     pub success: bool,
 }
 
+// ---------------------------------------------------------------------------
+// Server requests (questions)
+
+/// `item/tool/requestUserInput`: the model asks the user one or more questions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolRequestUserInputParams {
+    pub thread_id: String,
+    pub turn_id: String,
+    /// The `AskUserQuestion` call's id.
+    pub item_id: String,
+    pub questions: Vec<UserInputQuestion>,
+    /// Always `true`: the turn waits for the answer.
+    pub is_blocking: bool,
+    /// Always `null`: hoocode never answers for the user.
+    pub auto_resolution_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserInputQuestion {
+    /// The key of this question's answer (`q0`, `q1`, …).
+    pub id: String,
+    /// A short label for the question.
+    pub header: String,
+    pub question: String,
+    /// The user may type their own answer.
+    pub is_other: bool,
+    pub is_secret: bool,
+    pub options: Option<Vec<UserInputOption>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserInputOption {
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+    /// hoocode's addition: the model's suggested pick. Written only when true.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recommended: bool,
+}
+
+/// The answer to `item/tool/requestUserInput`: question id → the chosen label or typed text. An
+/// empty `answers` map means the user skipped.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolRequestUserInputResponse {
+    #[serde(default)]
+    pub answers: std::collections::BTreeMap<String, UserInputAnswer>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UserInputAnswer {
+    #[serde(default)]
+    pub answers: Vec<String>,
+}
+
 /// One piece of a client tool's result. Kinds hoocode doesn't know parse as `Unknown`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
@@ -671,6 +735,48 @@ mod tests {
                 DynamicToolContentItem::Unknown,
             ]
         );
+    }
+
+    #[test]
+    fn user_input_request_shapes() {
+        let p = ToolRequestUserInputParams {
+            thread_id: "t".into(),
+            turn_id: "u".into(),
+            item_id: "c".into(),
+            questions: vec![UserInputQuestion {
+                id: "q0".into(),
+                header: "Database".into(),
+                question: "Which database?".into(),
+                is_other: true,
+                is_secret: false,
+                options: Some(vec![
+                    UserInputOption {
+                        label: "Postgres".into(),
+                        description: "".into(),
+                        recommended: true,
+                    },
+                    UserInputOption {
+                        label: "SQLite".into(),
+                        description: "small".into(),
+                        recommended: false,
+                    },
+                ]),
+            }],
+            is_blocking: true,
+            auto_resolution_ms: None,
+        };
+        assert_eq!(
+            serde_json::to_value(p).unwrap(),
+            json!({"threadId":"t","turnId":"u","itemId":"c","isBlocking":true,"autoResolutionMs":null,
+                "questions":[{"id":"q0","header":"Database","question":"Which database?","isOther":true,
+                    "isSecret":false,"options":[{"label":"Postgres","description":"","recommended":true},
+                    {"label":"SQLite","description":"small"}]}]})
+        );
+        let r: ToolRequestUserInputResponse =
+            serde_json::from_value(json!({"answers":{"q0":{"answers":["SQLite"]}}})).unwrap();
+        assert_eq!(r.answers["q0"].answers, vec!["SQLite".to_string()]);
+        let empty: ToolRequestUserInputResponse = serde_json::from_value(json!({})).unwrap();
+        assert!(empty.answers.is_empty());
     }
 
     #[test]

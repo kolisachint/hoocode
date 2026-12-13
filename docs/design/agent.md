@@ -195,7 +195,7 @@ App-server (`hoocode app-server`):
 
 | Method | Notes |
 |---|---|
-| `initialize` | Result: `userAgent`, `codexHome`, `platformFamily`, `platformOs`. |
+| `initialize` | Result: `userAgent`, `codexHome`, `platformFamily`, `platformOs`. `capabilities.requestUserInput: true` says the client answers questions (below). |
 | `thread/start` | New session in the server cwd. Optional `model`, `effort`, `dynamicTools`. Caller subscribes. |
 | `thread/resume` | By `threadId` or `path`. Rebuilds turns. Replays pending server requests to the caller. Optional `dynamicTools` replaces the thread's client tools between turns. |
 | `thread/list`, `thread/read`, `thread/unsubscribe` | Newest first, `limit` and `cursor`. `read` does not subscribe. |
@@ -226,6 +226,13 @@ Client tools (`dynamicTools`, 2026-12-13):
 - A call goes to every subscriber as the server request `item/tool/call` (`{threadId, turnId, callId, namespace: null, tool, arguments}`). The tool waits for `{contentItems: [{type: "inputText", text} | {type: "inputImage", imageUrl}], success}`. `success: false` fails the call with its text. A `data:` image becomes an image block; another URL is passed on as text; other kinds are dropped. An error reply fails the call.
 - Client tools are never gated: the client runs them and decides what to ask. They follow `--tools` and the deny list like plugin tools. The item is `dynamicToolCall`. No `active_flags` entry while a call runs.
 - First answer wins, as for approvals. Interrupt, unload and shutdown fail the open call; a resume replays it.
+
+Questions (`item/tool/requestUserInput`, 2026-12-13):
+
+- The model's `AskUserQuestion` reaches the client only if the client sent `capabilities.requestUserInput: true` in `initialize`. That flag is ours; Codex has none. A thread asks when at least one of its subscribers set it. Otherwise the tool says there is no UI, as in print mode, so a client with no person behind it (a script, CI) never stalls a turn.
+- The server request is Codex's `item/tool/requestUserInput`: `{threadId, turnId, itemId, questions: [{id, header, question, isOther, isSecret, options}], isBlocking: true, autoResolutionMs: null}`. `itemId` is the `AskUserQuestion` call id. Question ids are `q0`, `q1`, ... in order. `header` is the short form, `question` carries the detail after a blank line, `isOther` is `allow_custom`, `isSecret` is always false, and `options` carry `label`, `description` and `recommended` (ours) or are `null`.
+- The reply is `{answers: {q0: {answers: ["..."]}}}`; the first entry is the answer, chosen label or free text. An empty map, an error reply, interrupt, unload or shutdown skip the questions, and the tool says so.
+- While a question waits, the thread's `activeFlags` hold `waitingOnUserInput`. First answer wins, as for approvals; a resume replays the request.
 
 Model scope and effort over app-server:
 
@@ -272,6 +279,7 @@ rpc (`--mode rpc`):
 | 2026-11-11 | OAuth `state` is kept as built. Anthropic and Google send the PKCE verifier as `state`; ChatGPT sends a random UUID. Not verified against each provider's own client: the Claude Code login could not be read for how it builds `state` (its authorize endpoints were checked). Code unchanged. Risk: the verifier is in the authorize URL, so it can show in browser history and logs, which weakens PKCE against a leaked code. The redirect goes to a loopback address, and the code is single-use and short-lived. Revisit if a provider rejects it, or when someone can compare with the provider's client. (AU-7) |
 | 2026-11-19 | Tool items carry the tool event's `origin` and `render` (additive, written only when present). The item kind follows the origin: a plugin or MCP tool is `dynamicToolCall` even when its name is `Shell`, `Edit` or `Write`. History replay has no origin, so its items carry none. |
 | 2026-12-13 | App-server clients register their own tools (`dynamicTools` on `thread/start` and `thread/resume`), called back as Codex's `item/tool/call` server request. Codex's public schema has no registration field, so `dynamicTools` with `name`, `description`, `inputSchema` is ours. The origin is the new `client` kind. Client tools are not gated. For hoomate's channel agent (replaces its `<task>` text parsing). |
+| 2026-12-13 | `AskUserQuestion` reaches app-server clients as Codex's `item/tool/requestUserInput`, only for clients that send `capabilities.requestUserInput` at `initialize` (ours). Options were: a flag at connect, a flag per thread, or always with a timeout. A flag at connect keeps headless clients from waiting on a question nobody can answer and gives a client one switch. `recommended` on options is ours. |
 | 2026-11-19 | Tool names follow plugins.md Naming and identity (option D). The origin is structured. A plugin's WASM tools use the names the plugin declares (`WebFetch`, `WebSearch` for webtools). MCP tools are `mcp__<server>__<tool>`. Old `ext_*` and `mcp_*` names are removed with no aliases. Tool selectors are in plugins.md. PL-17. |
 
 ## Open
@@ -294,7 +302,7 @@ rpc (`--mode rpc`):
 | AG-20 | Semantic code search | L | User asks for semantic search | Build the `embsearch` daemon client behind the `EmbsearchService` seam (line JSON over stdio). Make `--enable-semantic-index` do something. Fall back to keyword search with a reason. Until then, remove the flag or keep the "not available" message. |
 | AG-21 | Un-defer MCP Apps | L | A tool the user relies on ships a `ui://` resource | Declare `text/html;profile=mcp-app`. Read `_meta.ui.resourceUri`. Serve a host page on `127.0.0.1` with a session token. Use a sandboxed iframe on a second origin. Open links only after confirmation. Done when a headless Chromium test passes, with CSP and origin tests. App tool calls use the same rules as model calls. |
 | AG-22 | app-server: WebSocket on TCP with a token | M | Remote clients | Bind to loopback by default. Require a token. |
-| AG-23 | app-server: `item/tool/requestUserInput` | M | A client needs it | Not built. |
+| AG-23 | app-server: `item/tool/requestUserInput` | M | A client needs it | Built 2026-12-13 (Questions, above). |
 | AG-24 | app-server: thread fork, archive and name | M | Client need | Not built. |
 | AG-25 | app-server: daemon start and stop, idle timeout, launchd | L | Headless use | No daemon subcommand exists. |
 | AG-26 | app-server: profiles and worker processes | L | Multi-profile use | One worker per (profile, workspace). Not built. |

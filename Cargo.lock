@@ -1785,6 +1785,7 @@ dependencies = [
  "hoocode-code-session",
  "hoocode-code-settings",
  "hoocode-code-tool-api",
+ "hoocode-code-tools-optin",
  "jsonschema",
  "serde",
  "serde_json",
