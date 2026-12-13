@@ -272,6 +272,95 @@ pub enum SandboxPolicy {
         #[serde(default)]
         network_access: bool,
     },
+    #[serde(rename_all = "camelCase")]
+    WorkspaceWrite {
+        #[serde(default)]
+        writable_roots: Vec<String>,
+        #[serde(default)]
+        network_access: bool,
+    },
+}
+
+/// When a thread asks before a tool runs (Codex's `AskForApproval`, string forms only).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ApprovalPolicy {
+    /// Ask before every tool that can act, even a read-only shell command.
+    Untrusted,
+    /// The workspace's mode decides (hoocode's usual rules).
+    #[default]
+    OnRequest,
+    /// Never ask: what the mode would ask about runs.
+    Never,
+}
+
+impl ApprovalPolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Untrusted => "untrusted",
+            Self::OnRequest => "on-request",
+            Self::Never => "never",
+        }
+    }
+
+    /// Read `approvalPolicy` from a request. Codex's granular object and `on-failure` are
+    /// refused.
+    pub fn parse(value: &serde_json::Value) -> Result<Self, String> {
+        match value.as_str() {
+            Some("untrusted") => Ok(Self::Untrusted),
+            Some("on-request") => Ok(Self::OnRequest),
+            Some("never") => Ok(Self::Never),
+            Some(other) => Err(format!(
+                "approvalPolicy {other:?} is not supported (use untrusted, on-request or never)"
+            )),
+            None => Err(
+                "approvalPolicy must be untrusted, on-request or never (granular is not supported)"
+                    .into(),
+            ),
+        }
+    }
+}
+
+/// What a thread may write (Codex's `SandboxMode`). hoocode has no OS sandbox: these are rules
+/// on the `Write` and `Edit` tools, not on shell commands.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SandboxMode {
+    /// No file tool writes.
+    ReadOnly,
+    /// File tools write only inside the thread's cwd.
+    WorkspaceWrite,
+    /// No limit beyond the workspace's mode.
+    #[default]
+    DangerFullAccess,
+}
+
+impl SandboxMode {
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "read-only" => Ok(Self::ReadOnly),
+            "workspace-write" => Ok(Self::WorkspaceWrite),
+            "danger-full-access" => Ok(Self::DangerFullAccess),
+            other => Err(format!(
+                "sandbox {other:?} is not supported (use read-only, workspace-write or danger-full-access)"
+            )),
+        }
+    }
+
+    /// The policy as `thread/start` reports it for a thread in `cwd`. Network access is not
+    /// limited, so it is always reported as on.
+    pub fn policy(self, cwd: &str) -> SandboxPolicy {
+        match self {
+            Self::ReadOnly => SandboxPolicy::ReadOnly {
+                network_access: true,
+            },
+            Self::WorkspaceWrite => SandboxPolicy::WorkspaceWrite {
+                writable_roots: vec![cwd.to_string()],
+                network_access: true,
+            },
+            Self::DangerFullAccess => SandboxPolicy::DangerFullAccess,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -412,5 +501,30 @@ mod tests {
         assert_eq!(v["projectId"], Value::Null);
         assert_eq!(v["sessionId"], json!("t"));
         assert_eq!(v["createdAt"], json!(1));
+    }
+
+    #[test]
+    fn approval_and_sandbox_names() {
+        use serde_json::json;
+        assert_eq!(
+            ApprovalPolicy::parse(&json!("never")),
+            Ok(ApprovalPolicy::Never)
+        );
+        assert!(ApprovalPolicy::parse(&json!({"granular": {}})).is_err());
+        assert!(ApprovalPolicy::parse(&json!("on-failure")).is_err());
+        assert_eq!(ApprovalPolicy::default().as_str(), "on-request");
+        assert_eq!(
+            SandboxMode::parse("workspace-write"),
+            Ok(SandboxMode::WorkspaceWrite)
+        );
+        assert!(SandboxMode::parse("full").is_err());
+        assert_eq!(
+            serde_json::to_value(SandboxMode::WorkspaceWrite.policy("/w")).unwrap(),
+            json!({"type": "workspaceWrite", "writableRoots": ["/w"], "networkAccess": true})
+        );
+        assert_eq!(
+            serde_json::to_value(SandboxMode::ReadOnly.policy("/w")).unwrap(),
+            json!({"type": "readOnly", "networkAccess": true})
+        );
     }
 }

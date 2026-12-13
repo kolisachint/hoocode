@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: app-server threads take an approval policy and a sandbox (2026-12-13)
+- **`approvalPolicy` and `sandbox` on `thread/start` and `thread/resume`.** `untrusted` asks before every tool that can act, even a read-only shell command; `never` asks nothing (a change to hoocode's own project config is still blocked); `on-request`, the default, keeps the workspace's mode. `read-only` blocks file writes and `workspace-write` keeps them inside the thread's folder; shell commands are not sandboxed. The thread's response reports the values it runs with, instead of fixed ones.
+
 ### Added: app-server clients can answer the model's questions (2026-12-13)
 - **`AskUserQuestion` over app-server.** A client that sends `capabilities.requestUserInput: true` in `initialize` gets the model's questions as the `item/tool/requestUserInput` server request, with each question's options, the recommended one and whether a free answer is allowed. The turn waits for the answer, and the thread shows `waitingOnUserInput` meanwhile. Other clients see no change: the model is told there is no screen to ask on.
 

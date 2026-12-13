@@ -114,6 +114,12 @@ pub struct ThreadStartParams {
     /// client as an `item/tool/call` request and the turn waits for its answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dynamic_tools: Option<Vec<DynamicToolSpec>>,
+    /// `untrusted`, `on-request` (the default) or `never`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_policy: Option<Value>,
+    /// `read-only`, `workspace-write` or `danger-full-access` (the default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -131,6 +137,12 @@ pub struct ThreadResumeParams {
     /// tools (an empty list removes them); when absent, the thread keeps the ones it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dynamic_tools: Option<Vec<DynamicToolSpec>>,
+    /// `untrusted`, `on-request` (the default) or `never`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_policy: Option<Value>,
+    /// `read-only`, `workspace-write` or `danger-full-access` (the default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<String>,
 }
 
 /// A tool the client registers on a thread and runs itself.

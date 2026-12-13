@@ -196,8 +196,8 @@ App-server (`hoocode app-server`):
 | Method | Notes |
 |---|---|
 | `initialize` | Result: `userAgent`, `codexHome`, `platformFamily`, `platformOs`. `capabilities.requestUserInput: true` says the client answers questions (below). |
-| `thread/start` | New session in the server cwd. Optional `model`, `effort`, `dynamicTools`. Caller subscribes. |
-| `thread/resume` | By `threadId` or `path`. Rebuilds turns. Replays pending server requests to the caller. Optional `dynamicTools` replaces the thread's client tools between turns. |
+| `thread/start` | New session in the server cwd. Optional `model`, `effort`, `dynamicTools`, `approvalPolicy`, `sandbox`. Caller subscribes. |
+| `thread/resume` | By `threadId` or `path`. Rebuilds turns. Replays pending server requests to the caller. Optional `dynamicTools` replaces the thread's client tools between turns; `approvalPolicy` and `sandbox` change between turns. |
 | `thread/list`, `thread/read`, `thread/unsubscribe` | Newest first, `limit` and `cursor`. `read` does not subscribe. |
 | `turn/start` | `input` (text, data-URL or local image). Optional `model` and `effort`. Error if a turn is running. |
 | `turn/steer`, `turn/interrupt` | Steer needs `expectedTurnId`. Interrupt denies pending approvals and answers `{}` at once. |
@@ -234,6 +234,13 @@ Questions (`item/tool/requestUserInput`, 2026-12-13):
 - The reply is `{answers: {q0: {answers: ["..."]}}}`; the first entry is the answer, chosen label or free text. An empty map, an error reply, interrupt, unload or shutdown skip the questions, and the tool says so.
 - While a question waits, the thread's `activeFlags` hold `waitingOnUserInput`. First answer wins, as for approvals; a resume replays the request.
 
+Approval policy and sandbox (2026-12-13):
+
+- `thread/start` and `thread/resume` take Codex's `approvalPolicy` (`untrusted`, `on-request`, `never`) and `sandbox` (`read-only`, `workspace-write`, `danger-full-access`). Defaults: `on-request` and `danger-full-access`, which is how app-server worked before. Codex's granular policy, `on-failure` and unknown names are rejected with `-32602` before anything changes. A resume without them keeps the thread's values; they are kept in memory only, so a thread loaded from disk starts with the defaults unless its resume names them.
+- `on-request`: the workspace's mode decides, as before. `untrusted`: every tool the gate could ask about (Shell, Write, Edit and the other gated built-ins, MCP and plugin tools, native `act` and `dangerous` tools) asks, even what the mode lets run, such as a read-only shell command. A deny rule still blocks, and `acceptForSession` still holds. `never`: nothing is asked; what the mode would ask about runs, except a change to hoocode's own project config, which is blocked. The mode's deny rules still block.
+- hoocode has no OS sandbox, so `sandbox` limits file tools only, not shell commands. `read-only` blocks Write, Edit and native `act` and `dangerous` tools. `workspace-write` blocks a Write or Edit whose path leaves the cwd, a symlink included. The sandbox is checked before the mode, so it holds under `never`.
+- The response reports them: `readOnly` and `workspaceWrite` (with `writableRoots: [cwd]`) carry `networkAccess: true`, since the network is not limited.
+
 Model scope and effort over app-server:
 
 - Precedence, first match wins: (1) explicit `effort`, used as sent and must be supported. (2) Scoped effort, when the request names a scoped model and switches to it. It is clamped, with no error. (3) Unchanged. Every check runs before any change, so a rejected request leaves the thread as it was.
@@ -247,7 +254,7 @@ Model scope and effort over app-server:
 | Bad effort name | `unknown effort {name}; use one of off, minimal, low, medium, high, xhigh` |
 | Effort not supported | `effort {name} is not supported by {id}; supported efforts: {list}` |
 
-Mapping: session = thread. One agent run = turn. User prompt = `userMessage`. Shell = `commandExecution`. Edit and Write = `fileChange`. Other tools = `dynamicToolCall`. A plugin or MCP tool is `dynamicToolCall` whatever its name. Tool items carry `origin` (the tool event's origin, as the JSON event gives it) and `render` (the plugin's hint), each written only when present (2026-11-19, PL-17 P5). Denied = `declined` (or `failed` for dynamic tools). Neutral values: `approvalPolicy: "on-request"`, `approvalsReviewer: "user"`, `sandbox: {type: "dangerFullAccess"}` (hoocode has no sandbox).
+Mapping: session = thread. One agent run = turn. User prompt = `userMessage`. Shell = `commandExecution`. Edit and Write = `fileChange`. Other tools = `dynamicToolCall`. A plugin or MCP tool is `dynamicToolCall` whatever its name. Tool items carry `origin` (the tool event's origin, as the JSON event gives it) and `render` (the plugin's hint), each written only when present (2026-11-19, PL-17 P5). Denied = `declined` (or `failed` for dynamic tools). `approvalPolicy` and `sandbox` report the thread's own values (below); `approvalsReviewer` is always `"user"`.
 
 Tests: protocol serde round trips; faux-provider server tests; `schema_conformance` in `crates/hoocode-app-server/tests/it/server.rs` (ignored; schemas from `scripts/codex-schema.sh` into `target/codex-schema/`, never checked in). That check is not in CI (AG-27).
 
@@ -280,6 +287,7 @@ rpc (`--mode rpc`):
 | 2026-11-19 | Tool items carry the tool event's `origin` and `render` (additive, written only when present). The item kind follows the origin: a plugin or MCP tool is `dynamicToolCall` even when its name is `Shell`, `Edit` or `Write`. History replay has no origin, so its items carry none. |
 | 2026-12-13 | App-server clients register their own tools (`dynamicTools` on `thread/start` and `thread/resume`), called back as Codex's `item/tool/call` server request. Codex's public schema has no registration field, so `dynamicTools` with `name`, `description`, `inputSchema` is ours. The origin is the new `client` kind. Client tools are not gated. For hoomate's channel agent (replaces its `<task>` text parsing). |
 | 2026-12-13 | `AskUserQuestion` reaches app-server clients as Codex's `item/tool/requestUserInput`, only for clients that send `capabilities.requestUserInput` at `initialize` (ours). Options were: a flag at connect, a flag per thread, or always with a timeout. A flag at connect keeps headless clients from waiting on a question nobody can answer and gives a client one switch. `recommended` on options is ours. |
+| 2026-12-13 | `approvalPolicy` and `sandbox` on `thread/start` and `thread/resume`, mapped onto hoocode's permission rules rather than an OS sandbox (the user's pick). The sandbox limits file tools only and is checked first; `untrusted` asks for every gated tool; `never` asks nothing but still blocks project-config writes. Kept in memory, like client tools. |
 | 2026-11-19 | Tool names follow plugins.md Naming and identity (option D). The origin is structured. A plugin's WASM tools use the names the plugin declares (`WebFetch`, `WebSearch` for webtools). MCP tools are `mcp__<server>__<tool>`. Old `ext_*` and `mcp_*` names are removed with no aliases. Tool selectors are in plugins.md. PL-17. |
 
 ## Open

@@ -23,13 +23,16 @@ use hoocode_app_server_protocol::jsonrpc::{
     INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND,
 };
 use hoocode_app_server_protocol::{
-    self as proto, methods, ApprovalDecision, ApprovalResponse, Message, RequestId, SandboxPolicy,
-    Thread, ThreadActiveFlag, ThreadItem, ThreadStatus, Turn, TurnError, TurnStatus, UserInput,
+    self as proto, methods, ApprovalDecision, ApprovalResponse, Message, RequestId, Thread,
+    ThreadActiveFlag, ThreadItem, ThreadStatus, Turn, TurnError, TurnStatus, UserInput,
 };
 use hoocode_code_agent_session::{
     AgentSession, AgentSessionEvent, PromptOptions, SessionSubscription,
 };
-use hoocode_code_permissions::{evaluate, ApprovalChannel, Verdict};
+use hoocode_code_permissions::{
+    evaluate, is_approval_tool, is_project_config_file, mutation_path, native_hint_for_origin,
+    writes_inside, ApprovalChannel, NativeToolHint, Verdict,
+};
 use hoocode_code_tool_api::{ToolDefinition, ToolError};
 use hoocode_code_tools_optin::{AskOptionsHost, AskQuestion};
 use serde::de::DeserializeOwned;
@@ -215,7 +218,36 @@ struct ThreadState {
     pending: HashMap<RequestId, PendingRequest>,
     /// Tools approved with `acceptForSession`.
     session_grants: HashSet<String>,
+    /// `approvalPolicy` and `sandbox` from `thread/start` or `thread/resume`.
+    policy: ThreadPolicy,
     created: i64,
+}
+
+/// A thread's approval policy and sandbox. Kept in memory only: a thread loaded from disk starts
+/// with the defaults unless its `thread/resume` names them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ThreadPolicy {
+    approval: proto::ApprovalPolicy,
+    sandbox: proto::SandboxMode,
+}
+
+impl ThreadPolicy {
+    /// The policy a request names, over `base`. Every value is checked before any is used.
+    fn from_params(
+        base: Self,
+        approval: Option<&Value>,
+        sandbox: Option<&str>,
+    ) -> Result<Self, (i64, String)> {
+        let mut policy = base;
+        if let Some(value) = approval {
+            policy.approval =
+                proto::ApprovalPolicy::parse(value).map_err(|e| (INVALID_PARAMS, e))?;
+        }
+        if let Some(value) = sandbox {
+            policy.sandbox = proto::SandboxMode::parse(value).map_err(|e| (INVALID_PARAMS, e))?;
+        }
+        Ok(policy)
+    }
 }
 
 /// A tool call between its start and its end: the arguments the end event lacks, and the origin
@@ -1110,17 +1142,87 @@ struct ServerGate {
     thread: Mutex<Weak<LoadedThread>>,
 }
 
+impl ServerGate {
+    /// The thread's sandbox rule for `call`: `Some(reason)` blocks it. Only file tools are
+    /// limited; shell commands are not sandboxed.
+    fn sandbox_block(&self, sandbox: proto::SandboxMode, call: &AgentToolCall) -> Option<String> {
+        let builtin = call.origin == ToolOrigin::BuiltIn;
+        let file_tool = builtin && (call.name == "Write" || call.name == "Edit");
+        match sandbox {
+            proto::SandboxMode::DangerFullAccess => None,
+            proto::SandboxMode::ReadOnly => {
+                // A native plugin tool that acts writes the way Write and Edit do.
+                let acts = matches!(
+                    native_hint_for_origin(&call.origin),
+                    Some(NativeToolHint::Act | NativeToolHint::Dangerous)
+                );
+                (file_tool || acts).then(|| {
+                    format!(
+                        "Tool \"{}\" is blocked: this thread's sandbox is read-only.",
+                        call.name
+                    )
+                })
+            }
+            proto::SandboxMode::WorkspaceWrite => {
+                let path = mutation_path(&call.arguments).unwrap_or_default();
+                (file_tool && !writes_inside(&self.cwd, &path)).then(|| {
+                    format!(
+                        "Tool \"{}\" is blocked: this thread's sandbox only allows writes inside {} (attempted: {path}).",
+                        call.name,
+                        self.cwd.display()
+                    )
+                })
+            }
+        }
+    }
+}
+
 impl PermissionGate for ServerGate {
     fn request(&self, call: &AgentToolCall) -> PermissionDecision {
+        let thread = lock(&self.thread).upgrade();
+        let policy = thread
+            .as_ref()
+            .map(|t| lock(&t.state).policy)
+            .unwrap_or_default();
+        drop(thread);
+        if let Some(reason) = self.sandbox_block(policy.sandbox, call) {
+            return PermissionDecision::Deny { reason };
+        }
         let config = hoocode_code_modes::config::read_merged_config(&self.cwd);
-        match evaluate(
+        let verdict = evaluate(
             &config,
             &self.cwd,
             &call.name,
             &call.origin,
             &call.arguments,
             ApprovalChannel::Ui,
-        ) {
+        );
+        let verdict = match (policy.approval, verdict) {
+            // `untrusted`: every tool that can act asks, even what the mode lets run.
+            (proto::ApprovalPolicy::Untrusted, Verdict::Allow)
+                if is_approval_tool(&call.name, &call.origin) =>
+            {
+                Verdict::Prompt
+            }
+            // `never`: nobody is asked. A change to hoocode's own project config still needs a
+            // person, so it is blocked; anything else the mode would ask about runs.
+            (proto::ApprovalPolicy::Never, Verdict::Prompt) => {
+                let path = mutation_path(&call.arguments).unwrap_or_default();
+                let config_write = call.origin == ToolOrigin::BuiltIn
+                    && (call.name == "Write" || call.name == "Edit")
+                    && is_project_config_file(&self.cwd, &path);
+                if config_write {
+                    Verdict::Block(format!(
+                        "Tool \"{}\" may not change hoocode's project config: this thread's approval policy is never, so nobody can approve it.",
+                        call.name
+                    ))
+                } else {
+                    Verdict::Allow
+                }
+            }
+            (_, verdict) => verdict,
+        };
+        match verdict {
             Verdict::Allow => PermissionDecision::Grant,
             Verdict::Block(reason) => PermissionDecision::Deny { reason },
             // Ui never parks: a `Ui` gate answers every call that needs approval.
@@ -1469,16 +1571,20 @@ impl Inner {
         include_turns: bool,
     ) -> proto::ThreadSessionResponse {
         let model = thread.session.model();
+        let policy = lock(&thread.state).policy;
+        let cwd = thread.session.cwd().to_string_lossy().into_owned();
         proto::ThreadSessionResponse {
             thread: thread.to_thread(include_turns),
             model: model.as_ref().map(|m| m.id.clone()).unwrap_or_default(),
             model_provider: model.map(|m| m.provider).unwrap_or_default(),
             service_tier: None,
-            cwd: thread.session.cwd().to_string_lossy().into_owned(),
+            cwd,
             instruction_sources: vec![],
-            approval_policy: "on-request".into(),
+            approval_policy: policy.approval.as_str().into(),
             approvals_reviewer: "user".into(),
-            sandbox: SandboxPolicy::DangerFullAccess,
+            sandbox: policy
+                .sandbox
+                .policy(&thread.session.cwd().to_string_lossy()),
             reasoning_effort: Some(thread.session.thinking_level().as_str().into()),
         }
     }
@@ -1537,6 +1643,11 @@ impl Inner {
     ) -> ReplyResult {
         self.check_cwd(params.cwd.as_deref())?;
         let scoped = self.scope_check(params.model.as_deref())?;
+        let policy = ThreadPolicy::from_params(
+            ThreadPolicy::default(),
+            params.approval_policy.as_ref(),
+            params.sandbox.as_deref(),
+        )?;
         let model = scoped_name(params.model.as_deref(), scoped.as_ref());
         let factory = self.factory.clone();
         let thread = self
@@ -1556,6 +1667,7 @@ impl Inner {
             self.unload_if_unused(&thread.id);
             return Err(e);
         }
+        lock(&thread.state).policy = policy;
         self.subscribe(&thread, connection);
         let response = self.session_response(&thread, false);
         thread.notify(
@@ -1598,6 +1710,12 @@ impl Inner {
         params: proto::ThreadResumeParams,
     ) -> ReplyResult {
         let scoped = self.scope_check(params.model.as_deref())?;
+        // Checked against the defaults first, so a bad value loads nothing.
+        ThreadPolicy::from_params(
+            ThreadPolicy::default(),
+            params.approval_policy.as_ref(),
+            params.sandbox.as_deref(),
+        )?;
         let target = scoped_name(params.model.as_deref(), scoped.as_ref());
         let mut fresh = false;
         let thread = match self.thread(&params.thread_id) {
@@ -1622,10 +1740,15 @@ impl Inner {
                 thread
             }
         };
-        // A loaded thread keeps its session. Its model, effort and client tools change only
-        // between turns, so a resume that names one during a turn is rejected.
+        // A loaded thread keeps its session. Its model, effort, client tools and policy change
+        // only between turns, so a resume that names one during a turn is rejected.
         if busy(&thread) {
-            if params.model.is_some() || params.effort.is_some() || params.dynamic_tools.is_some() {
+            if params.model.is_some()
+                || params.effort.is_some()
+                || params.dynamic_tools.is_some()
+                || params.approval_policy.is_some()
+                || params.sandbox.is_some()
+            {
                 return Err(turn_running());
             }
         } else {
@@ -1641,6 +1764,14 @@ impl Inner {
                     self.unload_if_unused(&thread.id);
                 }
                 return Err(e);
+            }
+            let mut state = lock(&thread.state);
+            if let Ok(policy) = ThreadPolicy::from_params(
+                state.policy,
+                params.approval_policy.as_ref(),
+                params.sandbox.as_deref(),
+            ) {
+                state.policy = policy;
             }
         }
         self.subscribe(&thread, connection);
