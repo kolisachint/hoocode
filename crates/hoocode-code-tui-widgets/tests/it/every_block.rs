@@ -328,7 +328,7 @@ const HEADER: &str =
 #[test]
 fn notice_toggle_mirrors_its_setter() {
     let _g = lock();
-    let text = format!("{HEADER}explore#4 finished ✓ — mapped it.\nRead the full result.");
+    let text = format!("{HEADER}explore#4 finished ● — mapped it.\nRead the full result.");
     let notice = parse_background_notice(&text).expect("a background notice");
     let mut component = BackgroundNoticeComponent::new(notice);
     component.set_expanded(false);

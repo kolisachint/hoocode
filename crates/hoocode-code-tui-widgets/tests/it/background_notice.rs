@@ -31,7 +31,7 @@ fn header(label: &str) -> String {
 /// count (empty when none are running), and its "Read the full result" line.
 fn done_text(summary: &str, tail: &str) -> String {
     format!(
-        "{}explore#4 finished ✓ — {summary}.{tail}\n\
+        "{}explore#4 finished ● — {summary}.{tail}\n\
          Read the full result with AgentOutput(\"explore#4\").",
         header("explore#4")
     )
@@ -41,7 +41,7 @@ fn done_text(summary: &str, tail: &str) -> String {
 /// description and the short model, and so does the body.
 fn described_done_text(summary: &str, tail: &str) -> String {
     format!(
-        "› ● explore#4  audit the db layer · done · haiku-5-5\n{}explore#4 (\"audit the db layer\") finished ✓ — {summary}.{tail}\n\
+        "› ● explore#4  audit the db layer · done · haiku-5-5\n{}explore#4 (\"audit the db layer\") finished ● — {summary}.{tail}\n\
          Read the full result with AgentOutput(\"explore#4\").\n\
          {MODEL}\n\
          resume_task_id: explore#4",
@@ -52,7 +52,7 @@ fn described_done_text(summary: &str, tail: &str) -> String {
 /// A failed dispatch's body: a single line, no "Read the full result".
 fn failed_text() -> String {
     format!(
-        "› ⊗ explore#1 · failed\n{}explore#1 failed ✗ — provider timed out after 95s",
+        "› ⊗ explore#1 · failed\n{}explore#1 failed ⊗ — provider timed out after 95s",
         machine_line("explore#1")
     )
 }
@@ -60,7 +60,7 @@ fn failed_text() -> String {
 /// A cancelled run's notice, with its target on both lines.
 fn cancelled_text() -> String {
     format!(
-        "› ⊗ explore#3  trace it · cancelled\n{}explore#3 (\"trace it\") cancelled ⊘ — cancelled before it started",
+        "› ⊗ explore#3  trace it · cancelled\n{}explore#3 (\"trace it\") cancelled ⊗ — cancelled before it started",
         machine_line("explore#3")
     )
 }
@@ -142,7 +142,7 @@ fn outline_shows_the_target_and_facts() {
     );
     assert!(!lines.join("").contains('▏'));
     assert!(!lines.join("").contains("Read the full result"));
-    assert!(!lines.join("").contains("finished ✓"));
+    assert!(!lines.join("").contains("finished ●"));
 }
 
 #[test]
@@ -220,7 +220,7 @@ fn a_cancelled_notice_reads_all_dim_with_its_word() {
 #[test]
 fn a_partial_notice_marks_the_head() {
     let text = format!(
-        "› ● explore#4  audit the db layer · done · haiku-5-5\n{}explore#4 (\"audit the db layer\") finished ✓ (partial — resume to continue) — {SUMMARY}.\n\
+        "› ● explore#4  audit the db layer · done · haiku-5-5\n{}explore#4 (\"audit the db layer\") finished ● (partial — resume to continue) — {SUMMARY}.\n\
          Read the full result with AgentOutput(\"explore#4\").\n{MODEL}",
         machine_line("explore#4")
     );
@@ -250,13 +250,13 @@ fn text_that_is_not_a_notice_falls_back() {
     );
     // A notice line without the header it always comes after.
     assert_eq!(
-        parse_background_notice("explore#4 finished ✓ — Mapped the module."),
+        parse_background_notice("explore#4 finished ● — Mapped the module."),
         None
     );
     // A machine line without the resume label it always carries.
     assert_eq!(
         parse_background_notice(&format!(
-            "› ● explore#4 · done\n  {CALL_ID} · full result below\nexplore#4 finished ✓ — Mapped the module."
+            "› ● explore#4 · done\n  {CALL_ID} · full result below\nexplore#4 finished ● — Mapped the module."
         )),
         None
     );
@@ -279,7 +279,7 @@ fn parses_a_notice_that_names_its_description() {
 /// label. It still parses, with the same call id and body.
 #[test]
 fn parses_the_old_tool_and_call_id_header() {
-    let body = "explore#4 finished ✓ — Mapped the module.\n\
+    let body = "explore#4 finished ● — Mapped the module.\n\
          Read the full result with AgentOutput(\"explore#4\").";
     let new_shape = parse_background_notice(&format!("{}{body}", header("explore#4")))
         .expect("the new header parses");
@@ -305,7 +305,7 @@ fn parses_the_old_tool_and_call_id_header() {
 /// (id …) finished:`) still parses, with the same call id and body.
 #[test]
 fn parses_the_label_first_paren_id_header() {
-    let body = "explore#4 finished ✓ — Mapped the module.\n\
+    let body = "explore#4 finished ● — Mapped the module.\n\
          Read the full result with AgentOutput(\"explore#4\").";
     let new_shape = parse_background_notice(&format!("{}{body}", header("explore#4")))
         .expect("the new header parses");
@@ -325,4 +325,32 @@ fn parses_the_label_first_paren_id_header() {
         .map(|l| strip(l).trim_end().to_string())
         .collect();
     assert_eq!(lines, vec!["● explore#4 · 1m27s ▸"]);
+}
+
+/// Sessions saved before 2026-12-13 carry the old marks (`✓` `✗` `⊘`), which
+/// still parse to the same verdicts as the shared set's `●` and `⊗`.
+#[test]
+fn notices_with_the_old_marks_still_parse() {
+    let cases = [
+        (
+            done_text("Mapped it", ""),
+            "finished ●",
+            "finished ✓",
+            NoticeVerdict::Finished,
+        ),
+        (failed_text(), "failed ⊗", "failed ✗", NoticeVerdict::Failed),
+        (
+            cancelled_text(),
+            "cancelled ⊗",
+            "cancelled ⊘",
+            NoticeVerdict::Cancelled,
+        ),
+    ];
+    for (text, new, old, verdict) in cases {
+        let current = parse_background_notice(&text).expect("current marks parse");
+        let saved =
+            parse_background_notice(&text.replace(new, old)).expect("old marks still parse");
+        assert_eq!(current.verdict, verdict, "{text}");
+        assert_eq!(saved, current, "{old}");
+    }
 }

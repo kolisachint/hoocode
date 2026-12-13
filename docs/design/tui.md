@@ -12,7 +12,7 @@ Status (2026-11-19): built and consolidated. External tools (plugin and MCP) get
 | Everything is a block | Every item in the transcript and every dialog is a block with one grammar (below). |
 | Blocks are separated by one blank row | One blank row between blocks. None inside a block. A tool row with a body is followed by one blank row. Consecutive body-less tool rows stay tight. |
 | Separation by colour, not borders | Panes and the prompt use background steps and text weight. The only borders are in monochrome (see Accessibility). |
-| Glyph set from code | `crates/hoocode-tui-glyphs/src/lib.rs` (`status`): `●` done or call, `◉` working, `○` todo or queued, `⊗` failed, stopped or denied, `›` marker. Nothing else. No spinner: running is still and only the elapsed time moves. The one spinner is the compaction loader. `◐` is not used (missing from JetBrainsMono Nerd Font Mono). |
+| Glyph set from code | `crates/hoocode-tui-glyphs/src/lib.rs` (`status`): `●` done or call, `◉` working, `◌` waiting on the user, `○` todo or queued, `⊗` failed, stopped or denied, `›` marker. Nothing else. No spinner: running is still and only the elapsed time moves. The one spinner is the compaction loader. `◐` is not used (missing from JetBrainsMono Nerd Font Mono). |
 | Shape carries state | Each state has its own shape, so state reads under `NO_COLOR`. Colour is added on top. Never colour alone. |
 | The blocking thing is the only yellow | A permission or question title is yellow bold, the safe default is selected, and nothing else on screen is yellow. |
 | Block grammar | Mark, one space, bold name, target, two spaces, dim facts. Body at column 4, dim. Fold line `    … N more lines`. |
@@ -510,6 +510,7 @@ Dialogs and notices are pinned by component goldens in dark, light and monochrom
 | 2026-11-03 | The status line under the prompt is the only status surface. No HUD, logo, toast, comms frame or session chip. |
 | 2026-11-03 | Separation by background and text colour, not borders. Monochrome gets full light borders. |
 | 2026-11-03 | Glyphs: `●` `⊗` `◉` `○` `›`, nothing else. Working is `◉`, not `◐`. |
+| 2026-12-13 | `◌` joins the set for waiting on the user (the app-server's `waiting` state). Options were `◌`, `◎` and `⊙`, all in JetBrains Mono; the user chose `◌`, the one that reads apart from `◉` without colour. ASCII stand-in `?`. Subagent result text uses the set too: `●` finished, `⊗` failed and cancelled (the word says which). |
 | 2026-11-03 | Dialogs take the prompt's row. The task panel and completion menus keep it. |
 | 2026-11-03 | Panes use their own colours. Split list and detail at 100 columns or more. |
 | 2026-11-03 | Notices: one row in the status line's left slot, or up to 3 dim rows above the prompt. Action-required notices never time out. |

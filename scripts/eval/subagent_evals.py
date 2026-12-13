@@ -59,7 +59,7 @@ CONFIG_DIR = ".hoocode"
 PARENT_SUMMARY = "The repo has crates/, scripts/ and docs/."
 CHILD_SUMMARY = "crates/ holds one directory per Rust crate; scripts/ holds tooling; docs/ holds design notes."
 # The background notification shows the child's result cut to about 80 characters
-# (`explore#1 finished ✓ — crates/ holds one directory per Rust crate; scripts/….`),
+# (`explore#1 finished ● — crates/ holds one directory per Rust crate; scripts/….`),
 # so the request that delivers it is recognised by the part that survives the cut.
 CHILD_RESULT_NEEDLE = CHILD_SUMMARY[:30]
 

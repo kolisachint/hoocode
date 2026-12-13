@@ -657,6 +657,7 @@ async fn bash_asks_and_accept_runs_it() {
         .clone();
     assert_eq!(cmd["status"], json!("completed"));
     assert_eq!(cmd["aggregatedOutput"], json!("ran make"));
+    assert_eq!(cmd["state"], json!("done"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -681,6 +682,7 @@ async fn decline_blocks_the_tool_and_the_turn_continues() {
         .find(|i| i["type"] == "commandExecution")
         .unwrap();
     assert_eq!(cmd["status"], json!("declined"));
+    assert_eq!(cmd["state"], json!("stopped"));
     assert_eq!(items.last().unwrap()["text"], json!("ok, I won't"));
 }
 
@@ -895,6 +897,7 @@ async fn list_read_and_resume_from_disk() {
         .unwrap()
         .clone();
     assert_eq!(entry["status"]["type"], json!("notLoaded"));
+    assert!(entry["state"].is_null(), "list does not load the thread");
     assert_eq!(entry["preview"], json!("remember me"));
     assert!(list["nextCursor"].is_null());
     assert!(entry.get("projectId").is_some());
@@ -905,12 +908,14 @@ async fn list_read_and_resume_from_disk() {
             json!({"threadId": thread, "includeTurns": true}),
         )
         .await;
+    assert_eq!(read["thread"]["state"], json!("done"));
     let turns = read["thread"]["turns"].as_array().unwrap();
     assert_eq!(turns.len(), 1);
     assert_eq!(turns[0]["items"][1]["text"], json!("saved answer"));
 
     let resumed = c.ok("thread/resume", json!({"threadId": thread})).await;
     assert_eq!(resumed["thread"]["status"]["type"], json!("idle"));
+    assert_eq!(resumed["thread"]["state"], json!("done"));
     assert_eq!(resumed["thread"]["turns"].as_array().unwrap().len(), 1);
     s.faux.set_responses(vec![reply("still here")]);
     start_turn(&mut c, &thread, "again").await;
@@ -1870,4 +1875,96 @@ async fn interrupt_ends_an_open_question() {
     assert_eq!(resolved["requestId"], request["id"]);
     let completed = c.notification("turn/completed").await;
     assert_eq!(completed["turn"]["status"], json!("interrupted"));
+}
+
+// ---------------------------------------------------------------------------
+// Run states: one word per thread and tool item (`RunState`).
+
+/// The `state` of each `thread/status/changed` in `messages`, in order.
+fn status_states(messages: &[Value]) -> Vec<String> {
+    messages
+        .iter()
+        .filter(|v| v["method"] == "thread/status/changed")
+        .map(|v| v["params"]["state"].as_str().unwrap_or("null").to_string())
+        .collect()
+}
+
+/// Wait for the `thread/status/changed` that carries `state`.
+async fn wait_for_state(c: &mut Client, state: &'static str) -> Value {
+    c.next_where(state, move |v| {
+        v["method"] == "thread/status/changed" && v["params"]["state"] == state
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_thread_goes_todo_running_waiting_running_done() {
+    let s = setup(true);
+    s.faux.set_responses(vec![bash_call("make"), reply("made")]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let thread = start_thread(&mut c).await;
+    let read = c.ok("thread/read", json!({"threadId": thread})).await;
+    assert_eq!(read["thread"]["state"], json!("todo"));
+
+    start_turn(&mut c, &thread, "build").await;
+    let request = c
+        .server_request("item/commandExecution/requestApproval")
+        .await;
+    let read = c.ok("thread/read", json!({"threadId": thread})).await;
+    assert_eq!(read["thread"]["state"], json!("waiting"));
+    c.send(json!({"id": request["id"], "result": {"decision": "accept"}}))
+        .await;
+    let done = wait_for_state(&mut c, "done").await;
+    assert_eq!(done["params"]["status"]["type"], json!("idle"));
+    let before = c.drain_backlog();
+    assert_eq!(
+        status_states(&before),
+        ["running", "waiting", "running"],
+        "{before:#?}"
+    );
+    let started = before
+        .iter()
+        .find(|v| {
+            v["method"] == "item/started" && v["params"]["item"]["type"] == "commandExecution"
+        })
+        .expect("the command started");
+    assert_eq!(started["params"]["item"]["state"], json!("running"));
+    let read = c.ok("thread/read", json!({"threadId": thread})).await;
+    assert_eq!(read["thread"]["state"], json!("done"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_interrupt_stops_the_thread_and_an_error_fails_it() {
+    let s = setup(true);
+    s.faux.set_responses(vec![
+        bash_call("sleep 100"),
+        FauxResponseStep::Message(faux_assistant_message(
+            "",
+            hoocode_ai_provider_faux::FauxMessageOptions {
+                stop_reason: Some(StopReason::Error),
+                error_message: Some("boom".into()),
+                ..Default::default()
+            },
+        )),
+    ]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let thread = start_thread(&mut c).await;
+    let turn = start_turn(&mut c, &thread, "wait").await;
+    c.server_request("item/commandExecution/requestApproval")
+        .await;
+    c.ok(
+        "turn/interrupt",
+        json!({"threadId": thread, "turnId": turn}),
+    )
+    .await;
+    wait_for_state(&mut c, "stopped").await;
+    c.drain_backlog();
+
+    start_turn(&mut c, &thread, "try again").await;
+    let failed = wait_for_state(&mut c, "failed").await;
+    assert_eq!(failed["params"]["status"]["type"], json!("idle"));
+    let read = c.ok("thread/read", json!({"threadId": thread})).await;
+    assert_eq!(read["thread"]["state"], json!("failed"));
 }
