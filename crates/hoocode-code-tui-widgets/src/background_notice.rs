@@ -74,10 +74,12 @@ static HEADER_RE: Lazy<Regex> = Lazy::new(|| {
         .expect("background header")
 });
 
-/// `explore#4 ("what it was for") finished ✓ (partial …) — summary`, with the
-/// description and the summary optional.
+/// `explore#4 ("what it was for") finished ● (partial …) — summary`, with the
+/// description and the summary optional. The marks are the shared glyph set's
+/// (`●` `⊗`); sessions saved before 2026-12-13 carry `✓` `✗` `⊘`, which still
+/// parse.
 static FIRST_LINE_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"^(\S+#\S+)(?: \("([^"]*)"\))? (finished ✓|failed ✗|cancelled ⊘)( \(partial[^)]*\))?(?: — (.*))?$"#)
+    Regex::new(r#"^(\S+#\S+)(?: \("([^"]*)"\))? (finished [●✓]|failed [⊗✗]|cancelled [⊗⊘])( \(partial[^)]*\))?(?: — (.*))?$"#)
         .expect("background first line")
 });
 
@@ -130,9 +132,9 @@ pub fn parse_background_notice(text: &str) -> Option<BackgroundNotice> {
 
     let first = body.split('\n').next()?.trim();
     let caps = FIRST_LINE_RE.captures(first)?;
-    let verdict = match &caps[3] {
-        "finished ✓" => NoticeVerdict::Finished,
-        "failed ✗" => NoticeVerdict::Failed,
+    let verdict = match caps[3].split(' ').next() {
+        Some("finished") => NoticeVerdict::Finished,
+        Some("failed") => NoticeVerdict::Failed,
         _ => NoticeVerdict::Cancelled,
     };
     let rest = caps.get(5).map_or("", |m| m.as_str()).trim();

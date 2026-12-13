@@ -600,7 +600,7 @@ async fn task_tool_execute_paths() {
     .await
     .unwrap();
     assert!(
-        text(&r).starts_with("explore#1 (\"Map it\") finished ✓ — Mapped the module.\n[model: "),
+        text(&r).starts_with("explore#1 (\"Map it\") finished ● — Mapped the module.\n[model: "),
         "{}",
         text(&r)
     );
@@ -1802,7 +1802,7 @@ async fn general_purpose_runs_in_the_background_when_the_call_says_nothing() {
     .unwrap();
     // A notification, not the answer: the body waits in the inbox for AgentOutput.
     assert!(
-        text(&r).starts_with("general-purpose#1 (\"Read it\") finished ✓"),
+        text(&r).starts_with("general-purpose#1 (\"Read it\") finished ●"),
         "{}",
         text(&r)
     );
@@ -1888,12 +1888,12 @@ async fn parallel_background_calls_keep_the_handles_their_placeholders_named() {
     let db_result = execute_call(&tool, &db, ctx(&cwd)).await.unwrap();
     let auth_result = execute_call(&tool, &auth, ctx(&cwd)).await.unwrap();
     assert!(
-        text(&db_result).starts_with("explore#2 (\"audit the db layer\") finished ✓"),
+        text(&db_result).starts_with("explore#2 (\"audit the db layer\") finished ●"),
         "{}",
         text(&db_result)
     );
     assert!(
-        text(&auth_result).starts_with("explore#1 (\"audit the auth module\") finished ✓"),
+        text(&auth_result).starts_with("explore#1 (\"audit the auth module\") finished ●"),
         "{}",
         text(&auth_result)
     );
@@ -2021,7 +2021,7 @@ async fn the_roster_and_a_cancel_name_each_run_by_handle_and_description() {
         .await
         .unwrap();
     assert!(
-        text(&roster).contains("- explore#2 (\"audit the db layer\")  cancelled ⊘"),
+        text(&roster).contains("- explore#2 (\"audit the db layer\")  cancelled ⊗"),
         "{}",
         text(&roster)
     );
@@ -2086,7 +2086,7 @@ async fn a_run_is_listed_and_cancellable_from_its_placeholder_on() {
     );
     let db_result = execute_call(&tool, &db, ctx(&cwd)).await.unwrap();
     assert!(
-        text(&db_result).starts_with("explore#2 (\"audit the db layer\") cancelled ⊘"),
+        text(&db_result).starts_with("explore#2 (\"audit the db layer\") cancelled ⊗"),
         "{}",
         text(&db_result)
     );
@@ -2100,7 +2100,7 @@ async fn a_run_is_listed_and_cancellable_from_its_placeholder_on() {
     );
     let auth_result = execute_call(&tool, &auth, ctx(&cwd)).await.unwrap();
     assert!(
-        text(&auth_result).starts_with("explore#1 (\"audit the auth module\") finished ✓"),
+        text(&auth_result).starts_with("explore#1 (\"audit the auth module\") finished ●"),
         "{}",
         text(&auth_result)
     );
@@ -2131,7 +2131,7 @@ async fn a_refused_call_fails_the_handle_its_placeholder_named() {
     );
     let err = execute_call(&tool, &call, ctx(&cwd)).await.unwrap_err();
     assert!(
-        err.starts_with("nope#1 (\"find the bug\") failed ✗ — Unknown subagent_type: \"nope\""),
+        err.starts_with("nope#1 (\"find the bug\") failed ⊗ — Unknown subagent_type: \"nope\""),
         "{err}"
     );
     let output = create_task_output_tool_definition();
@@ -2139,7 +2139,7 @@ async fn a_refused_call_fails_the_handle_its_placeholder_named() {
         .await
         .unwrap();
     assert!(
-        text(&status).starts_with("nope#1 (\"find the bug\") failed ✗ — Unknown subagent_type"),
+        text(&status).starts_with("nope#1 (\"find the bug\") failed ⊗ — Unknown subagent_type"),
         "{}",
         text(&status)
     );
@@ -2379,7 +2379,7 @@ async fn changed_arguments_keep_the_reserved_handle_and_leave_no_ghost() {
     ran.arguments["description"] = json!("audit the auth module (rewritten)");
     let result = execute_call(&tool, &ran, ctx(&cwd)).await.unwrap();
     assert!(
-        text(&result).starts_with("explore#1 (\"audit the auth module (rewritten)\") finished ✓"),
+        text(&result).starts_with("explore#1 (\"audit the auth module (rewritten)\") finished ●"),
         "{}",
         text(&result)
     );

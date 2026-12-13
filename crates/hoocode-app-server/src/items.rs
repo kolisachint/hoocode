@@ -346,7 +346,7 @@ pub fn last_turn_status(messages: &[AgentMessage]) -> Option<TurnStatus> {
         .iter()
         .rposition(|m| matches!(m, AgentMessage::User(_)))?;
     let last_reply = messages[start..].iter().rev().find_map(|m| match m {
-        AgentMessage::Assistant(a) => Some(a.stop_reason.clone()),
+        AgentMessage::Assistant(a) => Some(a.stop_reason),
         _ => None,
     });
     Some(match last_reply {

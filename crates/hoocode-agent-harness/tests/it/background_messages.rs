@@ -123,14 +123,14 @@ fn subagent_placeholder_is_one_line_and_finish_passes_the_notification_through()
     let finish = create_background_task_message(&bg_result(
         "Agent",
         args.clone(),
-        "review#1 finished ✓ — looks good",
+        "review#1 finished ● — looks good",
         false,
     ));
     let label = describe_background_tool(&call("Agent", args)).label;
     assert!(placeholder.contains(&label));
     assert_eq!(placeholder.split('\n').count(), 1);
     assert!(placeholder.contains("AgentOutput"));
-    assert_eq!(texts(&finish), ["review#1 finished ✓ — looks good"]);
+    assert_eq!(texts(&finish), ["review#1 finished ● — looks good"]);
     assert_eq!(finish.custom_type, BACKGROUND_TASK_CUSTOM_TYPE);
     details_match(
         &finish,
@@ -158,9 +158,9 @@ fn marks_a_failed_subagent_finish_via_details() {
     let finish = create_background_task_message(&bg_result(
         "Agent",
         json!({"subagent_type": "explore"}),
-        "explore#1 failed ✗ — boom",
+        "explore#1 failed ⊗ — boom",
         true,
     ));
-    assert_eq!(texts(&finish)[0], "explore#1 failed ✗ — boom");
+    assert_eq!(texts(&finish)[0], "explore#1 failed ⊗ — boom");
     details_match(&finish, json!({"isError": true}));
 }
