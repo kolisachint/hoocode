@@ -1340,7 +1340,7 @@ fn background_result_header_names_the_runs_resume_label() {
     let finalized = finalized_outcome(
         "toolu_01Hx7",
         "Agent",
-        "explore#4 (\"audit the db layer\") finished ✓ — Mapped it.\n\
+        "explore#4 (\"audit the db layer\") finished ● — Mapped it.\n\
          Read the full result with AgentOutput(\"explore#4\").\n\
          [model: anthropic/claude-haiku-5-5, effort high]\n\
          resume_task_id: explore#4",
@@ -1352,7 +1352,7 @@ fn background_result_header_names_the_runs_resume_label() {
             text_of(&user.content.blocks()),
             "› ● explore#4  audit the db layer · done · haiku-5-5\n\
              \u{20}\u{20}toolu_01Hx7 · resume_task_id: explore#4 · full result below\n\
-             explore#4 (\"audit the db layer\") finished ✓ — Mapped it.\n\
+             explore#4 (\"audit the db layer\") finished ● — Mapped it.\n\
              Read the full result with AgentOutput(\"explore#4\").\n\
              [model: anthropic/claude-haiku-5-5, effort high]\n\
              resume_task_id: explore#4"
@@ -1365,7 +1365,7 @@ fn background_result_header_names_the_runs_resume_label() {
     let failed = finalized_outcome(
         "toolu_09zz",
         "Agent",
-        "explore#1 failed ✗ — provider timed out after 95s",
+        "explore#1 failed ⊗ — provider timed out after 95s",
         true,
     );
     let message = create_default_background_result_message(&failed);
@@ -1374,14 +1374,14 @@ fn background_result_header_names_the_runs_resume_label() {
             text_of(&user.content.blocks()),
             "› ⊗ explore#1 · failed\n\
              \u{20}\u{20}toolu_09zz · resume_task_id: explore#1 · full result below\n\
-             explore#1 failed ✗ — provider timed out after 95s"
+             explore#1 failed ⊗ — provider timed out after 95s"
         ),
         other => panic!("a background result is a user message, got {other:?}"),
     }
     let cancelled = finalized_outcome(
         "toolu_0cxl",
         "Agent",
-        "explore#3 (\"trace it\") cancelled ⊘ — cancelled before it started",
+        "explore#3 (\"trace it\") cancelled ⊗ — cancelled before it started",
         true,
     );
     let message = create_default_background_result_message(&cancelled);
@@ -1390,7 +1390,7 @@ fn background_result_header_names_the_runs_resume_label() {
             text_of(&user.content.blocks()),
             "› ⊗ explore#3  trace it · cancelled\n\
              \u{20}\u{20}toolu_0cxl · resume_task_id: explore#3 · full result below\n\
-             explore#3 (\"trace it\") cancelled ⊘ — cancelled before it started"
+             explore#3 (\"trace it\") cancelled ⊗ — cancelled before it started"
         ),
         other => panic!("a background result is a user message, got {other:?}"),
     }
@@ -1401,7 +1401,7 @@ fn background_result_header_strips_quotes_around_the_description() {
     let finalized = finalized_outcome(
         "toolu_01Q",
         "Agent",
-        "explore#7 (\"'quoted target'\") finished ✓ — Mapped it.",
+        "explore#7 (\"'quoted target'\") finished ● — Mapped it.",
         false,
     );
     let message = create_default_background_result_message(&finalized);
@@ -1901,4 +1901,30 @@ async fn tool_result_messages_store_the_call_duration() {
         })
         .expect("a tool result message with a duration");
     assert!(ms >= 50, "duration {ms} ms should cover the 60 ms run");
+}
+
+#[test]
+fn background_result_header_reads_the_old_marks_of_saved_sessions() {
+    // Sessions saved before 2026-12-13 carry `✓` `✗` `⊘`; the header still
+    // uses the shared set's marks for them.
+    for (body, head) in [
+        (
+            "explore#4 finished ✓ — Mapped it.",
+            "› ● explore#4 · done\n",
+        ),
+        ("explore#1 failed ✗ — boom", "› ⊗ explore#1 · failed\n"),
+        (
+            "explore#3 cancelled ⊘ — stopped",
+            "› ⊗ explore#3 · cancelled\n",
+        ),
+    ] {
+        let finalized = finalized_outcome("toolu_01Q", "Agent", body, false);
+        match create_default_background_result_message(&finalized) {
+            AgentMessage::User(user) => {
+                let text = text_of(&user.content.blocks());
+                assert!(text.starts_with(head), "{text}");
+            }
+            other => panic!("a background result is a user message, got {other:?}"),
+        }
+    }
 }

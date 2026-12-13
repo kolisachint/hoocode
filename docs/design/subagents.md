@@ -110,7 +110,7 @@ Report: status (complete | partial | failed) · summary · files changed · comm
 | Reap | SIGUSR1 to the child pid only. The child writes a partial `result.json` and exits. 30 s grace, then SIGKILL. A valid partial result is accepted |
 | Wrap-up | The child gets `--deadline-ms` = base 60 min and `--token-limit`. It wraps up at 80% of either. Settles `partial`, confidence 0.6 |
 | Deadline kill | Parent SIGTERMs the child group at the scaled deadline (≤ 90 min). A valid result is still accepted |
-| Handoff | A background run's notification carries its whole report (up to `subagentReportMaxTokens`); the run is collected then, so no `AgentOutput` turn is needed. The report is also saved as `report.md` in its dispatch dir, which a later `AgentOutput` names. The first line stays `label ("…") finished ✓ — summary`, which the TUI notice draws |
+| Handoff | A background run's notification carries its whole report (up to `subagentReportMaxTokens`); the run is collected then, so no `AgentOutput` turn is needed. The report is also saved as `report.md` in its dispatch dir, which a later `AgentOutput` names. The first line stays `label ("…") finished ● — summary`, which the TUI notice draws |
 | Settle | Valid `result.json` = success. Killed with a valid result = `partial`, never `complete`. Killed without one = `failed` or `cancelled`, with cause and an 8 KB stderr tail in `output.json` |
 | Fallback | Region error or `finish_reason: error` retries on the parent's concrete model (`inherited_model`). Never a user cancel |
 | Write error | `result.json` written atomically. A failed write is logged and the child exits non-zero |
