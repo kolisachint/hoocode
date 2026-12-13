@@ -112,6 +112,24 @@ fn fake_bash() -> ToolDefinition {
     }
 }
 
+fn fake_write() -> ToolDefinition {
+    ToolDefinition {
+        name: "Write".into(),
+        label: "Write".into(),
+        description: "write tool".into(),
+        parameters: json!({"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}}),
+        execute: Arc::new(|_id, params, _signal, _update, _ctx| {
+            let path = params["path"].as_str().unwrap_or_default().to_string();
+            Ok(AgentToolResult {
+                content: vec![Content::text(format!("wrote {path}"))],
+                details: json!({}),
+                terminate: false,
+            })
+        }),
+        ..fake_bash()
+    }
+}
+
 /// The provider every faux model is registered under: `model/list` ids are `p/<id>`.
 const PROVIDER: &str = "p";
 
@@ -185,6 +203,7 @@ impl Factory {
                 base_tools: Some(BaseTools::Override(vec![])),
                 custom_tools: vec![
                     fake_bash(),
+                    fake_write(),
                     hoocode_code_tools_optin::create_ask_options_tool_definition(hooks.ask),
                 ],
                 stream_fn: Some(Arc::new(self.faux.stream_fn())),
@@ -1870,4 +1889,182 @@ async fn interrupt_ends_an_open_question() {
     assert_eq!(resolved["requestId"], request["id"]);
     let completed = c.notification("turn/completed").await;
     assert_eq!(completed["turn"]["status"], json!("interrupted"));
+}
+
+fn write_call(path: &str) -> FauxResponseStep {
+    client_tool_call("Write", json!({"path": path, "content": "x"}))
+}
+
+async fn start_thread_with(client: &mut Client, params: Value) -> (String, Value) {
+    let result = client.ok("thread/start", params).await;
+    let id = result["thread"]["id"].as_str().unwrap().to_string();
+    client.notification("thread/started").await;
+    (id, result)
+}
+
+fn file_change(completed: &Value) -> Value {
+    completed["turn"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["type"] == "fileChange")
+        .unwrap_or_else(|| panic!("no fileChange item: {completed}"))
+        .clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn thread_start_takes_and_reports_the_approval_policy_and_sandbox() {
+    let s = setup(false);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (_, plain) = start_thread_with(&mut c, json!({})).await;
+    assert_eq!(plain["approvalPolicy"], json!("on-request"));
+    assert_eq!(plain["sandbox"], json!({"type": "dangerFullAccess"}));
+
+    let (thread, set) = start_thread_with(
+        &mut c,
+        json!({"approvalPolicy": "untrusted", "sandbox": "workspace-write"}),
+    )
+    .await;
+    assert_eq!(set["approvalPolicy"], json!("untrusted"));
+    assert_eq!(
+        set["sandbox"],
+        json!({"type": "workspaceWrite", "writableRoots": [set["cwd"]], "networkAccess": true})
+    );
+    // A resume keeps them unless it names new ones.
+    let kept = c.ok("thread/resume", json!({"threadId": thread})).await;
+    assert_eq!(kept["approvalPolicy"], json!("untrusted"));
+    let changed = c
+        .ok(
+            "thread/resume",
+            json!({"threadId": thread, "approvalPolicy": "never", "sandbox": "read-only"}),
+        )
+        .await;
+    assert_eq!(changed["approvalPolicy"], json!("never"));
+    assert_eq!(
+        changed["sandbox"],
+        json!({"type": "readOnly", "networkAccess": true})
+    );
+
+    let loaded = c.ok("thread/loaded/list", json!({})).await;
+    let before = loaded["data"].as_array().unwrap().len();
+    for params in [
+        json!({"approvalPolicy": {"granular": {}}}),
+        json!({"approvalPolicy": "on-failure"}),
+        json!({"sandbox": "full"}),
+    ] {
+        let response = c.call("thread/start", params.clone()).await;
+        assert_eq!(
+            response["error"]["code"],
+            json!(-32602),
+            "{params}: {response}"
+        );
+    }
+    let loaded = c.ok("thread/loaded/list", json!({})).await;
+    assert_eq!(
+        loaded["data"].as_array().unwrap().len(),
+        before,
+        "a rejected thread is not kept"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn never_runs_what_the_mode_would_ask_about() {
+    // The asking mode, where bash asks; `never` runs it without a request.
+    let s = setup(true);
+    s.faux
+        .set_responses(vec![bash_call("make"), reply("built")]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) = start_thread_with(&mut c, json!({"approvalPolicy": "never"})).await;
+    start_turn(&mut c, &thread, "build").await;
+    let completed = c.notification("turn/completed").await;
+    let cmd = completed["turn"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["type"] == "commandExecution")
+        .unwrap()
+        .clone();
+    assert_eq!(cmd["status"], json!("completed"));
+    assert_eq!(cmd["aggregatedOutput"], json!("ran make"));
+    assert!(
+        !c.drain_backlog()
+            .iter()
+            .any(|v| v["method"] == "item/commandExecution/requestApproval"),
+        "never asks nothing"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn never_still_blocks_a_change_to_the_project_config() {
+    let s = setup(false);
+    s.faux.set_responses(vec![
+        write_call(".hoocode/hoo-config.json"),
+        reply("blocked"),
+    ]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) = start_thread_with(&mut c, json!({"approvalPolicy": "never"})).await;
+    start_turn(&mut c, &thread, "x").await;
+    let completed = c.notification("turn/completed").await;
+    assert_ne!(file_change(&completed)["status"], json!("completed"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn untrusted_asks_even_where_the_mode_lets_it_run() {
+    // The trusting mode runs bash without asking; `untrusted` asks.
+    let s = setup(false);
+    s.faux.set_responses(vec![bash_call("ls"), reply("listed")]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) = start_thread_with(&mut c, json!({"approvalPolicy": "untrusted"})).await;
+    start_turn(&mut c, &thread, "list").await;
+    let request = c
+        .server_request("item/commandExecution/requestApproval")
+        .await;
+    assert_eq!(request["params"]["command"], json!("ls"));
+    c.send(json!({"id": request["id"], "result": {"decision": "accept"}}))
+        .await;
+    let completed = c.notification("turn/completed").await;
+    assert_eq!(completed["turn"]["status"], json!("completed"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn read_only_blocks_file_writes() {
+    let s = setup(false);
+    s.faux
+        .set_responses(vec![write_call("notes.txt"), reply("could not")]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) = start_thread_with(&mut c, json!({"sandbox": "read-only"})).await;
+    start_turn(&mut c, &thread, "x").await;
+    let completed = c.notification("turn/completed").await;
+    assert_eq!(completed["turn"]["status"], json!("completed"));
+    assert_ne!(file_change(&completed)["status"], json!("completed"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn workspace_write_allows_writes_only_inside_the_cwd() {
+    let s = setup(false);
+    s.faux.set_responses(vec![
+        write_call("notes.txt"),
+        reply("wrote it"),
+        write_call("../outside.txt"),
+        reply("could not"),
+    ]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    // With `never`, so the sandbox alone decides what is written.
+    let (thread, _) = start_thread_with(
+        &mut c,
+        json!({"sandbox": "workspace-write", "approvalPolicy": "never"}),
+    )
+    .await;
+    start_turn(&mut c, &thread, "inside").await;
+    let completed = c.notification("turn/completed").await;
+    assert_eq!(file_change(&completed)["status"], json!("completed"));
+    start_turn(&mut c, &thread, "outside").await;
+    let completed = c.notification("turn/completed").await;
+    assert_ne!(file_change(&completed)["status"], json!("completed"));
 }

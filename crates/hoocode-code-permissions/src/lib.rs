@@ -720,9 +720,25 @@ fn resolves_elsewhere(cwd: &Path, file_path: &str) -> bool {
     resolved != real_cwd.join(rel)
 }
 
+/// Whether a write to `file_path` (relative to `cwd`) lands inside `cwd`: the path stays in it
+/// and no symlink sends the write elsewhere. An empty path is not inside.
+pub fn writes_inside(cwd: &Path, file_path: &str) -> bool {
+    if file_path.is_empty() {
+        return false;
+    }
+    let inside = |root: &Path| lexical_abs(root, file_path).starts_with(root);
+    let real = cwd.canonicalize().ok();
+    let root = match real.as_deref() {
+        // An absolute path may name the cwd through its resolved form.
+        Some(real) if !inside(cwd) && inside(real) => real,
+        _ => cwd,
+    };
+    inside(root) && !resolves_elsewhere(root, file_path)
+}
+
 /// Whether `file_path` is one of hoocode's config files directly under the
 /// project's `.hoocode/` (`hoo-config.json`, `settings.json`, ...).
-fn is_project_config_file(cwd: &Path, file_path: &str) -> bool {
+pub fn is_project_config_file(cwd: &Path, file_path: &str) -> bool {
     if file_path.is_empty() {
         return false;
     }
