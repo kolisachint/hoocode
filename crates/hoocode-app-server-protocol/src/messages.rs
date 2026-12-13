@@ -38,6 +38,8 @@ pub mod methods {
 
     pub const COMMAND_EXECUTION_REQUEST_APPROVAL: &str = "item/commandExecution/requestApproval";
     pub const FILE_CHANGE_REQUEST_APPROVAL: &str = "item/fileChange/requestApproval";
+    /// Server request: run one of the client's own tools (`dynamicTools`).
+    pub const DYNAMIC_TOOL_CALL: &str = "item/tool/call";
 }
 
 // ---------------------------------------------------------------------------
@@ -102,6 +104,10 @@ pub struct ThreadStartParams {
     /// model supports; without it the scoped model's own effort applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// Tools the client runs itself. The model sees them like any other tool; a call reaches the
+    /// client as an `item/tool/call` request and the turn waits for its answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamic_tools: Option<Vec<DynamicToolSpec>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -115,6 +121,22 @@ pub struct ThreadResumeParams {
     /// Reasoning effort, as on `thread/start`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// The client's tools, as on `thread/start`. When given, they replace the thread's client
+    /// tools (an empty list removes them); when absent, the thread keeps the ones it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamic_tools: Option<Vec<DynamicToolSpec>>,
+}
+
+/// A tool the client registers on a thread and runs itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DynamicToolSpec {
+    /// Letters, digits, `_` and `-`, starting with a letter, at most 64 characters.
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// JSON Schema for the arguments.
+    pub input_schema: Value,
 }
 
 /// The result of `thread/start` and `thread/resume`.
@@ -476,6 +498,50 @@ pub struct ApprovalResponse {
     pub decision: ApprovalDecision,
 }
 
+// ---------------------------------------------------------------------------
+// Server requests (client tools)
+
+/// `item/tool/call`: the model called one of the client's `dynamicTools`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DynamicToolCallParams {
+    pub thread_id: String,
+    pub turn_id: String,
+    pub call_id: String,
+    /// Always `null` from hoocode; sent because the field is required on the wire.
+    pub namespace: Option<String>,
+    pub tool: String,
+    pub arguments: Value,
+}
+
+/// The client's answer to `item/tool/call`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DynamicToolCallResponse {
+    #[serde(default)]
+    pub content_items: Vec<DynamicToolContentItem>,
+    pub success: bool,
+}
+
+/// One piece of a client tool's result. Kinds hoocode doesn't know parse as `Unknown`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum DynamicToolContentItem {
+    InputText {
+        text: String,
+    },
+    /// A `data:` URL; other URLs are passed to the model as text.
+    InputImage {
+        image_url: String,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -559,6 +625,52 @@ mod tests {
         );
         assert!(d(json!("maybe")).is_err());
         assert!(d(json!(3)).is_err());
+    }
+
+    #[test]
+    fn dynamic_tools_parse_on_thread_start() {
+        let p: ThreadStartParams = serde_json::from_value(json!({
+            "dynamicTools":[{"type":"function","name":"task_start","description":"Start a task",
+                "inputSchema":{"type":"object"}}]
+        }))
+        .unwrap();
+        let tools = p.dynamic_tools.unwrap();
+        assert_eq!(tools[0].name, "task_start");
+        assert_eq!(tools[0].input_schema, json!({"type":"object"}));
+        let r: ThreadResumeParams = serde_json::from_value(json!({"threadId":"t"})).unwrap();
+        assert!(r.dynamic_tools.is_none());
+    }
+
+    #[test]
+    fn dynamic_tool_call_shapes() {
+        let p = DynamicToolCallParams {
+            thread_id: "t".into(),
+            turn_id: "u".into(),
+            call_id: "c".into(),
+            namespace: None,
+            tool: "task_start".into(),
+            arguments: json!({"title":"x"}),
+        };
+        assert_eq!(
+            serde_json::to_value(p).unwrap(),
+            json!({"threadId":"t","turnId":"u","callId":"c","namespace":null,"tool":"task_start","arguments":{"title":"x"}})
+        );
+        let r: DynamicToolCallResponse = serde_json::from_value(json!({
+            "contentItems":[{"type":"inputText","text":"ok"},{"type":"inputImage","imageUrl":"data:image/png;base64,AA=="},{"type":"inputAudio","audioUrl":"x"}],
+            "success":true
+        }))
+        .unwrap();
+        assert!(r.success);
+        assert_eq!(
+            r.content_items,
+            vec![
+                DynamicToolContentItem::InputText { text: "ok".into() },
+                DynamicToolContentItem::InputImage {
+                    image_url: "data:image/png;base64,AA==".into()
+                },
+                DynamicToolContentItem::Unknown,
+            ]
+        );
     }
 
     #[test]

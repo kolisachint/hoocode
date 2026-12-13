@@ -1579,3 +1579,166 @@ async fn interrupt_with_two_pending_tool_calls_does_not_hang() {
         .collect();
     assert!(asked.is_empty(), "asked again after interrupt: {asked:?}");
 }
+
+/// One call of a client tool, as the model sends it.
+fn client_tool_call(tool: &str, arguments: Value) -> FauxResponseStep {
+    FauxResponseStep::Message(faux_assistant_message(
+        vec![faux_tool_call(tool, arguments, Some("call-1".into()))],
+        hoocode_ai_provider_faux::FauxMessageOptions {
+            stop_reason: Some(StopReason::ToolUse),
+            ..Default::default()
+        },
+    ))
+}
+
+fn task_start_tool() -> Value {
+    json!([{"type": "function", "name": "task_start", "description": "Start a task",
+        "inputSchema": {"type": "object", "properties": {"title": {"type": "string"}}}}])
+}
+
+async fn start_thread_with_tools(client: &mut Client) -> String {
+    let result = client
+        .ok("thread/start", json!({"dynamicTools": task_start_tool()}))
+        .await;
+    let id = result["thread"]["id"].as_str().unwrap().to_string();
+    client.notification("thread/started").await;
+    id
+}
+
+fn dynamic_item(completed: &Value) -> Value {
+    completed["turn"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["type"] == "dynamicToolCall")
+        .unwrap()
+        .clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_client_tool_call_goes_to_the_client_and_its_answer_is_the_result() {
+    // The asking mode: a client's tool is never gated, so no approval comes first.
+    let s = setup(true);
+    s.faux.set_responses(vec![
+        client_tool_call("task_start", json!({"title": "Fix login"})),
+        reply("started"),
+    ]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let thread = start_thread_with_tools(&mut c).await;
+    let turn = start_turn(&mut c, &thread, "start a task").await;
+
+    let request = c.server_request("item/tool/call").await;
+    assert_eq!(
+        request["params"],
+        json!({"threadId": thread, "turnId": turn, "callId": "call-1", "namespace": null,
+            "tool": "task_start", "arguments": {"title": "Fix login"}})
+    );
+    let started = c
+        .next_where("dynamic item/started", |v| {
+            v["method"] == "item/started" && v["params"]["item"]["type"] == "dynamicToolCall"
+        })
+        .await;
+    assert_eq!(
+        started["params"]["item"]["origin"],
+        json!({"kind": "client", "client": "test"})
+    );
+    c.send(json!({"id": request["id"], "result": {
+        "contentItems": [{"type": "inputText", "text": "task t1 started"}], "success": true}}))
+        .await;
+
+    let resolved = c.notification("serverRequest/resolved").await;
+    assert_eq!(resolved["requestId"], request["id"]);
+    let completed = c.notification("turn/completed").await;
+    assert_eq!(completed["turn"]["status"], json!("completed"));
+    let item = dynamic_item(&completed);
+    assert_eq!(item["status"], json!("completed"));
+    assert_eq!(
+        item["contentItems"],
+        json!([{"type": "inputText", "text": "task t1 started"}])
+    );
+    assert!(
+        !c.drain_backlog()
+            .iter()
+            .any(|v| v["method"] == "item/commandExecution/requestApproval"),
+        "a client tool is not gated"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_client_tool_call_fails_the_item_and_the_turn_goes_on() {
+    let s = setup(false);
+    s.faux.set_responses(vec![
+        client_tool_call("task_start", json!({"title": "x"})),
+        reply("it failed"),
+    ]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let thread = start_thread_with_tools(&mut c).await;
+    start_turn(&mut c, &thread, "x").await;
+    let request = c.server_request("item/tool/call").await;
+    c.send(json!({"id": request["id"], "result": {
+        "contentItems": [{"type": "inputText", "text": "no such channel"}], "success": false}}))
+        .await;
+    let completed = c.notification("turn/completed").await;
+    assert_eq!(completed["turn"]["status"], json!("completed"));
+    let item = dynamic_item(&completed);
+    assert_eq!(item["status"], json!("failed"));
+    assert_eq!(item["success"], json!(false));
+    assert_eq!(
+        item["contentItems"],
+        json!([{"type": "inputText", "text": "no such channel"}])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn invalid_or_taken_client_tool_names_are_rejected() {
+    let s = setup(false);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    for name in ["Shell", "has space"] {
+        let response = c
+            .call(
+                "thread/start",
+                json!({"dynamicTools": [{"name": name, "inputSchema": {"type": "object"}}]}),
+            )
+            .await;
+        assert_eq!(
+            response["error"]["code"],
+            json!(-32602),
+            "{name}: {response}"
+        );
+    }
+    let loaded = c.ok("thread/loaded/list", json!({})).await;
+    assert_eq!(loaded["data"], json!([]), "a rejected thread is not kept");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn interrupt_ends_an_open_client_tool_call_and_a_resume_replays_it() {
+    let s = setup(false);
+    s.faux.set_responses(vec![
+        client_tool_call("task_start", json!({"title": "x"})),
+        reply("never"),
+    ]);
+    let mut a = Client::connect(&s.server);
+    a.initialize().await;
+    let thread = start_thread_with_tools(&mut a).await;
+    let turn = start_turn(&mut a, &thread, "x").await;
+    let first = a.server_request("item/tool/call").await;
+
+    let mut b = Client::connect(&s.server);
+    b.initialize().await;
+    b.ok("thread/resume", json!({"threadId": thread})).await;
+    let replayed = b.server_request("item/tool/call").await;
+    assert_eq!(replayed["id"], first["id"]);
+
+    a.ok(
+        "turn/interrupt",
+        json!({"threadId": thread, "turnId": turn}),
+    )
+    .await;
+    let resolved = a.notification("serverRequest/resolved").await;
+    assert_eq!(resolved["requestId"], first["id"]);
+    let completed = a.notification("turn/completed").await;
+    assert_eq!(completed["turn"]["status"], json!("interrupted"));
+}

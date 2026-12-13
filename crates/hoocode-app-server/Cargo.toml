@@ -25,6 +25,7 @@ hoocode-code-agent-session = { workspace = true }
 hoocode-code-modes = { workspace = true }
 hoocode-code-permissions = { workspace = true }
 hoocode-code-session = { workspace = true }
+hoocode-code-tool-api = { workspace = true }
 futures-util = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -39,5 +40,4 @@ hoocode-code-models = { workspace = true }
 hoocode-code-settings = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }
-hoocode-code-tool-api = { workspace = true }
 jsonschema = { workspace = true }

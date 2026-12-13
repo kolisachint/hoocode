@@ -466,6 +466,8 @@ struct State {
     subagent: bool,
     /// Plugin tools as the attached plugin source last built them (PL-4).
     plugin_tools: Vec<ToolDefinition>,
+    /// Tools an app-server client registered (`ToolOrigin::Client`), see `set_client_tools`.
+    client_tools: Vec<ToolDefinition>,
     /// The plugin generation the tools above were built from.
     plugin_generation: Option<u64>,
     /// The MCP servers of the plugins the MCP hub was built from (`None`: the source does not
@@ -1362,6 +1364,7 @@ impl AgentSession {
             .base_tool_definitions
             .iter()
             .chain(self.inner.custom_tools.iter())
+            .chain(state.client_tools.iter())
             .chain(state.plugin_tools.iter())
             .chain(state.mcp_tools.iter())
             .find(|d| d.name == name)
@@ -1392,6 +1395,7 @@ impl AgentSession {
             .base_tool_definitions
             .iter()
             .chain(self.inner.custom_tools.iter())
+            .chain(state.client_tools.iter())
             .chain(state.plugin_tools.iter())
             .chain(state.mcp_tools.iter())
             .map(|d| d.name.as_str())
@@ -1486,10 +1490,13 @@ impl AgentSession {
         let mcp_tools = lock(&self.inner.state).mcp_tools.clone();
         let mcp_names: HashSet<String> = mcp_tools.iter().map(|t| t.name.clone()).collect();
         let plugin_tools = lock(&self.inner.state).plugin_tools.clone();
+        let client_tools = lock(&self.inner.state).client_tools.clone();
+        let client_names: HashSet<String> = client_tools.iter().map(|t| t.name.clone()).collect();
         let custom: Vec<ToolDefinition> = self
             .inner
             .custom_tools
             .iter()
+            .chain(client_tools.iter())
             .chain(plugin_tools.iter())
             .chain(mcp_tools.iter())
             .filter(|d| self.is_allowed_tool(&d.name, &d.origin))
@@ -1541,11 +1548,11 @@ impl AgentSession {
             .collect();
 
         let ctx = self.tool_context_factory();
-        // MCP tools carry the server's JSON schema as is (not TypeBox).
+        // MCP and client tools carry their JSON schema as is (not TypeBox).
         let wrapped_custom: Vec<AgentTool> = wrap_tool_definitions(custom, Some(ctx.clone()))
             .into_iter()
             .map(|tool| {
-                if mcp_names.contains(&tool.name) {
+                if mcp_names.contains(&tool.name) || client_names.contains(&tool.name) {
                     AgentTool {
                         plain_json_schema: true,
                         ..tool
@@ -1754,6 +1761,7 @@ impl AgentSession {
             .base_tool_definitions
             .iter()
             .chain(self.inner.custom_tools.iter())
+            .chain(state.client_tools.iter())
             .chain(state.mcp_tools.iter())
             .map(|t| (t.name.clone(), t.origin.clone()))
             .collect()
@@ -1787,6 +1795,67 @@ impl AgentSession {
         self.refresh_tool_registry(Some(active), false);
     }
 
+    /// Replaces the tools an app-server client registered on this session (`dynamicTools`). Each
+    /// must have a [`ToolOrigin::Client`] origin and a name that
+    /// [`valid_plugin_tool_name`](hoocode_agent_types::valid_plugin_tool_name) accepts, unique
+    /// (any case) among them and not taken by another tool of the session. On any problem nothing
+    /// changes and the error names it. A new tool is active at once; a tool that is gone leaves
+    /// the active set. Takes effect on the next turn. Like plugin tools, they follow the session's
+    /// allow and deny lists.
+    pub fn set_client_tools(&self, tools: Vec<ToolDefinition>) -> std::result::Result<(), String> {
+        let mut seen: HashSet<String> = HashSet::new();
+        for tool in &tools {
+            if !matches!(tool.origin, ToolOrigin::Client { .. }) {
+                return Err(format!("tool {} is not a client tool", tool.name));
+            }
+            if !hoocode_agent_types::valid_plugin_tool_name(&tool.name) {
+                return Err(format!(
+                    "tool name {:?} is not valid: use letters, digits, _ and -, start with a letter, at most 64 characters, no mcp__ prefix",
+                    tool.name
+                ));
+            }
+            if !seen.insert(tool.name.to_ascii_lowercase()) {
+                return Err(format!("tool {} is listed twice", tool.name));
+            }
+        }
+        let names: Vec<String> = tools.iter().map(|t| t.name.clone()).collect();
+        let previous: Vec<String> = {
+            let mut state = lock(&self.inner.state);
+            let taken = state
+                .base_tool_definitions
+                .iter()
+                .chain(self.inner.custom_tools.iter())
+                .chain(state.plugin_tools.iter())
+                .chain(state.mcp_tools.iter())
+                .find(|t| seen.contains(&t.name.to_ascii_lowercase()));
+            if let Some(taken) = taken {
+                return Err(format!(
+                    "tool name {} is already taken by {}",
+                    taken.name,
+                    taken.origin.describe()
+                ));
+            }
+            let previous = state.client_tools.iter().map(|t| t.name.clone()).collect();
+            state.client_tools = tools;
+            previous
+        };
+        if names.is_empty() && previous.is_empty() {
+            return Ok(());
+        }
+        let mut active: Vec<String> = self
+            .get_active_tool_names()
+            .into_iter()
+            .filter(|n| !previous.contains(n) || names.contains(n))
+            .collect();
+        for name in &names {
+            if !active.contains(name) {
+                active.push(name.clone());
+            }
+        }
+        self.refresh_tool_registry(Some(active), false);
+        Ok(())
+    }
+
     /// Takes the hub's tool list when it changed since the last sync. Runs before each prompt
     /// and between the turns of a run, so a tool list change applies from the next turn.
     fn sync_mcp_tools(&self) {
@@ -1803,6 +1872,7 @@ impl AgentSession {
                 .base_tool_definitions
                 .iter()
                 .chain(self.inner.custom_tools.iter())
+                .chain(state.client_tools.iter())
                 .chain(state.plugin_tools.iter())
                 .map(|t| (t.name.to_ascii_lowercase(), t.origin.clone()))
                 .collect();

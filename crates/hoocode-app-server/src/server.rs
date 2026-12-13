@@ -1,8 +1,9 @@
 //! The server: connections, loaded threads, turns and approvals.
 //!
 //! Threads are hoocode sessions. Each loaded thread has a set of subscribed
-//! connections; every notification for it goes to all of them. Approval
-//! requests also go to all of them under one id, and the first answer wins.
+//! connections; every notification for it goes to all of them. Server
+//! requests (approvals, client tool calls) also go to all of them under one
+//! id, and the first answer wins.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -11,11 +12,12 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hoocode_agent_types::{
-    AgentEvent, AgentMessage, AgentToolCall, PermissionDecision, PermissionGate, ToolOrigin,
+    AgentEvent, AgentMessage, AgentToolCall, AgentToolResult, PermissionDecision, PermissionGate,
+    ToolOrigin,
 };
 use hoocode_ai_models::{clamp_thinking_level, get_supported_thinking_levels};
 use hoocode_ai_types::{
-    AssistantMessageEvent, Content, ImageContent, Model, StopReason, ThinkingLevel,
+    AbortSignal, AssistantMessageEvent, Content, ImageContent, Model, StopReason, ThinkingLevel,
 };
 use hoocode_app_server_protocol::jsonrpc::{
     INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND,
@@ -28,6 +30,7 @@ use hoocode_code_agent_session::{
     AgentSession, AgentSessionEvent, PromptOptions, SessionSubscription,
 };
 use hoocode_code_permissions::{evaluate, ApprovalChannel, Verdict};
+use hoocode_code_tool_api::{ToolDefinition, ToolError};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -145,7 +148,7 @@ struct Inner {
 struct State {
     connections: HashMap<ConnectionId, Connection>,
     threads: HashMap<String, Arc<LoadedThread>>,
-    /// Server request id → the thread and the pending approval.
+    /// Server request id → the thread that sent it.
     requests: HashMap<RequestId, String>,
 }
 
@@ -156,6 +159,8 @@ struct Connection {
     requests: mpsc::UnboundedSender<(RequestId, String, Option<Value>)>,
     initialized: bool,
     opt_out: HashSet<String>,
+    /// `clientInfo.name` from `initialize`: the origin of the tools this client registers.
+    client_name: String,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -199,7 +204,8 @@ struct LoadedThread {
 struct ThreadState {
     subscribers: HashSet<ConnectionId>,
     turn: Option<ActiveTurn>,
-    approvals: HashMap<RequestId, PendingApproval>,
+    /// Server requests waiting for a client's answer.
+    pending: HashMap<RequestId, PendingRequest>,
     /// Tools approved with `acceptForSession`.
     session_grants: HashSet<String>,
     created: i64,
@@ -235,10 +241,31 @@ impl ActiveTurn {
     }
 }
 
-struct PendingApproval {
+struct PendingRequest {
     /// The full request message, replayed to new subscribers.
     message: Value,
-    answer: oneshot::Sender<ApprovalDecision>,
+    answer: Answer,
+}
+
+/// Where a server request's answer goes.
+enum Answer {
+    Approval(oneshot::Sender<ApprovalDecision>),
+    /// A client tool call: the raw `result`, or `None` for an error reply or a cancel.
+    ToolCall(oneshot::Sender<Option<Value>>),
+}
+
+impl Answer {
+    /// The answer when no client gives one (interrupt, unload, shutdown).
+    fn close(self) {
+        match self {
+            Answer::Approval(tx) => {
+                let _ = tx.send(ApprovalDecision::Decline);
+            }
+            Answer::ToolCall(tx) => {
+                let _ = tx.send(None);
+            }
+        }
+    }
 }
 
 impl LoadedThread {
@@ -251,10 +278,14 @@ impl LoadedThread {
         if state.turn.is_none() {
             return ThreadStatus::Idle;
         }
-        let flags = if state.approvals.is_empty() {
-            vec![]
-        } else {
+        let waiting = state
+            .pending
+            .values()
+            .any(|p| matches!(p.answer, Answer::Approval(_)));
+        let flags = if waiting {
             vec![ThreadActiveFlag::WaitingOnApproval]
+        } else {
+            vec![]
         };
         ThreadStatus::Active {
             active_flags: flags,
@@ -282,18 +313,18 @@ impl LoadedThread {
         );
     }
 
-    /// Deny every open approval (interrupt, unload, shutdown).
-    fn deny_all_approvals(&self) {
-        let pending: Vec<(RequestId, PendingApproval)> =
-            lock(&self.state).approvals.drain().collect();
+    /// Close every open server request (interrupt, unload, shutdown): approvals are denied and
+    /// client tool calls fail.
+    fn close_all_requests(&self) {
+        let pending: Vec<(RequestId, PendingRequest)> = lock(&self.state).pending.drain().collect();
         if let Some(server) = self.server() {
             let mut state = lock(&server.state);
             for (id, _) in &pending {
                 state.requests.remove(id);
             }
         }
-        for (id, approval) in pending {
-            let _ = approval.answer.send(ApprovalDecision::Decline);
+        for (id, request) in pending {
+            request.answer.close();
             self.notify(
                 methods::SERVER_REQUEST_RESOLVED,
                 &proto::ServerRequestResolvedNotification {
@@ -529,7 +560,7 @@ impl LoadedThread {
             return;
         };
         // Approvals can't outlive their turn.
-        self.deny_all_approvals();
+        self.close_all_requests();
         let error = failure.or(turn.error);
         let status = if turn.interrupted || turn.cancel_requested {
             TurnStatus::Interrupted
@@ -637,11 +668,11 @@ impl LoadedThread {
             if state.turn.as_ref().is_none_or(ActiveTurn::stopping) {
                 return ApprovalDecision::Decline;
             }
-            state.approvals.insert(
+            state.pending.insert(
                 request_id.clone(),
-                PendingApproval {
+                PendingRequest {
                     message: message.clone(),
-                    answer: tx,
+                    answer: Answer::Approval(tx),
                 },
             );
             state.subscribers.iter().copied().collect()
@@ -659,12 +690,23 @@ impl LoadedThread {
         decision
     }
 
-    /// A client answered approval `id`. First answer wins.
-    fn answer(&self, id: &RequestId, decision: ApprovalDecision) {
-        let Some(approval) = lock(&self.state).approvals.remove(id) else {
+    /// A client answered server request `id` (`None`: an error reply). First answer wins.
+    fn answer(&self, id: &RequestId, result: Option<Value>) {
+        let Some(request) = lock(&self.state).pending.remove(id) else {
             return;
         };
-        let _ = approval.answer.send(decision);
+        match request.answer {
+            Answer::Approval(tx) => {
+                let decision = result
+                    .and_then(|r| serde_json::from_value::<ApprovalResponse>(r).ok())
+                    .map(|r| r.decision)
+                    .unwrap_or(ApprovalDecision::Decline);
+                let _ = tx.send(decision);
+            }
+            Answer::ToolCall(tx) => {
+                let _ = tx.send(result);
+            }
+        }
         self.notify(
             methods::SERVER_REQUEST_RESOLVED,
             &proto::ServerRequestResolvedNotification {
@@ -674,12 +716,108 @@ impl LoadedThread {
         );
     }
 
-    fn pending_approval_messages(&self) -> Vec<Value> {
+    fn pending_request_messages(&self) -> Vec<Value> {
         lock(&self.state)
-            .approvals
+            .pending
             .values()
-            .map(|a| a.message.clone())
+            .map(|p| p.message.clone())
             .collect()
+    }
+
+    // --- client tools ---------------------------------------------------
+
+    /// Send a call of the client tool `tool` to every subscriber; block until one answers, the
+    /// turn stops or the call is aborted.
+    fn call_client_tool(
+        &self,
+        call_id: &str,
+        tool: &str,
+        arguments: Value,
+        signal: Option<AbortSignal>,
+    ) -> Result<AgentToolResult, ToolError> {
+        let not_run = || -> ToolError { format!("the client did not run {tool}").into() };
+        let server = self.server().ok_or_else(not_run)?;
+        let turn_id = self.turn_id().ok_or_else(not_run)?;
+        let request_id = RequestId::Integer(server.next_request.fetch_add(1, Ordering::SeqCst));
+        let message = proto::request(
+            request_id.clone(),
+            methods::DYNAMIC_TOOL_CALL,
+            &proto::DynamicToolCallParams {
+                thread_id: self.id.clone(),
+                turn_id,
+                call_id: call_id.to_string(),
+                namespace: None,
+                tool: tool.to_string(),
+                arguments,
+            },
+        );
+        let (tx, rx) = oneshot::channel();
+        let subscribers: Vec<ConnectionId> = {
+            let mut state = lock(&self.state);
+            // Same lock as interrupt: a call can't start after the turn was stopped.
+            if state.turn.as_ref().is_none_or(ActiveTurn::stopping) {
+                return Err(not_run());
+            }
+            state.pending.insert(
+                request_id.clone(),
+                PendingRequest {
+                    message: message.clone(),
+                    answer: Answer::ToolCall(tx),
+                },
+            );
+            state.subscribers.iter().copied().collect()
+        };
+        lock(&server.state)
+            .requests
+            .insert(request_id.clone(), self.id.clone());
+        server.send_to(&subscribers, &message, None);
+        let runtime = server.runtime.clone();
+        drop(server);
+
+        let result = tokio::task::block_in_place(|| {
+            runtime.block_on(async {
+                match signal {
+                    Some(signal) => tokio::select! {
+                        result = rx => result.ok().flatten(),
+                        _ = signal.cancelled() => None,
+                    },
+                    None => rx.await.ok().flatten(),
+                }
+            })
+        });
+        let Some(result) = result else {
+            // Aborted: take the request back so a late answer is ignored.
+            if lock(&self.state).pending.remove(&request_id).is_some() {
+                if let Some(server) = self.server() {
+                    lock(&server.state).requests.remove(&request_id);
+                }
+                self.notify(
+                    methods::SERVER_REQUEST_RESOLVED,
+                    &proto::ServerRequestResolvedNotification {
+                        thread_id: self.id.clone(),
+                        request_id,
+                    },
+                );
+            }
+            return Err(not_run());
+        };
+        let response: proto::DynamicToolCallResponse = serde_json::from_value(result)
+            .map_err(|e| -> ToolError { format!("invalid answer for {tool}: {e}").into() })?;
+        let content = client_tool_content(response.content_items);
+        if response.success {
+            Ok(AgentToolResult {
+                content,
+                details: Value::Object(Default::default()),
+                terminate: false,
+            })
+        } else {
+            let text = items::content_text(&content);
+            Err(if text.is_empty() {
+                format!("{tool} failed").into()
+            } else {
+                text.into()
+            })
+        }
     }
 
     fn to_thread(&self, include_turns: bool) -> Thread {
@@ -741,6 +879,73 @@ fn grant_key(call: &AgentToolCall) -> String {
     )
 }
 
+/// A client tool's result as content blocks: text as text, a `data:` image as an image, any other
+/// image URL as text. Kinds hoocode doesn't know are dropped.
+fn client_tool_content(items: Vec<proto::DynamicToolContentItem>) -> Vec<Content> {
+    items
+        .into_iter()
+        .filter_map(|item| match item {
+            proto::DynamicToolContentItem::InputText { text } => Some(Content::text(text)),
+            proto::DynamicToolContentItem::InputImage { image_url } => {
+                Some(match parse_data_url(&image_url) {
+                    Some((media_type, data)) => Content::Image(ImageContent { data, media_type }),
+                    None => Content::text(image_url),
+                })
+            }
+            proto::DynamicToolContentItem::Unknown => None,
+        })
+        .collect()
+}
+
+/// `data:<mime>;base64,<data>` → `(mime, data)`.
+fn parse_data_url(url: &str) -> Option<(String, String)> {
+    let rest = url.strip_prefix("data:")?;
+    let (meta, data) = rest.split_once(',')?;
+    let media_type = meta.strip_suffix(";base64")?;
+    (!media_type.is_empty()).then(|| (media_type.to_string(), data.to_string()))
+}
+
+/// The tool definitions a client's `dynamicTools` stand for. Each call goes back to the thread's
+/// clients as `item/tool/call`.
+fn client_tool_definitions(
+    specs: Vec<proto::DynamicToolSpec>,
+    client: &str,
+    thread: &Arc<LoadedThread>,
+) -> Vec<ToolDefinition> {
+    specs
+        .into_iter()
+        .map(|spec| {
+            let weak = Arc::downgrade(thread);
+            let name = spec.name.clone();
+            ToolDefinition {
+                origin: ToolOrigin::Client {
+                    client: client.to_string(),
+                },
+                render: None,
+                label: spec.name.clone(),
+                description: spec.description,
+                prompt_snippet: None,
+                prompt_guidelines: vec![],
+                parameters: spec.input_schema,
+                prepare_arguments: None,
+                execution_mode: None,
+                background: false,
+                background_when: None,
+                background_placeholder: None,
+                ordered_start: false,
+                abort_grace: None,
+                name: spec.name,
+                execute: Arc::new(move |call_id, arguments, signal, _update, _ctx| {
+                    let thread = weak
+                        .upgrade()
+                        .ok_or_else(|| -> ToolError { "the thread was closed".into() })?;
+                    thread.call_client_tool(&call_id, &name, arguments, signal)
+                }),
+            }
+        })
+        .collect()
+}
+
 /// The permission gate the server installs in every session: hoocode's policy
 /// decides whether to ask; asking goes to the thread's clients.
 struct ServerGate {
@@ -788,7 +993,7 @@ impl PermissionGate for ServerGate {
                             t.declined.insert(call.id.clone());
                             t.cancel_requested = true;
                         });
-                        thread.deny_all_approvals();
+                        thread.close_all_requests();
                         let session = thread.session.clone();
                         if let Some(server) = thread.server() {
                             server.runtime.spawn(async move { session.abort().await });
@@ -835,7 +1040,7 @@ impl AppServer {
         let threads: Vec<Arc<LoadedThread>> =
             lock(&self.inner.state).threads.values().cloned().collect();
         for thread in threads {
-            thread.deny_all_approvals();
+            thread.close_all_requests();
             if thread.session.is_streaming() {
                 let _ = tokio::time::timeout(
                     Duration::from_secs(5),
@@ -861,6 +1066,7 @@ impl MessageHandler for AppServer {
                 requests,
                 initialized: false,
                 opt_out: HashSet::new(),
+                client_name: String::new(),
             },
         );
         let inner = self.inner.clone();
@@ -961,12 +1167,8 @@ impl Inner {
         let Some(thread_id) = lock(&self.state).requests.remove(id) else {
             return;
         };
-        let decision = result
-            .and_then(|r| serde_json::from_value::<ApprovalResponse>(r).ok())
-            .map(|r| r.decision)
-            .unwrap_or(ApprovalDecision::Decline);
         if let Some(thread) = self.thread(&thread_id) {
-            thread.answer(id, decision);
+            thread.answer(id, result);
         }
     }
 
@@ -1038,6 +1240,7 @@ impl Inner {
             return Err((INVALID_REQUEST, "Already initialized".into()));
         }
         conn.initialized = true;
+        conn.client_name = params.client_info.name;
         if let Some(caps) = params.capabilities {
             conn.opt_out = caps
                 .opt_out_notification_methods
@@ -1176,12 +1379,14 @@ impl Inner {
                 now_ms() / 1000,
             )
             .map_err(|e| (INTERNAL_ERROR, e))?;
-        if let Err(e) = configure(
+        let applied = configure(
             &thread.session,
             None,
             scoped.as_ref(),
             params.effort.as_deref(),
-        ) {
+        )
+        .and_then(|()| self.set_client_tools(connection, &thread, params.dynamic_tools));
+        if let Err(e) = applied {
             self.unload_if_unused(&thread.id);
             return Err(e);
         }
@@ -1194,6 +1399,27 @@ impl Inner {
             },
         );
         ok(response)
+    }
+
+    /// Replace the thread's client tools with `specs`, named after `connection`'s client. `None`
+    /// leaves them as they are.
+    fn set_client_tools(
+        &self,
+        connection: ConnectionId,
+        thread: &Arc<LoadedThread>,
+        specs: Option<Vec<proto::DynamicToolSpec>>,
+    ) -> Result<(), (i64, String)> {
+        let Some(specs) = specs else { return Ok(()) };
+        let client = lock(&self.state)
+            .connections
+            .get(&connection)
+            .map(|c| c.client_name.clone())
+            .unwrap_or_default();
+        let tools = client_tool_definitions(specs, &client, thread);
+        thread
+            .session
+            .set_client_tools(tools)
+            .map_err(|e| (INVALID_PARAMS, format!("dynamicTools: {e}")))
     }
 
     fn find_saved(&self, id: &str) -> Option<SavedSession> {
@@ -1230,10 +1456,10 @@ impl Inner {
                 thread
             }
         };
-        // A loaded thread keeps its session. Its model and effort change only
+        // A loaded thread keeps its session. Its model, effort and client tools change only
         // between turns, so a resume that names one during a turn is rejected.
         if busy(&thread) {
-            if params.model.is_some() || params.effort.is_some() {
+            if params.model.is_some() || params.effort.is_some() || params.dynamic_tools.is_some() {
                 return Err(turn_running());
             }
         } else {
@@ -1242,7 +1468,8 @@ impl Inner {
                 .and_then(|switch| {
                     let scoped = scoped.as_ref().filter(|_| switch.is_some());
                     configure(&thread.session, switch, scoped, params.effort.as_deref())
-                });
+                })
+                .and_then(|()| self.set_client_tools(connection, &thread, params.dynamic_tools));
             if let Err(e) = applied {
                 if fresh {
                     self.unload_if_unused(&thread.id);
@@ -1255,7 +1482,7 @@ impl Inner {
     }
 
     /// Messages a connection gets right after a successful response: open
-    /// approvals on a thread it just resumed, so it can answer them.
+    /// server requests on a thread it just resumed, so it can answer them.
     fn after_response(&self, method: &str, result: &Value) -> Vec<Value> {
         if method != methods::THREAD_RESUME {
             return vec![];
@@ -1263,7 +1490,7 @@ impl Inner {
         result["thread"]["id"]
             .as_str()
             .and_then(|id| self.thread(id))
-            .map(|t| t.pending_approval_messages())
+            .map(|t| t.pending_request_messages())
             .unwrap_or_default()
     }
 
@@ -1487,7 +1714,7 @@ impl Inner {
             ));
         }
         thread.with_turn(|t| t.interrupted = true);
-        thread.deny_all_approvals();
+        thread.close_all_requests();
         // Don't wait for the run to wind down: the client learns that from
         // `turn/completed`, and waiting here would block its other requests.
         let session = thread.session.clone();
