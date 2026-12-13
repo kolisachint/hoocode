@@ -80,6 +80,65 @@ pub enum ThreadStatus {
     },
 }
 
+/// Where a thread or a tool item stands, in one word, so a client shows it without working it
+/// out from statuses and flags. hoocode's own field (not Codex's), sent beside `status`.
+///
+/// One mapping for every surface: the TUI's glyph set (`hoocode-tui-glyphs`) has one mark per
+/// state, and hoomate maps the same words to its task emoji.
+///
+/// | state | TUI glyph | meaning |
+/// |---|---|---|
+/// | `todo` | `○` | nothing has run yet |
+/// | `running` | `◉` | a turn or a tool is working |
+/// | `waiting` | `◌` | an approval or a question waits for the user |
+/// | `failed` | `⊗` | an error ended it; the turn's `error` says why |
+/// | `stopped` | `⊗` | the user stopped it: an interrupt or a declined approval |
+/// | `done` | `●` | it finished |
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunState {
+    Todo,
+    Running,
+    Waiting,
+    Failed,
+    Stopped,
+    Done,
+}
+
+impl RunState {
+    /// A thread's state from its status and its last turn's status (`None`: no turn yet).
+    ///
+    /// An active thread is `waiting` while any approval or question is open, else `running`.
+    /// An idle thread takes its last turn's outcome; a last turn still marked in progress on an
+    /// idle thread was cut off (the process ended mid-turn), so it is `stopped`.
+    pub fn of_thread(status: &ThreadStatus, last_turn: Option<TurnStatus>) -> RunState {
+        match status {
+            ThreadStatus::Active { active_flags } if !active_flags.is_empty() => RunState::Waiting,
+            ThreadStatus::Active { .. } => RunState::Running,
+            ThreadStatus::SystemError => RunState::Failed,
+            ThreadStatus::Idle | ThreadStatus::NotLoaded => match last_turn {
+                None => RunState::Todo,
+                Some(TurnStatus::Completed) => RunState::Done,
+                Some(TurnStatus::Failed) => RunState::Failed,
+                Some(TurnStatus::Interrupted | TurnStatus::InProgress) => RunState::Stopped,
+            },
+        }
+    }
+
+    /// A tool item's state from its status. An item never reads `waiting`: an approval is asked
+    /// before the item starts, so the wait shows on the thread (and the request names the item).
+    /// A `dynamicToolCall` takes this from the item status it was built from, so a declined call
+    /// reads `stopped` though its own status says `failed`.
+    pub fn of_item(status: ItemStatus) -> RunState {
+        match status {
+            ItemStatus::InProgress => RunState::Running,
+            ItemStatus::Completed => RunState::Done,
+            ItemStatus::Failed => RunState::Failed,
+            ItemStatus::Declined => RunState::Stopped,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TurnStatus {
@@ -153,7 +212,8 @@ pub struct FileUpdateChange {
 
 /// One item in a turn.
 ///
-/// The tool items (`commandExecution`, `fileChange`, `dynamicToolCall`) carry two optional
+/// The tool items (`commandExecution`, `fileChange`, `dynamicToolCall`) carry their
+/// [`RunState`] as `state` beside `status`, and two more optional
 /// fields from the agent's tool events, written only when present: `origin`, the tool's origin
 /// as the JSON `tool_execution_start` event gives it (`{"kind": "builtIn" | "plugin" | "mcp",
 /// ...}`), and `render`, the plugin's renderer hint. A plugin or MCP tool is a `dynamicToolCall`
@@ -180,6 +240,9 @@ pub enum ThreadItem {
         cwd: String,
         source: String,
         status: ItemStatus,
+        /// [`RunState`] of `status`; hoocode's field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<RunState>,
         #[serde(default)]
         command_actions: Vec<Value>,
         #[serde(default)]
@@ -198,6 +261,9 @@ pub enum ThreadItem {
         id: String,
         changes: Vec<FileUpdateChange>,
         status: ItemStatus,
+        /// [`RunState`] of `status`; hoocode's field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<RunState>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         origin: Option<Value>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -209,6 +275,9 @@ pub enum ThreadItem {
         tool: String,
         arguments: Value,
         status: DynamicToolCallStatus,
+        /// [`RunState`] of `status`; hoocode's field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<RunState>,
         #[serde(default)]
         success: Option<bool>,
         #[serde(default)]
@@ -247,6 +316,10 @@ pub struct Thread {
     pub cli_version: String,
     pub source: String,
     pub status: ThreadStatus,
+    /// [`RunState`] of `status` and the last turn; hoocode's field. Always sent for a loaded
+    /// thread and by `thread/read`; `null` for a thread `thread/list` did not load.
+    #[serde(default)]
+    pub state: Option<RunState>,
     /// Unix seconds.
     pub created_at: i64,
     /// Unix seconds.
@@ -303,6 +376,7 @@ mod tests {
             cwd: "/w".into(),
             source: "agent".into(),
             status: ItemStatus::InProgress,
+            state: Some(RunState::Running),
             command_actions: vec![],
             aggregated_output: None,
             exit_code: None,
@@ -313,7 +387,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&item).unwrap(),
             json!({"type":"commandExecution","id":"i","command":"ls","cwd":"/w","source":"agent",
-                   "status":"inProgress","commandActions":[],"aggregatedOutput":null,
+                   "status":"inProgress","state":"running","commandActions":[],"aggregatedOutput":null,
                    "exitCode":null,"durationMs":null})
         );
         let fc = ThreadItem::FileChange {
@@ -324,6 +398,7 @@ mod tests {
                 diff: "-a\n+b".into(),
             }],
             status: ItemStatus::Declined,
+            state: None,
             origin: None,
             render: None,
         };
@@ -342,6 +417,7 @@ mod tests {
             tool: "Lookup".into(),
             arguments: json!({}),
             status: DynamicToolCallStatus::InProgress,
+            state: None,
             success: None,
             content_items: None,
             duration_ms: None,
@@ -356,6 +432,7 @@ mod tests {
             tool: "WebFetch".into(),
             arguments: json!({"url": "https://example.com"}),
             status: DynamicToolCallStatus::InProgress,
+            state: None,
             success: None,
             content_items: None,
             duration_ms: None,
@@ -400,6 +477,7 @@ mod tests {
             cli_version: "0".into(),
             source: "appServer".into(),
             status: ThreadStatus::Idle,
+            state: Some(RunState::Done),
             created_at: 1,
             updated_at: 2,
             turns: vec![],
@@ -412,5 +490,69 @@ mod tests {
         assert_eq!(v["projectId"], Value::Null);
         assert_eq!(v["sessionId"], json!("t"));
         assert_eq!(v["createdAt"], json!(1));
+        assert_eq!(v["state"], json!("done"));
+    }
+
+    #[test]
+    fn run_states_are_one_word_each() {
+        let words: Vec<Value> = [
+            RunState::Todo,
+            RunState::Running,
+            RunState::Waiting,
+            RunState::Failed,
+            RunState::Stopped,
+            RunState::Done,
+        ]
+        .iter()
+        .map(|s| serde_json::to_value(s).unwrap())
+        .collect();
+        assert_eq!(
+            words,
+            [
+                json!("todo"),
+                json!("running"),
+                json!("waiting"),
+                json!("failed"),
+                json!("stopped"),
+                json!("done")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_thread_state_comes_from_its_status_and_last_turn() {
+        let active = |flags: Vec<ThreadActiveFlag>| ThreadStatus::Active {
+            active_flags: flags,
+        };
+        let of = RunState::of_thread;
+        assert_eq!(of(&ThreadStatus::Idle, None), RunState::Todo);
+        assert_eq!(of(&active(vec![]), None), RunState::Running);
+        for flag in [
+            ThreadActiveFlag::WaitingOnApproval,
+            ThreadActiveFlag::WaitingOnUserInput,
+        ] {
+            assert_eq!(
+                of(&active(vec![flag]), Some(TurnStatus::Completed)),
+                RunState::Waiting
+            );
+        }
+        let idle = |turn| of(&ThreadStatus::Idle, Some(turn));
+        assert_eq!(idle(TurnStatus::Completed), RunState::Done);
+        assert_eq!(idle(TurnStatus::Failed), RunState::Failed);
+        assert_eq!(idle(TurnStatus::Interrupted), RunState::Stopped);
+        assert_eq!(idle(TurnStatus::InProgress), RunState::Stopped, "cut off");
+        assert_eq!(
+            of(&ThreadStatus::NotLoaded, Some(TurnStatus::Completed)),
+            RunState::Done
+        );
+        assert_eq!(of(&ThreadStatus::SystemError, None), RunState::Failed);
+    }
+
+    #[test]
+    fn an_item_state_comes_from_its_status() {
+        assert_eq!(RunState::of_item(ItemStatus::InProgress), RunState::Running);
+        assert_eq!(RunState::of_item(ItemStatus::Completed), RunState::Done);
+        assert_eq!(RunState::of_item(ItemStatus::Failed), RunState::Failed);
+        assert_eq!(RunState::of_item(ItemStatus::Declined), RunState::Stopped);
     }
 }
