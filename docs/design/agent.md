@@ -241,6 +241,14 @@ Approval policy and sandbox (2026-12-13):
 - hoocode has no OS sandbox, so `sandbox` limits file tools only, not shell commands. `read-only` blocks Write, Edit and native `act` and `dangerous` tools. `workspace-write` blocks a Write or Edit whose path leaves the cwd, a symlink included. The sandbox is checked before the mode, so it holds under `never`.
 - The response reports them: `readOnly` and `workspaceWrite` (with `writableRoots: [cwd]`) carry `networkAccess: true`, since the network is not limited.
 
+Run states (`state`, 2026-12-13):
+
+- Threads and tool items carry `state`, one word a client shows without reading statuses, flags or glyphs: `todo`, `running`, `waiting`, `failed`, `stopped`, `done`. The field is ours; Codex has none. `RunState` in `hoocode-app-server-protocol` derives it, so the server and its tests use one rule.
+- A thread: active with any `activeFlags` entry is `waiting`, else `running`. Idle takes the last turn: none is `todo`, completed is `done`, failed (or `systemError`) is `failed`, interrupted is `stopped`. A last turn left in progress on an idle thread was cut off, so it is `stopped`.
+- Sent on `thread/status/changed` (every change, including a turn's end) and on every thread object from `thread/start`, `thread/resume` and `thread/read`. `thread/list` leaves it `null` for a thread it does not load, so listing never reads session files.
+- A tool item: in progress is `running`, completed `done`, failed `failed`, declined `stopped` (a declined `dynamicToolCall` too, though its `status` says `failed`). An item is never `waiting`: an approval is asked before its item starts, so the wait shows on the thread and the request's `itemId` names the call.
+- The TUI glyph for each state is in `hoocode-tui-glyphs` (`○ ◉ ◌ ⊗ ⊗ ●`); hoomate maps the words to its task emoji.
+
 Model scope and effort over app-server:
 
 - Precedence, first match wins: (1) explicit `effort`, used as sent and must be supported. (2) Scoped effort, when the request names a scoped model and switches to it. It is clamped, with no error. (3) Unchanged. Every check runs before any change, so a rejected request leaves the thread as it was.
@@ -288,6 +296,7 @@ rpc (`--mode rpc`):
 | 2026-12-13 | App-server clients register their own tools (`dynamicTools` on `thread/start` and `thread/resume`), called back as Codex's `item/tool/call` server request. Codex's public schema has no registration field, so `dynamicTools` with `name`, `description`, `inputSchema` is ours. The origin is the new `client` kind. Client tools are not gated. For hoomate's channel agent (replaces its `<task>` text parsing). |
 | 2026-12-13 | `AskUserQuestion` reaches app-server clients as Codex's `item/tool/requestUserInput`, only for clients that send `capabilities.requestUserInput` at `initialize` (ours). Options were: a flag at connect, a flag per thread, or always with a timeout. A flag at connect keeps headless clients from waiting on a question nobody can answer and gives a client one switch. `recommended` on options is ours. |
 | 2026-12-13 | `approvalPolicy` and `sandbox` on `thread/start` and `thread/resume`, mapped onto hoocode's permission rules rather than an OS sandbox (the user's pick). The sandbox limits file tools only and is checked first; `untrusted` asks for every gated tool; `never` asks nothing but still blocks project-config writes. Kept in memory, like client tools. |
+| 2026-12-13 | Threads and tool items carry `state` (ours): `todo`, `running`, `waiting`, `failed`, `stopped`, `done`. Options were a state on threads only, or on threads and tool items; and `failed` folded into `stopped`, or apart. The user chose threads and items, with `failed` apart from `stopped` so the root cause is clear. `thread/list` leaves it `null` for unloaded threads. |
 | 2026-11-19 | Tool names follow plugins.md Naming and identity (option D). The origin is structured. A plugin's WASM tools use the names the plugin declares (`WebFetch`, `WebSearch` for webtools). MCP tools are `mcp__<server>__<tool>`. Old `ext_*` and `mcp_*` names are removed with no aliases. Tool selectors are in plugins.md. PL-17. |
 
 ## Open

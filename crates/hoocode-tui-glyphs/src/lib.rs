@@ -13,8 +13,8 @@
 //! terminal falls back to another font and the mark sits off-baseline next
 //! to `●`/`○`. The fisheye `◉` ships in the font and keeps the baseline.
 
-/// The status circles: done, running, todo. Shapes differ, so they read
-/// under `NO_COLOR`; the palette adds green/amber/faint on top.
+/// The status circles: done, running, waiting, todo. Shapes differ, so they
+/// read under `NO_COLOR`; the palette adds green/amber/faint on top.
 pub mod status {
     /// Done: `●` (green).
     pub const DONE: char = '●';
@@ -25,6 +25,14 @@ pub mod status {
     pub const RUNNING: char = '◉';
     /// Running, as a string slice for span and row building.
     pub const RUNNING_STR: &str = "◉";
+    /// Waiting on the user (an approval or a question): `◌`. Added
+    /// 2026-12-13 for the app-server's `waiting` run state. The dotted ring
+    /// keeps the circle family but reads apart from `◉` and `○` without
+    /// colour (`◎` and `⊙` were too close to `◉`). Ships in JetBrains Mono
+    /// (checked with `fc-query` against 2.304).
+    pub const WAITING: char = '◌';
+    /// Waiting, as a string slice for span and row building.
+    pub const WAITING_STR: &str = "◌";
     /// Todo: `○` (faint).
     pub const TODO: char = '○';
     /// Todo, as a string slice for span and row building.
@@ -60,6 +68,8 @@ pub mod status {
         pub const FAILED: &str = "x";
         /// Working.
         pub const RUNNING: &str = "@";
+        /// Waiting on the user.
+        pub const WAITING: &str = "?";
         /// Todo or queued.
         pub const TODO: &str = "o";
         /// Marker.
@@ -112,6 +122,9 @@ mod tests {
         assert_eq!(status::DONE_STR, "●");
         assert_eq!(status::RUNNING_STR, "◉");
         assert_eq!(status::TODO_STR, "○");
+        assert_eq!(status::WAITING, '◌');
+        assert_eq!(status::WAITING_STR, "◌");
+        assert!(status::ascii::WAITING.is_ascii());
         assert_eq!(status::FAILED, '⊗');
         assert_eq!(status::FAILED_STR, "⊗");
         assert_eq!(status::MARKER, '›');
