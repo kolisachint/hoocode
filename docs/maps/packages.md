@@ -129,7 +129,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `agent-compaction` | Session compaction for hoocode agents | 3 | 1484 / 1355 | keep |
 | `agent-core` | Core agent runtime for hoocode agents | 2 | 2007 / 0 | keep |
 | `agent-harness` | Agent harness for hoocode agents | 6 | 3312 / 1085 | keep |
-| `agent-loop` | Agent loop for hoocode agents | 1 | 3571 / 424 | keep |
+| `agent-loop` | Agent loop for hoocode agents | 1 | 3602 / 424 | keep |
 | `agent-mcp` | MCP client for hoocode agents on rmcp: stdio and Streamable HTTP servers, tool calls with progress, caps and deadlines | 3 | 2032 / 1987 | keep |
 | `agent-session` | Session trees for hoocode agents: entry format, storage, repositories | 2 | 2414 / 0 | keep |
 | `agent-types` | Shared types for hoocode agents | 23 | 1597 / 0 | keep |
@@ -138,8 +138,8 @@ in those tables; the generator keeps each crate's Status by name.
 
 | Crate | Does | Used by | src / tests lines | Status |
 |---|---|---|---|---|
-| `app-server` | hoocode app-server: Codex app-server protocol over stdio and a Unix socket | 1 | 3450 / 2071 | keep |
-| `app-server-protocol` | Wire types for hoocode's app-server (Codex app-server protocol compatible) | 1 | 1604 / 0 | keep |
+| `app-server` | hoocode app-server: Codex app-server protocol over stdio and a Unix socket | 1 | 3561 / 2168 | keep |
+| `app-server-protocol` | Wire types for hoocode's app-server (Codex app-server protocol compatible) | 1 | 1749 / 0 | keep |
 | `code-agent-session` | AgentSession: the agent lifecycle shared by the hoocode run modes | 8 | 9728 / 8345 | keep |
 | `code-auth` | Credential storage for the hoocode coding agent: auth.json API keys and OAuth tokens with locked refresh | 4 | 876 / 994 | keep |
 | `code-capabilities` | Capability index for the hoocode coding agent: BM25 search over loaded skills, subagents and plugins (DocSearch) | 0 | 577 / 0 | keep |
@@ -159,7 +159,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `code-scheduler` | Cron scheduler for the hoocode coding agent: the CronCreate, CronList and CronDelete tools and the store that fires due prompts | 2 | 2860 / 0 | keep |
 | `code-session` | Session handling for the hoocode coding agent | 6 | 2527 / 1121 | keep |
 | `code-settings` | Global and project settings.json for the hoocode coding agent | 9 | 2216 / 1664 | keep |
-| `code-subagents` | Subagent orchestration for the hoocode coding agent | 3 | 13395 / 13329 | keep |
+| `code-subagents` | Subagent orchestration for the hoocode coding agent | 3 | 13393 / 13329 | keep |
 | `code-task-store` | In-process task store for the hoocode coding agent (TodoWrite plan items, subagent runs) | 8 | 1160 / 0 | keep |
 | `code-tool-api` | Shared tool plumbing for the hoocode coding agent: tool definitions, output truncation, path resolution | 12 | 1134 / 125 | keep |
 | `code-tool-bash` | The Shell tool for the hoocode coding agent: shell resolution, process-tree kill, streamed and truncated output, background jobs (ShellOutput, ShellKill) | 5 | 3207 / 1911 | keep |
@@ -178,7 +178,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `code-tui-keybindings` | The coding agent's keyboard map: app keybindings, keybindings.json loading and hint text | 4 | 2031 / 2374 | keep |
 | `code-tui-selectors` | The coding agent's pickers and dialogs on the hoocode TUI | 1 | 9640 / 6289 | keep |
 | `code-tui-theme` | Color themes for the hoocode coding agent's interactive mode | 6 | 3042 / 3383 | keep |
-| `code-tui-widgets` | The coding agent's chat transcript widgets on the hoocode TUI | 2 | 14841 / 11940 | keep |
+| `code-tui-widgets` | The coding agent's chat transcript widgets on the hoocode TUI | 2 | 14843 / 11968 | keep |
 
 ### TUI library (`tui-*`)
 
@@ -186,7 +186,7 @@ in those tables; the generator keeps each crate's Status by name.
 |---|---|---|---|---|
 | `tui-components` | UI components for the hoocode TUI | 4 | 11079 / 7835 | keep |
 | `tui-fuzzy` | Fuzzy matching for the hoocode TUI | 4 | 365 / 0 | keep |
-| `tui-glyphs` | The TUI status glyphs and their animation frames: one set for every surface | 3 | 146 / 0 | keep |
+| `tui-glyphs` | The TUI status glyphs and their animation frames: one set for every surface | 3 | 159 / 0 | keep |
 | `tui-highlight` | Syntax highlighting for the hoocode TUI, using the highlight.js 10.7.3 engine and grammars | 1 | 2327 / 291 | keep |
 | `tui-images` | Terminal image rendering for the hoocode TUI | 4 | 1048 / 377 | keep |
 | `tui-keys` | Keyboard handling for the hoocode TUI | 8 | 2456 / 936 | keep |

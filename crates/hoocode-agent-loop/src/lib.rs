@@ -1311,7 +1311,7 @@ fn create_background_placeholder_outcome(
 }
 
 /// A background Agent result opens its body with the run's handle:
-/// `explore#4 ("what it was for") finished ✓ — …`. The handle's resume
+/// `explore#4 ("what it was for") finished ● — …`. The handle's resume
 /// label, the description travelling with it, and the body's own verdict
 /// (its mark and its `done`/`failed`/`cancelled` word) for the result
 /// header; `None` when the body carries no handle — another background
@@ -1339,7 +1339,12 @@ fn background_agent_handle(
         }
         None => (String::new(), rest.to_string()),
     };
+    // The marks are the shared glyph set's (`●` `⊗`); sessions saved before
+    // 2026-12-13 carry `✓` `✗` `⊘`, which still parse.
     let (mark, word) = [
+        ("finished ●", ("●", "done")),
+        ("failed ⊗", ("⊗", "failed")),
+        ("cancelled ⊗", ("⊗", "cancelled")),
         ("finished ✓", ("●", "done")),
         ("failed ✗", ("⊗", "failed")),
         ("cancelled ⊘", ("⊗", "cancelled")),

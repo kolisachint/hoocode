@@ -558,9 +558,9 @@ fn finalize_dispatch_result(
         });
         if let Some(background) = background {
             let verdict = if cancelled {
-                "cancelled ⊘"
+                "cancelled ⊗"
             } else {
-                "failed ✗"
+                "failed ⊗"
             };
             return Ok(text_result(
                 format!(
@@ -655,7 +655,7 @@ fn finalize_dispatch_result(
             format!("(Already read with AgentOutput(\"{}\").)", background.label)
         };
         let text = format!(
-            "{} finished ✓{partial_note} — {}.{tail}\n{line}{resume_line}\n\n{body}",
+            "{} finished ●{partial_note} — {}.{tail}\n{line}{resume_line}\n\n{body}",
             background.named(),
             summarize(&answer),
         );
@@ -776,7 +776,7 @@ fn start_background(
         .clone()
         .unwrap_or_else(|| "cancelled before it started".into());
     Err(text_result(
-        format!("{} cancelled ⊘ — {reason}", rec.named()),
+        format!("{} cancelled ⊗ — {reason}", rec.named()),
         details(
             subagent_type,
             false,
@@ -1028,7 +1028,7 @@ async fn execute_task(
             .clone()
             .unwrap_or_else(|| "cancelled before it started".into());
         return Ok(text_result(
-            format!("{name} {} ⊘ — {reason}", reserved.lifecycle.as_str()),
+            format!("{name} {} ⊗ — {reason}", reserved.lifecycle.as_str()),
             details(&subagent_type, false, Some(&reason), 0, None, true),
         ));
     }
@@ -1036,7 +1036,7 @@ async fn execute_task(
         Err(error) => {
             let reason = error.to_string();
             subagent_inbox().fail_reserved(session.as_deref(), &label, &reason);
-            Err(format!("{name} failed ✗ — {reason}").into())
+            Err(format!("{name} failed ⊗ — {reason}").into())
         }
         Ok(mut result) => {
             let reason = result
@@ -1048,7 +1048,7 @@ async fn execute_task(
                 })
                 .unwrap_or_else(|| "not dispatched".into());
             subagent_inbox().fail_reserved(session.as_deref(), &label, &reason);
-            result.content = vec![Content::text(format!("{name} failed ✗ — {reason}"))];
+            result.content = vec![Content::text(format!("{name} failed ⊗ — {reason}"))];
             Ok(result)
         }
     }
@@ -1250,7 +1250,7 @@ async fn execute_task_inner(
                 subagent_inbox().fail(&run_id, &error.0, TaskLifecycle::Failed);
                 if is_background {
                     let name = named(&label, Some(&summary));
-                    return Err(format!("{name} failed ✗ — {}", error.0).into());
+                    return Err(format!("{name} failed ⊗ — {}", error.0).into());
                 }
                 Err(error.0.into())
             }
@@ -1417,7 +1417,7 @@ async fn execute_task_inner(
                 subagent_inbox().fail(&pool_task_id, &reason, TaskLifecycle::Failed);
                 // Already answered by a placeholder: a notification, not an error.
                 Ok(text_result(
-                    format!("{} failed ✗ — {reason}", background.named()),
+                    format!("{} failed ⊗ — {reason}", background.named()),
                     details(
                         &subagent_type,
                         false,
@@ -1557,11 +1557,11 @@ fn format_task_roster(session: Option<&str>) -> AgentToolResult {
                 }
                 TaskLifecycle::Collected => format!("- {name}  collected  {when} — {summary}"),
                 TaskLifecycle::Cancelled => format!(
-                    "- {name}  cancelled ⊘  — {}",
+                    "- {name}  cancelled ⊗  — {}",
                     r.error.as_deref().unwrap_or("cancelled by user")
                 ),
                 other => format!(
-                    "- {name}  {} ✗  — {}",
+                    "- {name}  {} ⊗  — {}",
                     other.as_str(),
                     r.error.as_deref().unwrap_or("unknown error")
                 ),
@@ -1900,11 +1900,9 @@ fn describe_record(
             output_details(Some(&handle), "collected", true, None),
         ),
         other => {
-            let glyph = if other == TaskLifecycle::Cancelled {
-                "⊘"
-            } else {
-                "✗"
-            };
+            // One mark for failed and cancelled, from the shared glyph set
+            // (`hoocode-tui-glyphs`): the lifecycle word says which.
+            let glyph = "⊗";
             text_result(
                 format!(
                     "{} {} {glyph} — {}.",

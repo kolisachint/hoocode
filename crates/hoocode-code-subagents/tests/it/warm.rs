@@ -545,7 +545,7 @@ async fn a_warm_background_run_reports_its_status_and_cancels_truthfully() {
     );
     let result = running.await.unwrap().unwrap();
     assert!(
-        text(&result).starts_with("explore#1 (\"map it\") cancelled ⊘"),
+        text(&result).starts_with("explore#1 (\"map it\") cancelled ⊗"),
         "{}",
         text(&result)
     );
