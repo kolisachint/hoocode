@@ -289,6 +289,46 @@ pub enum ThreadItem {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         render: Option<String>,
     },
+    /// A file the turn wrote, so a client can list a turn's results and open them. hoocode's
+    /// item, not Codex's. One per file that a built-in `Write` or `Edit` changed without error,
+    /// sent when the turn ends (any outcome), in the order the files were first written, and
+    /// only if the file still exists then. `thread/read` and `thread/resume` rebuild them.
+    #[serde(rename_all = "camelCase")]
+    ResultFile {
+        id: String,
+        /// Absolute path.
+        path: String,
+        kind: ResultFileKind,
+        /// The first Markdown heading of a `markdown` file, else the file name.
+        title: String,
+    },
+}
+
+/// What a [`ThreadItem::ResultFile`] is, from its extension, so a client picks a viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ResultFileKind {
+    Markdown,
+    Html,
+    Image,
+    Pdf,
+    Code,
+    Other,
+}
+
+/// One step of a turn's plan (`turn/plan/updated`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnPlanStep {
+    pub step: String,
+    pub status: TurnPlanStepStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TurnPlanStepStatus {
+    Pending,
+    InProgress,
+    Completed,
 }
 
 impl ThreadItem {
@@ -299,7 +339,8 @@ impl ThreadItem {
             | ThreadItem::Reasoning { id, .. }
             | ThreadItem::CommandExecution { id, .. }
             | ThreadItem::FileChange { id, .. }
-            | ThreadItem::DynamicToolCall { id, .. } => id,
+            | ThreadItem::DynamicToolCall { id, .. }
+            | ThreadItem::ResultFile { id, .. } => id,
         }
     }
 }

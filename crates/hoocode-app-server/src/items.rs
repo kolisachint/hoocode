@@ -3,9 +3,10 @@
 use hoocode_agent_types::{AgentMessage, AgentToolResult, ToolOrigin};
 use hoocode_ai_types::{Content, UserContent};
 use hoocode_app_server_protocol::{
-    DynamicToolCallStatus, FileUpdateChange, ItemStatus, PatchChangeKind, RunState, ThreadItem,
-    Turn, TurnStatus, UserInput,
+    DynamicToolCallStatus, FileUpdateChange, ItemStatus, PatchChangeKind, ResultFileKind, RunState,
+    ThreadItem, Turn, TurnPlanStep, TurnPlanStepStatus, TurnStatus, UserInput,
 };
+use hoocode_code_tools_optin::{TodoStatus, TODO_WRITE_TOOL_NAME};
 use serde_json::{json, Value};
 
 /// How a tool call shows up in the protocol.
@@ -175,15 +176,10 @@ fn file_change(
     cwd: &str,
     result: Option<&AgentToolResult>,
 ) -> FileUpdateChange {
-    let raw = hoocode_code_permissions::mutation_path(args).unwrap_or_default();
-    let path = if raw.is_empty() || std::path::Path::new(&raw).is_absolute() {
-        raw
-    } else {
-        std::path::Path::new(cwd)
-            .join(&raw)
-            .to_string_lossy()
-            .into_owned()
-    };
+    let path = absolute(
+        &hoocode_code_permissions::mutation_path(args).unwrap_or_default(),
+        cwd,
+    );
     let diff = result
         .and_then(|r| r.details.get("diff"))
         .and_then(Value::as_str)
@@ -203,6 +199,18 @@ fn file_change(
         PatchChangeKind::Update { move_path: None }
     };
     FileUpdateChange { path, kind, diff }
+}
+
+/// `raw` against `cwd` (empty and absolute paths stay as they are).
+fn absolute(raw: &str, cwd: &str) -> String {
+    if raw.is_empty() || std::path::Path::new(raw).is_absolute() {
+        raw.to_string()
+    } else {
+        std::path::Path::new(cwd)
+            .join(raw)
+            .to_string_lossy()
+            .into_owned()
+    }
 }
 
 /// User input → hoocode prompt text and image URLs (data URLs stay as they are).
@@ -234,9 +242,15 @@ pub fn user_message_item(id: &str, content: &UserContent) -> ThreadItem {
 pub fn turns_from_messages(messages: &[AgentMessage], cwd: &str) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
     let mut pending_tools: Vec<(String, String, Value, usize)> = Vec::new();
+    // Files the current turn wrote, for its `resultFile` items.
+    let mut written: Vec<String> = Vec::new();
     for (index, message) in messages.iter().enumerate() {
         match message {
             AgentMessage::User(user) => {
+                if let Some(turn) = turns.last_mut() {
+                    let files = result_file_items(&turn.id, &std::mem::take(&mut written));
+                    turn.items.extend(files);
+                }
                 let turn_id = format!("turn-{index}");
                 turns.push(Turn {
                     id: turn_id.clone(),
@@ -315,6 +329,11 @@ pub fn turns_from_messages(messages: &[AgentMessage], cwd: &str) -> Vec<Turn> {
                     continue;
                 };
                 let (id, name, args, slot) = pending_tools.remove(pos);
+                if !tool_result.is_error {
+                    if let Some(path) = written_path(&name, None, &args, cwd) {
+                        note_written(&mut written, path);
+                    }
+                }
                 let result = AgentToolResult {
                     content: tool_result.content.clone(),
                     details: tool_result.details.clone().unwrap_or(Value::Null),
@@ -334,6 +353,10 @@ pub fn turns_from_messages(messages: &[AgentMessage], cwd: &str) -> Vec<Turn> {
             }
             _ => {}
         }
+    }
+    if let Some(turn) = turns.last_mut() {
+        let files = result_file_items(&turn.id, &written);
+        turn.items.extend(files);
     }
     turns
 }
@@ -369,6 +392,176 @@ pub fn preview(messages: &[AgentMessage]) -> String {
             _ => None,
         })
         .unwrap_or_default()
+}
+
+/// The plan a built-in `TodoWrite` call sets, as `turn/plan/updated` steps: each item's text
+/// and status, in order. `None` for any other tool (a plugin or MCP tool named `TodoWrite`
+/// included) and for arguments TodoWrite itself rejects.
+pub fn plan_of(
+    tool_name: &str,
+    origin: Option<&ToolOrigin>,
+    args: &Value,
+) -> Option<Vec<TurnPlanStep>> {
+    if tool_name != TODO_WRITE_TOOL_NAME || !built_in(origin) {
+        return None;
+    }
+    let items = hoocode_code_tools_optin::parse_todo_items(args).ok()?;
+    Some(
+        items
+            .into_iter()
+            .map(|item| TurnPlanStep {
+                step: item.content.trim().to_string(),
+                status: match item.status {
+                    TodoStatus::Pending => TurnPlanStepStatus::Pending,
+                    TodoStatus::InProgress => TurnPlanStepStatus::InProgress,
+                    TodoStatus::Completed => TurnPlanStepStatus::Completed,
+                },
+            })
+            .collect(),
+    )
+}
+
+fn built_in(origin: Option<&ToolOrigin>) -> bool {
+    matches!(origin, None | Some(ToolOrigin::BuiltIn))
+}
+
+/// The absolute path a built-in `Write` or `Edit` call changes. `None` for other tools, for a
+/// plugin or MCP tool with one of those names, and for a call with no path.
+pub fn written_path(
+    tool_name: &str,
+    origin: Option<&ToolOrigin>,
+    args: &Value,
+    cwd: &str,
+) -> Option<String> {
+    if tool_kind(tool_name, origin) != ToolKind::FileChange {
+        return None;
+    }
+    let raw = hoocode_code_permissions::mutation_path(args)?;
+    Some(absolute(&raw, cwd))
+}
+
+/// Add `path` to a turn's written files, once, keeping the order of first writes.
+pub fn note_written(written: &mut Vec<String>, path: String) {
+    if !written.contains(&path) {
+        written.push(path);
+    }
+}
+
+/// A turn's `resultFile` items: one per written file that still exists, in order. Ids are
+/// `{turn_id}-file-{n}`, so a rebuilt turn gives the same ids.
+pub fn result_file_items(turn_id: &str, written: &[String]) -> Vec<ThreadItem> {
+    written
+        .iter()
+        .filter(|path| std::path::Path::new(path).is_file())
+        .enumerate()
+        .map(|(n, path)| {
+            let kind = result_kind(path);
+            ThreadItem::ResultFile {
+                id: format!("{turn_id}-file-{n}"),
+                path: path.clone(),
+                kind,
+                title: result_title(path, kind),
+            }
+        })
+        .collect()
+}
+
+/// A file's kind from its extension (any case).
+pub fn result_kind(path: &str) -> ResultFileKind {
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "md" | "markdown" | "mdown" | "mkd" | "mdx" => ResultFileKind::Markdown,
+        "html" | "htm" | "xhtml" => ResultFileKind::Html,
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "tif" | "tiff"
+        | "avif" | "heic" => ResultFileKind::Image,
+        "pdf" => ResultFileKind::Pdf,
+        "rs" | "py" | "js" | "mjs" | "cjs" | "ts" | "tsx" | "jsx" | "go" | "java" | "kt"
+        | "kts" | "swift" | "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "cs" | "rb" | "php"
+        | "sh" | "bash" | "zsh" | "fish" | "ps1" | "lua" | "sql" | "scala" | "dart" | "zig"
+        | "hs" | "ml" | "ex" | "exs" | "erl" | "clj" | "r" | "m" | "mm" | "vue" | "svelte"
+        | "css" | "scss" | "sass" | "less" | "json" | "jsonc" | "yaml" | "yml" | "toml" | "xml"
+        | "gradle" | "cmake" | "nix" | "proto" | "graphql" | "wit" => ResultFileKind::Code,
+        _ => ResultFileKind::Other,
+    }
+}
+
+/// How much of a Markdown file is read to find its title.
+const TITLE_SCAN_BYTES: u64 = 64 * 1024;
+
+/// A result file's title: the first Markdown heading of a `markdown` file, else the file name.
+pub fn result_title(path: &str, kind: ResultFileKind) -> String {
+    let name = || {
+        std::path::Path::new(path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.to_string())
+    };
+    if kind != ResultFileKind::Markdown {
+        return name();
+    }
+    let mut text = String::new();
+    let read = std::fs::File::open(path).and_then(|f| {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        f.take(TITLE_SCAN_BYTES).read_to_end(&mut bytes)?;
+        text = String::from_utf8_lossy(&bytes).into_owned();
+        Ok(())
+    });
+    read.ok()
+        .and_then(|()| markdown_heading(&text))
+        .unwrap_or_else(name)
+}
+
+/// The text of the first ATX heading (`#` to `######`) outside code fences and front matter.
+pub fn markdown_heading(text: &str) -> Option<String> {
+    let mut lines = text.lines().peekable();
+    if lines.peek().map(|l| l.trim_end()) == Some("---") {
+        lines.next();
+        for line in lines.by_ref() {
+            if matches!(line.trim_end(), "---" | "...") {
+                break;
+            }
+        }
+    }
+    let mut fence: Option<&str> = None;
+    for line in lines {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        if indent > 3 {
+            continue;
+        }
+        let trimmed = line.trim_start();
+        if let Some(open) = fence {
+            if trimmed.starts_with(open) {
+                fence = None;
+            }
+            continue;
+        }
+        if trimmed.starts_with("```") {
+            fence = Some("```");
+            continue;
+        }
+        if trimmed.starts_with("~~~") {
+            fence = Some("~~~");
+            continue;
+        }
+        let hashes = trimmed.len() - trimmed.trim_start_matches('#').len();
+        if !(1..=6).contains(&hashes) {
+            continue;
+        }
+        let rest = &trimmed[hashes..];
+        if !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
+            continue;
+        }
+        let title = rest.trim().trim_end_matches('#').trim_end();
+        if !title.is_empty() {
+            return Some(title.to_string());
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -660,5 +853,196 @@ mod tests {
             ToolMeta::default(),
         );
         assert!(serde_json::to_value(&done).unwrap().get("origin").is_none());
+    }
+
+    #[test]
+    fn only_a_built_in_todo_write_sets_a_plan() {
+        let args = json!({"todos": [
+            {"content": "  Read the spec ", "status": "completed"},
+            {"content": "Write it", "status": "in_progress", "activeForm": "Writing it"},
+            {"content": "Ship it", "status": "pending"}
+        ]});
+        let plan = plan_of("TodoWrite", None, &args).unwrap();
+        let steps: Vec<(&str, TurnPlanStepStatus)> =
+            plan.iter().map(|s| (s.step.as_str(), s.status)).collect();
+        assert_eq!(
+            steps,
+            [
+                ("Read the spec", TurnPlanStepStatus::Completed),
+                ("Write it", TurnPlanStepStatus::InProgress),
+                ("Ship it", TurnPlanStepStatus::Pending)
+            ]
+        );
+        assert!(plan_of("TodoWrite", Some(&ToolOrigin::BuiltIn), &args).is_some());
+        let plugin = ToolOrigin::Plugin {
+            plugin: "p".into(),
+            tool: "TodoWrite".into(),
+        };
+        assert!(plan_of("TodoWrite", Some(&plugin), &args).is_none());
+        assert!(plan_of("Write", None, &args).is_none());
+        let bad = json!({"todos": [{"content": "x", "status": "later"}]});
+        assert!(plan_of("TodoWrite", None, &bad).is_none());
+        assert_eq!(plan_of("TodoWrite", None, &json!({})), Some(vec![]));
+    }
+
+    #[test]
+    fn written_paths_are_absolute_and_only_for_built_in_writes() {
+        let args = json!({"path": "docs/a.md"});
+        assert_eq!(
+            written_path("Write", None, &args, "/w").as_deref(),
+            Some("/w/docs/a.md")
+        );
+        assert_eq!(
+            written_path("Edit", None, &json!({"file_path": "/x/b.rs"}), "/w").as_deref(),
+            Some("/x/b.rs")
+        );
+        assert!(written_path("Read", None, &args, "/w").is_none());
+        assert!(written_path("Write", None, &json!({}), "/w").is_none());
+        let mcp = ToolOrigin::Mcp {
+            server: "s".into(),
+            tool: "Write".into(),
+            plugin: None,
+        };
+        assert!(written_path("Write", Some(&mcp), &args, "/w").is_none());
+        let mut written = vec![];
+        note_written(&mut written, "/a".into());
+        note_written(&mut written, "/b".into());
+        note_written(&mut written, "/a".into());
+        assert_eq!(written, ["/a", "/b"]);
+    }
+
+    #[test]
+    fn a_result_file_kind_comes_from_its_extension() {
+        for (path, kind) in [
+            ("/w/a.md", ResultFileKind::Markdown),
+            ("/w/A.MARKDOWN", ResultFileKind::Markdown),
+            ("/w/page.html", ResultFileKind::Html),
+            ("/w/p.PNG", ResultFileKind::Image),
+            ("/w/d.svg", ResultFileKind::Image),
+            ("/w/r.pdf", ResultFileKind::Pdf),
+            ("/w/main.rs", ResultFileKind::Code),
+            ("/w/c.json", ResultFileKind::Code),
+            ("/w/notes.txt", ResultFileKind::Other),
+            ("/w/Makefile", ResultFileKind::Other),
+        ] {
+            assert_eq!(result_kind(path), kind, "{path}");
+        }
+    }
+
+    #[test]
+    fn the_markdown_title_is_the_first_heading_outside_fences_and_front_matter() {
+        assert_eq!(markdown_heading("# Plan\n## Two").as_deref(), Some("Plan"));
+        assert_eq!(
+            markdown_heading("intro\n\n### Deep ###\n").as_deref(),
+            Some("Deep")
+        );
+        assert_eq!(
+            markdown_heading("---\ntitle: x\n# not this\n---\n# Real").as_deref(),
+            Some("Real")
+        );
+        assert_eq!(
+            markdown_heading("```\n# comment\n```\n~~~\n# also\n~~~\n  # Indented").as_deref(),
+            Some("Indented")
+        );
+        assert_eq!(
+            markdown_heading("#hashtag\n    # code\n#\n####### seven"),
+            None
+        );
+    }
+
+    #[test]
+    fn result_file_items_skip_missing_files_and_fall_back_to_the_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        std::fs::write(path("report.md"), "# Q4 report\n").unwrap();
+        std::fs::write(path("plain.md"), "no heading here").unwrap();
+        std::fs::write(path("main.rs"), "# not markdown").unwrap();
+        let written = vec![
+            path("report.md"),
+            path("gone.md"),
+            path("plain.md"),
+            path("main.rs"),
+        ];
+        let titles: Vec<(String, String, ResultFileKind)> = result_file_items("t", &written)
+            .into_iter()
+            .map(|item| match item {
+                ThreadItem::ResultFile {
+                    id, title, kind, ..
+                } => (id, title, kind),
+                other => panic!("not a result file: {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                (
+                    "t-file-0".into(),
+                    "Q4 report".into(),
+                    ResultFileKind::Markdown
+                ),
+                (
+                    "t-file-1".into(),
+                    "plain.md".into(),
+                    ResultFileKind::Markdown
+                ),
+                ("t-file-2".into(), "main.rs".into(), ResultFileKind::Code),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rebuilt_turn_ends_with_its_result_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().to_string_lossy().into_owned();
+        std::fs::write(dir.path().join("a.md"), "# A").unwrap();
+        let write = |id: &str, path: &str| {
+            AgentMessage::Assistant(AssistantMessage {
+                content: vec![Content::ToolCall(ToolCallContent {
+                    id: id.into(),
+                    name: "Write".into(),
+                    arguments: json!({"path": path, "content": "x"}),
+                    thought_signature: None,
+                })],
+                stop_reason: hoocode_ai_types::StopReason::ToolUse,
+                ..Default::default()
+            })
+        };
+        let result = |id: &str, is_error: bool| {
+            AgentMessage::ToolResult(ToolResultMessage {
+                duration_ms: None,
+                tool_call_id: id.into(),
+                tool_name: "Write".into(),
+                content: vec![Content::text("ok")],
+                details: None,
+                is_error,
+                timestamp: 0,
+            })
+        };
+        let messages = vec![
+            user("one"),
+            write("w1", "a.md"),
+            result("w1", false),
+            write("w2", "a.md"),
+            result("w2", true),
+            user("two"),
+            write("w3", "a.md"),
+            result("w3", true),
+        ];
+        let turns = turns_from_messages(&messages, &cwd);
+        let files = |turn: &Turn| -> Vec<String> {
+            turn.items
+                .iter()
+                .filter_map(|i| match i {
+                    ThreadItem::ResultFile { id, title, .. } => Some(format!("{id} {title}")),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(files(&turns[0]), ["turn-0-file-0 A"]);
+        assert!(files(&turns[1]).is_empty(), "a failed write is no result");
+        assert!(matches!(
+            turns[0].items.last(),
+            Some(ThreadItem::ResultFile { .. })
+        ));
     }
 }

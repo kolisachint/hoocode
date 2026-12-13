@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added: app-server clients can register their own tools (2026-12-13)
 - **`dynamicTools` on `thread/start` and `thread/resume`.** A client lists tools (`name`, `description`, `inputSchema`) that it runs itself. The model calls them like any other tool; each call reaches the client as the `item/tool/call` server request, and the turn waits for its `contentItems` and `success`. They are not gated, their items are `dynamicToolCall` with origin `client`, and an invalid or taken name rejects the request. Clients that send no `dynamicTools` see no change.
 
+### Added: app-server plan updates and result files (2026-12-13)
+- **`turn/plan/updated`.** Each time the model updates its plan with `TodoWrite`, app-server clients get the whole list (`step`, and `status` of `pending`, `inProgress` or `completed`). A client that resumes a thread during a turn gets the latest plan.
+- **`resultFile` items.** When a turn ends, it lists each file that `Write` or `Edit` changed, once, with its absolute path, a `kind` (`markdown`, `html`, `image`, `pdf`, `code`, `other`) and a `title` (a Markdown file's first heading, else its name). `thread/read` and `thread/resume` show them too. Files written by shell commands are not listed.
+
 ### Fixed: `/update` and `hoocode update` (2026-12-11)
 - **macOS: an update started as `hoo` now updates `hoocode`.** macOS names the link a binary was started through, so the update replaced the `hoo` link with a copy and left `hoocode` on the old release. The update now resolves links first, and a curl install's `hoo` copy left by an earlier update is linked back to `hoocode`.
 - **pipx, uv and scoped npm installs update the right package.** The pip launcher passes its Python to the binary, so the update runs `pipx upgrade`, `uv tool upgrade` or that Python's pip; `@kolisachint/hoocode` installs update under that name.

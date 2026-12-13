@@ -276,6 +276,10 @@ struct ActiveTurn {
     interrupted: bool,
     cancel_requested: bool,
     error: Option<String>,
+    /// The plan the last successful `TodoWrite` of this turn set, replayed on `thread/resume`.
+    plan: Option<Vec<proto::TurnPlanStep>>,
+    /// Files a built-in `Write` or `Edit` changed this turn, in order: its `resultFile` items.
+    written: Vec<String>,
 }
 
 impl ActiveTurn {
@@ -516,6 +520,9 @@ impl LoadedThread {
                     None => (Value::Null, None, None),
                 };
                 let cwd = self.session.cwd().to_string_lossy().into_owned();
+                if !declined && !*is_error {
+                    self.on_tool_success(tool_name, origin.as_ref(), &args, &cwd);
+                }
                 let outcome = if declined {
                     ToolOutcome::Declined
                 } else {
@@ -549,6 +556,48 @@ impl LoadedThread {
             }
             _ => {}
         }
+    }
+
+    /// What a successful tool call means beyond its item: a `TodoWrite` sends the new plan,
+    /// and a `Write` or `Edit` adds its file to the turn's result files.
+    fn on_tool_success(&self, tool: &str, origin: Option<&ToolOrigin>, args: &Value, cwd: &str) {
+        if let Some(path) = items::written_path(tool, origin, args, cwd) {
+            self.with_turn(|t| items::note_written(&mut t.written, path));
+        }
+        let Some(plan) = items::plan_of(tool, origin, args) else {
+            return;
+        };
+        let Some(turn_id) = self.with_turn(|t| {
+            t.plan = Some(plan.clone());
+            t.id.clone()
+        }) else {
+            return;
+        };
+        self.notify(
+            methods::TURN_PLAN_UPDATED,
+            &proto::TurnPlanUpdatedNotification {
+                thread_id: self.id.clone(),
+                turn_id,
+                explanation: None,
+                plan,
+            },
+        );
+    }
+
+    /// The `turn/plan/updated` a client that resumes during the turn gets: the latest plan.
+    fn plan_message(&self) -> Option<Value> {
+        let state = lock(&self.state);
+        let turn = state.turn.as_ref()?;
+        let plan = turn.plan.clone()?;
+        Some(proto::notification(
+            methods::TURN_PLAN_UPDATED,
+            &proto::TurnPlanUpdatedNotification {
+                thread_id: self.id.clone(),
+                turn_id: turn.id.clone(),
+                explanation: None,
+                plan,
+            },
+        ))
     }
 
     fn with_turn<R>(&self, f: impl FnOnce(&mut ActiveTurn) -> R) -> Option<R> {
@@ -626,6 +675,14 @@ impl LoadedThread {
 
     /// End the active turn and send `turn/completed`.
     fn finish_turn(&self, failure: Option<String>) {
+        // The files the turn wrote, whatever its outcome, before it closes.
+        let files = self
+            .with_turn(|t| items::result_file_items(&t.id, &t.written))
+            .unwrap_or_default();
+        for item in files {
+            self.start_item(item.clone());
+            self.complete_item(item);
+        }
         let Some(turn) = lock(&self.state).turn.take() else {
             return;
         };
@@ -977,13 +1034,16 @@ impl LoadedThread {
         } else {
             vec![]
         };
-        // A running turn's id must match what clients were told.
+        // A running turn's id must match what clients were told. Its result files are sent
+        // when it ends.
         if include_turns {
             if let Some(active) = &lock(&self.state).turn {
                 if let Some(last) = turns.last_mut() {
                     last.id = active.id.clone();
                     last.status = TurnStatus::InProgress;
                     last.completed_at = None;
+                    last.items
+                        .retain(|i| !matches!(i, ThreadItem::ResultFile { .. }));
                 }
             }
         }
@@ -1791,16 +1851,21 @@ impl Inner {
     }
 
     /// Messages a connection gets right after a successful response: open
-    /// server requests on a thread it just resumed, so it can answer them.
+    /// server requests on a thread it just resumed, so it can answer them, and the running
+    /// turn's latest plan.
     fn after_response(&self, method: &str, result: &Value) -> Vec<Value> {
         if method != methods::THREAD_RESUME {
             return vec![];
         }
-        result["thread"]["id"]
+        let Some(thread) = result["thread"]["id"]
             .as_str()
             .and_then(|id| self.thread(id))
-            .map(|t| t.pending_request_messages())
-            .unwrap_or_default()
+        else {
+            return vec![];
+        };
+        let mut messages = thread.pending_request_messages();
+        messages.extend(thread.plan_message());
+        messages
     }
 
     fn saved_to_thread(&self, saved: &SavedSession) -> Thread {
@@ -1940,6 +2005,8 @@ impl Inner {
                 interrupted: false,
                 cancel_requested: false,
                 error: None,
+                plan: None,
+                written: Vec::new(),
             });
         }
         let applied = self
