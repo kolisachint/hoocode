@@ -6,10 +6,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hoocode_agent_types::PermissionGate;
 use hoocode_app_server::transport::{self, Listen};
 use hoocode_app_server::{
-    AppServer, ModelEntry, SavedSession, ScopedInfo, ServerConfig, SessionFactory,
+    AppServer, ModelEntry, SavedSession, ScopedInfo, ServerConfig, SessionFactory, SessionHooks,
 };
 use hoocode_code_agent_session::AgentSession;
 
@@ -26,21 +25,17 @@ Other options (--model, --session-dir, --tools, ...) apply to every thread.
 ";
 
 impl SessionFactory for AppServerSessions {
-    fn create(
-        &self,
-        model: Option<&str>,
-        gate: Arc<dyn PermissionGate>,
-    ) -> Result<AgentSession, String> {
-        AppServerSessions::create(self, model, gate)
+    fn create(&self, model: Option<&str>, hooks: SessionHooks) -> Result<AgentSession, String> {
+        AppServerSessions::create(self, model, hooks)
     }
 
     fn open(
         &self,
         path: &Path,
         model: Option<&str>,
-        gate: Arc<dyn PermissionGate>,
+        hooks: SessionHooks,
     ) -> Result<AgentSession, String> {
-        AppServerSessions::open(self, path, model, gate)
+        AppServerSessions::open(self, path, model, hooks)
     }
 
     fn list(&self) -> Vec<SavedSession> {

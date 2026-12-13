@@ -147,7 +147,6 @@ B15. [EN-31](README.md#open) `dev-cache` also holds hoocode units and test binar
 | [AG-18](agent.md#open) | Thinking escalation | A way to measure its effect |
 | [AG-21](agent.md#open) | Un-defer MCP Apps | A tool the user relies on ships a `ui://` resource |
 | [AG-22](agent.md#open) | app-server: WebSocket on TCP with a token | Remote clients |
-| [AG-23](agent.md#open) | app-server: `item/tool/requestUserInput` | A client needs it |
 | [AG-24](agent.md#open) | app-server: thread fork, archive and name | Client need |
 | [AG-25](agent.md#open) | app-server: daemon, idle timeout, launchd | Headless use |
 | [AG-26](agent.md#open) | app-server: profiles and worker processes | Multi-profile use |

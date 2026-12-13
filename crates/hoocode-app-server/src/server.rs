@@ -31,6 +31,7 @@ use hoocode_code_agent_session::{
 };
 use hoocode_code_permissions::{evaluate, ApprovalChannel, Verdict};
 use hoocode_code_tool_api::{ToolDefinition, ToolError};
+use hoocode_code_tools_optin::{AskOptionsHost, AskQuestion};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -39,22 +40,26 @@ use tokio::sync::{mpsc, oneshot};
 use crate::items::{self, ToolMeta, ToolOutcome};
 use crate::transport::{ConnectionId, MessageHandler};
 
+/// What the server needs installed in every session it gets from a [`SessionFactory`].
+#[derive(Clone)]
+pub struct SessionHooks {
+    /// The session's permission gate: approvals go to the thread's clients.
+    pub gate: Arc<dyn PermissionGate>,
+    /// The host of the session's `AskUserQuestion` tool: questions go to the thread's clients.
+    pub ask: Arc<dyn AskOptionsHost>,
+}
+
 /// Builds and finds sessions. The CLI implements this with hoocode's real
 /// session setup; tests use the faux provider.
 pub trait SessionFactory: Send + Sync + 'static {
-    /// A new session in the server's workspace. `gate` must be installed as
-    /// the session's permission gate.
-    fn create(
-        &self,
-        model: Option<&str>,
-        gate: Arc<dyn PermissionGate>,
-    ) -> Result<AgentSession, String>;
-    /// Open a saved session file.
+    /// A new session in the server's workspace, with `hooks` installed.
+    fn create(&self, model: Option<&str>, hooks: SessionHooks) -> Result<AgentSession, String>;
+    /// Open a saved session file, with `hooks` installed.
     fn open(
         &self,
         path: &Path,
         model: Option<&str>,
-        gate: Arc<dyn PermissionGate>,
+        hooks: SessionHooks,
     ) -> Result<AgentSession, String>;
     /// Saved sessions, newest first.
     fn list(&self) -> Vec<SavedSession>;
@@ -161,6 +166,8 @@ struct Connection {
     opt_out: HashSet<String>,
     /// `clientInfo.name` from `initialize`: the origin of the tools this client registers.
     client_name: String,
+    /// The client said it answers `item/tool/requestUserInput` (`capabilities.requestUserInput`).
+    answers_questions: bool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -214,6 +221,7 @@ struct ThreadState {
 /// A tool call between its start and its end: the arguments the end event lacks, and the origin
 /// and renderer hint the start event gave.
 struct PendingTool {
+    name: String,
     args: Value,
     origin: Option<ToolOrigin>,
     render: Option<String>,
@@ -229,6 +237,8 @@ struct ActiveTurn {
     tools: HashMap<String, PendingTool>,
     /// Tool calls the user declined.
     declined: HashSet<String>,
+    /// `AskUserQuestion` calls whose questions were sent.
+    asked: HashSet<String>,
     interrupted: bool,
     cancel_requested: bool,
     error: Option<String>,
@@ -252,6 +262,8 @@ enum Answer {
     Approval(oneshot::Sender<ApprovalDecision>),
     /// A client tool call: the raw `result`, or `None` for an error reply or a cancel.
     ToolCall(oneshot::Sender<Option<Value>>),
+    /// Questions for the user: the raw `result`, or `None` for an error reply or a cancel.
+    UserInput(oneshot::Sender<Option<Value>>),
 }
 
 impl Answer {
@@ -261,7 +273,7 @@ impl Answer {
             Answer::Approval(tx) => {
                 let _ = tx.send(ApprovalDecision::Decline);
             }
-            Answer::ToolCall(tx) => {
+            Answer::ToolCall(tx) | Answer::UserInput(tx) => {
                 let _ = tx.send(None);
             }
         }
@@ -278,18 +290,34 @@ impl LoadedThread {
         if state.turn.is_none() {
             return ThreadStatus::Idle;
         }
-        let waiting = state
-            .pending
-            .values()
-            .any(|p| matches!(p.answer, Answer::Approval(_)));
-        let flags = if waiting {
-            vec![ThreadActiveFlag::WaitingOnApproval]
-        } else {
-            vec![]
-        };
+        let mut flags = vec![];
+        let waiting = |f: fn(&Answer) -> bool| state.pending.values().any(|p| f(&p.answer));
+        if waiting(|a| matches!(a, Answer::Approval(_))) {
+            flags.push(ThreadActiveFlag::WaitingOnApproval);
+        }
+        if waiting(|a| matches!(a, Answer::UserInput(_))) {
+            flags.push(ThreadActiveFlag::WaitingOnUserInput);
+        }
         ThreadStatus::Active {
             active_flags: flags,
         }
+    }
+
+    /// Whether `AskUserQuestion` can go to a client: one of the subscribers said it answers
+    /// questions. Otherwise the tool says there is no UI, as before.
+    fn can_ask_user(&self) -> bool {
+        let Some(server) = self.server() else {
+            return false;
+        };
+        let subscribers: Vec<ConnectionId> =
+            lock(&self.state).subscribers.iter().copied().collect();
+        let state = lock(&server.state);
+        subscribers.iter().any(|id| {
+            state
+                .connections
+                .get(id)
+                .is_some_and(|c| c.answers_questions)
+        })
     }
 
     fn notify<T: Serialize>(&self, method: &str, params: &T) {
@@ -409,6 +437,7 @@ impl LoadedThread {
                     t.tools.insert(
                         tool_call_id.clone(),
                         PendingTool {
+                            name: tool_name.clone(),
                             args: args.clone(),
                             origin: origin.clone(),
                             render: render.clone(),
@@ -703,7 +732,7 @@ impl LoadedThread {
                     .unwrap_or(ApprovalDecision::Decline);
                 let _ = tx.send(decision);
             }
-            Answer::ToolCall(tx) => {
+            Answer::ToolCall(tx) | Answer::UserInput(tx) => {
                 let _ = tx.send(result);
             }
         }
@@ -724,7 +753,128 @@ impl LoadedThread {
             .collect()
     }
 
-    // --- client tools ---------------------------------------------------
+    // --- client tools and questions ---------------------------------------
+
+    /// Send server request `message` to every subscriber and block until one answers (its raw
+    /// `result`), or the turn stops, the request is closed or `signal` aborts (`None`).
+    fn request_and_wait(
+        &self,
+        request_id: RequestId,
+        message: Value,
+        answer: fn(oneshot::Sender<Option<Value>>) -> Answer,
+        signal: Option<AbortSignal>,
+    ) -> Option<Value> {
+        let server = self.server()?;
+        let (tx, rx) = oneshot::channel();
+        let subscribers: Vec<ConnectionId> = {
+            let mut state = lock(&self.state);
+            // Same lock as interrupt: a request can't start after the turn was stopped.
+            if state.turn.as_ref().is_none_or(ActiveTurn::stopping) {
+                return None;
+            }
+            state.pending.insert(
+                request_id.clone(),
+                PendingRequest {
+                    message: message.clone(),
+                    answer: answer(tx),
+                },
+            );
+            state.subscribers.iter().copied().collect()
+        };
+        lock(&server.state)
+            .requests
+            .insert(request_id.clone(), self.id.clone());
+        self.notify_status();
+        server.send_to(&subscribers, &message, None);
+        let runtime = server.runtime.clone();
+        drop(server);
+
+        let result = tokio::task::block_in_place(|| {
+            runtime.block_on(async {
+                match signal {
+                    Some(signal) => tokio::select! {
+                        result = rx => result.ok().flatten(),
+                        _ = signal.cancelled() => None,
+                    },
+                    None => rx.await.ok().flatten(),
+                }
+            })
+        });
+        // Aborted: take the request back so a late answer is ignored.
+        if lock(&self.state).pending.remove(&request_id).is_some() {
+            if let Some(server) = self.server() {
+                lock(&server.state).requests.remove(&request_id);
+            }
+            self.notify(
+                methods::SERVER_REQUEST_RESOLVED,
+                &proto::ServerRequestResolvedNotification {
+                    thread_id: self.id.clone(),
+                    request_id,
+                },
+            );
+        }
+        self.notify_status();
+        result
+    }
+
+    /// Put `AskUserQuestion`'s questions to the thread's clients. `None`: skipped, refused or
+    /// stopped.
+    fn ask_user(
+        &self,
+        questions: &[AskQuestion],
+        signal: Option<AbortSignal>,
+    ) -> Option<Vec<Option<String>>> {
+        let server = self.server()?;
+        let turn_id = self.turn_id()?;
+        // The tool's host is not given the call id: take the open AskUserQuestion call not yet
+        // asked.
+        let item_id = self
+            .with_turn(|t| {
+                let id = t
+                    .tools
+                    .iter()
+                    .filter(|(id, tool)| tool.name == ASK_TOOL && !t.asked.contains(*id))
+                    .map(|(id, _)| id.clone())
+                    .min()?;
+                t.asked.insert(id.clone());
+                Some(id)
+            })
+            .flatten()
+            .unwrap_or_default();
+        let request_id = RequestId::Integer(server.next_request.fetch_add(1, Ordering::SeqCst));
+        drop(server);
+        let message = proto::request(
+            request_id.clone(),
+            methods::TOOL_REQUEST_USER_INPUT,
+            &proto::ToolRequestUserInputParams {
+                thread_id: self.id.clone(),
+                turn_id,
+                item_id,
+                questions: questions
+                    .iter()
+                    .enumerate()
+                    .map(user_input_question)
+                    .collect(),
+                is_blocking: true,
+                auto_resolution_ms: None,
+            },
+        );
+        let result = self.request_and_wait(request_id, message, Answer::UserInput, signal)?;
+        let response: proto::ToolRequestUserInputResponse = serde_json::from_value(result).ok()?;
+        if response.answers.is_empty() {
+            return None;
+        }
+        Some(
+            (0..questions.len())
+                .map(|i| {
+                    response
+                        .answers
+                        .get(&format!("q{i}"))
+                        .and_then(|a| a.answers.first().cloned())
+                })
+                .collect(),
+        )
+    }
 
     /// Send a call of the client tool `tool` to every subscriber; block until one answers, the
     /// turn stops or the call is aborted.
@@ -751,54 +901,9 @@ impl LoadedThread {
                 arguments,
             },
         );
-        let (tx, rx) = oneshot::channel();
-        let subscribers: Vec<ConnectionId> = {
-            let mut state = lock(&self.state);
-            // Same lock as interrupt: a call can't start after the turn was stopped.
-            if state.turn.as_ref().is_none_or(ActiveTurn::stopping) {
-                return Err(not_run());
-            }
-            state.pending.insert(
-                request_id.clone(),
-                PendingRequest {
-                    message: message.clone(),
-                    answer: Answer::ToolCall(tx),
-                },
-            );
-            state.subscribers.iter().copied().collect()
-        };
-        lock(&server.state)
-            .requests
-            .insert(request_id.clone(), self.id.clone());
-        server.send_to(&subscribers, &message, None);
-        let runtime = server.runtime.clone();
         drop(server);
-
-        let result = tokio::task::block_in_place(|| {
-            runtime.block_on(async {
-                match signal {
-                    Some(signal) => tokio::select! {
-                        result = rx => result.ok().flatten(),
-                        _ = signal.cancelled() => None,
-                    },
-                    None => rx.await.ok().flatten(),
-                }
-            })
-        });
-        let Some(result) = result else {
-            // Aborted: take the request back so a late answer is ignored.
-            if lock(&self.state).pending.remove(&request_id).is_some() {
-                if let Some(server) = self.server() {
-                    lock(&server.state).requests.remove(&request_id);
-                }
-                self.notify(
-                    methods::SERVER_REQUEST_RESOLVED,
-                    &proto::ServerRequestResolvedNotification {
-                        thread_id: self.id.clone(),
-                        request_id,
-                    },
-                );
-            }
+        let Some(result) = self.request_and_wait(request_id, message, Answer::ToolCall, signal)
+        else {
             return Err(not_run());
         };
         let response: proto::DynamicToolCallResponse = serde_json::from_value(result)
@@ -877,6 +982,58 @@ fn grant_key(call: &AgentToolCall) -> String {
         serde_json::to_string(&call.origin).unwrap_or_default(),
         call.name
     )
+}
+
+/// The name of the tool whose questions go out as `item/tool/requestUserInput`.
+const ASK_TOOL: &str = "AskUserQuestion";
+
+/// One `AskUserQuestion` question on the wire. The detail joins the question text, since the wire
+/// has no field for it.
+fn user_input_question((i, q): (usize, &AskQuestion)) -> proto::UserInputQuestion {
+    let question = match &q.detail {
+        Some(detail) if !detail.is_empty() => format!("{}\n\n{detail}", q.question),
+        _ => q.question.clone(),
+    };
+    proto::UserInputQuestion {
+        id: format!("q{i}"),
+        header: q.short.clone().unwrap_or_else(|| q.question.clone()),
+        question,
+        is_other: q.allow_custom,
+        is_secret: false,
+        options: (!q.options.is_empty()).then(|| {
+            q.options
+                .iter()
+                .map(|o| proto::UserInputOption {
+                    label: o.label.clone(),
+                    description: o.description.clone().unwrap_or_default(),
+                    recommended: o.recommended,
+                })
+                .collect()
+        }),
+    }
+}
+
+/// The `AskUserQuestion` host the server installs in every session: questions go to the thread's
+/// clients.
+struct ServerAsk {
+    thread: Mutex<Weak<LoadedThread>>,
+}
+
+impl AskOptionsHost for ServerAsk {
+    fn has_ui(&self) -> bool {
+        lock(&self.thread)
+            .upgrade()
+            .is_some_and(|t| t.can_ask_user())
+    }
+
+    fn ask_options(
+        &self,
+        questions: &[AskQuestion],
+        signal: Option<AbortSignal>,
+    ) -> Option<Vec<Option<String>>> {
+        let thread = lock(&self.thread).upgrade()?;
+        thread.ask_user(questions, signal)
+    }
 }
 
 /// A client tool's result as content blocks: text as text, a `data:` image as an image, any other
@@ -1067,6 +1224,7 @@ impl MessageHandler for AppServer {
                 initialized: false,
                 opt_out: HashSet::new(),
                 client_name: String::new(),
+                answers_questions: false,
             },
         );
         let inner = self.inner.clone();
@@ -1242,6 +1400,7 @@ impl Inner {
         conn.initialized = true;
         conn.client_name = params.client_info.name;
         if let Some(caps) = params.capabilities {
+            conn.answers_questions = caps.request_user_input;
             conn.opt_out = caps
                 .opt_out_notification_methods
                 .unwrap_or_default()
@@ -1258,14 +1417,20 @@ impl Inner {
 
     fn load(
         self: &Arc<Self>,
-        session: impl FnOnce(Arc<dyn PermissionGate>) -> Result<AgentSession, String>,
+        session: impl FnOnce(SessionHooks) -> Result<AgentSession, String>,
         created: i64,
     ) -> Result<Arc<LoadedThread>, String> {
         let gate = Arc::new(ServerGate {
             cwd: self.config.cwd.clone(),
             thread: Mutex::new(Weak::new()),
         });
-        let session = session(gate.clone())?;
+        let ask = Arc::new(ServerAsk {
+            thread: Mutex::new(Weak::new()),
+        });
+        let session = session(SessionHooks {
+            gate: gate.clone(),
+            ask: ask.clone(),
+        })?;
         let id = session.session_id();
         if let Some(existing) = self.thread(&id) {
             session.dispose();
@@ -1282,6 +1447,7 @@ impl Inner {
             _subscription: Mutex::new(None),
         });
         *lock(&gate.thread) = Arc::downgrade(&thread);
+        *lock(&ask.thread) = Arc::downgrade(&thread);
         let weak = Arc::downgrade(&thread);
         let subscription = session.subscribe(move |event| {
             if let Some(thread) = weak.upgrade() {
@@ -1375,7 +1541,7 @@ impl Inner {
         let factory = self.factory.clone();
         let thread = self
             .load(
-                |gate| factory.create(model.as_deref(), gate),
+                |hooks| factory.create(model.as_deref(), hooks),
                 now_ms() / 1000,
             )
             .map_err(|e| (INTERNAL_ERROR, e))?;
@@ -1450,7 +1616,7 @@ impl Inner {
                 // named model with the saved one.
                 let factory = self.factory.clone();
                 let thread = self
-                    .load(|gate| factory.open(&path, None, gate), created)
+                    .load(|hooks| factory.open(&path, None, hooks), created)
                     .map_err(|e| (INTERNAL_ERROR, e))?;
                 fresh = true;
                 thread
@@ -1622,6 +1788,7 @@ impl Inner {
                 message_item: None,
                 tools: HashMap::new(),
                 declined: HashSet::new(),
+                asked: HashSet::new(),
                 interrupted: false,
                 cancel_requested: false,
                 error: None,

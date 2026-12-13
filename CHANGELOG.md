@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: app-server clients can answer the model's questions (2026-12-13)
+- **`AskUserQuestion` over app-server.** A client that sends `capabilities.requestUserInput: true` in `initialize` gets the model's questions as the `item/tool/requestUserInput` server request, with each question's options, the recommended one and whether a free answer is allowed. The turn waits for the answer, and the thread shows `waitingOnUserInput` meanwhile. Other clients see no change: the model is told there is no screen to ask on.
+
 ### Added: app-server clients can register their own tools (2026-12-13)
 - **`dynamicTools` on `thread/start` and `thread/resume`.** A client lists tools (`name`, `description`, `inputSchema`) that it runs itself. The model calls them like any other tool; each call reaches the client as the `item/tool/call` server request, and the turn waits for its `contentItems` and `success`. They are not gated, their items are `dynamicToolCall` with origin `client`, and an invalid or taken name rejects the request. Clients that send no `dynamicTools` see no change.
 
