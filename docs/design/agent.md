@@ -196,8 +196,8 @@ App-server (`hoocode app-server`):
 | Method | Notes |
 |---|---|
 | `initialize` | Result: `userAgent`, `codexHome`, `platformFamily`, `platformOs`. |
-| `thread/start` | New session in the server cwd. Optional `model`, `effort`. Caller subscribes. |
-| `thread/resume` | By `threadId` or `path`. Rebuilds turns. Replays pending approvals to the caller. |
+| `thread/start` | New session in the server cwd. Optional `model`, `effort`, `dynamicTools`. Caller subscribes. |
+| `thread/resume` | By `threadId` or `path`. Rebuilds turns. Replays pending server requests to the caller. Optional `dynamicTools` replaces the thread's client tools between turns. |
 | `thread/list`, `thread/read`, `thread/unsubscribe` | Newest first, `limit` and `cursor`. `read` does not subscribe. |
 | `turn/start` | `input` (text, data-URL or local image). Optional `model` and `effort`. Error if a turn is running. |
 | `turn/steer`, `turn/interrupt` | Steer needs `expectedTurnId`. Interrupt denies pending approvals and answers `{}` at once. |
@@ -218,6 +218,14 @@ Gates read the origin, not the name: a plugin tool with one of these names is no
 - First answer wins. Every subscriber gets `serverRequest/resolved`. Late answers are ignored.
 - Interrupt, unload and shutdown deny every pending approval. A dropped connection does not deny. The request stays pending and is replayed to the next subscriber on `thread/resume`.
 - The gate runs `block_in_place`, so the runtime must be multi-thread.
+
+Client tools (`dynamicTools`, 2026-12-13):
+
+- A client registers its own tools on `thread/start` or `thread/resume`: `[{name, description, inputSchema}]` (`type: "function"` and other fields are ignored). The model sees them like any other tool. Their origin is `client` with the `clientInfo.name` from `initialize`.
+- Names: letters, digits, `_` and `-`, starting with a letter, at most 64 characters, unique in any case, not `mcp__…`, and not a name the session already has. Any problem rejects the request with `-32602` and changes nothing. On `thread/resume` an empty list removes them and an absent one keeps them; during a turn the field is refused like `model`.
+- A call goes to every subscriber as the server request `item/tool/call` (`{threadId, turnId, callId, namespace: null, tool, arguments}`). The tool waits for `{contentItems: [{type: "inputText", text} | {type: "inputImage", imageUrl}], success}`. `success: false` fails the call with its text. A `data:` image becomes an image block; another URL is passed on as text; other kinds are dropped. An error reply fails the call.
+- Client tools are never gated: the client runs them and decides what to ask. They follow `--tools` and the deny list like plugin tools. The item is `dynamicToolCall`. No `active_flags` entry while a call runs.
+- First answer wins, as for approvals. Interrupt, unload and shutdown fail the open call; a resume replays it.
 
 Model scope and effort over app-server:
 
@@ -263,6 +271,7 @@ rpc (`--mode rpc`):
 | 2026-11-11 | Pinned client identity (the table above) stays as source constants. A person refreshes them by hand in a normal PR, when a provider refuses the old value or at each minor release, whichever comes first. No runtime fetch. No new env override. (AU-6) |
 | 2026-11-11 | OAuth `state` is kept as built. Anthropic and Google send the PKCE verifier as `state`; ChatGPT sends a random UUID. Not verified against each provider's own client: the Claude Code login could not be read for how it builds `state` (its authorize endpoints were checked). Code unchanged. Risk: the verifier is in the authorize URL, so it can show in browser history and logs, which weakens PKCE against a leaked code. The redirect goes to a loopback address, and the code is single-use and short-lived. Revisit if a provider rejects it, or when someone can compare with the provider's client. (AU-7) |
 | 2026-11-19 | Tool items carry the tool event's `origin` and `render` (additive, written only when present). The item kind follows the origin: a plugin or MCP tool is `dynamicToolCall` even when its name is `Shell`, `Edit` or `Write`. History replay has no origin, so its items carry none. |
+| 2026-12-13 | App-server clients register their own tools (`dynamicTools` on `thread/start` and `thread/resume`), called back as Codex's `item/tool/call` server request. Codex's public schema has no registration field, so `dynamicTools` with `name`, `description`, `inputSchema` is ours. The origin is the new `client` kind. Client tools are not gated. For hoomate's channel agent (replaces its `<task>` text parsing). |
 | 2026-11-19 | Tool names follow plugins.md Naming and identity (option D). The origin is structured. A plugin's WASM tools use the names the plugin declares (`WebFetch`, `WebSearch` for webtools). MCP tools are `mcp__<server>__<tool>`. Old `ext_*` and `mcp_*` names are removed with no aliases. Tool selectors are in plugins.md. PL-17. |
 
 ## Open

@@ -46,7 +46,8 @@ fn is_mcp_or_plugin_tool(tool_name: &str, origin: &ToolOrigin) -> bool {
     match origin {
         ToolOrigin::Mcp { .. } => true,
         ToolOrigin::BuiltIn => PLUGIN_TOOLS.contains(&tool_name),
-        ToolOrigin::Plugin { .. } => false,
+        // A client's tool runs in the client, which decides what to ask.
+        ToolOrigin::Plugin { .. } | ToolOrigin::Client { .. } => false,
     }
 }
 

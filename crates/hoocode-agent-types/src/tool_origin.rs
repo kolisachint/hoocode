@@ -8,7 +8,7 @@
 use std::fmt;
 
 /// Where a tool comes from.
-/// Serialized as `{"kind": "builtIn" | "plugin" | "mcp", ...}`.
+/// Serialized as `{"kind": "builtIn" | "plugin" | "mcp" | "client", ...}`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ToolOrigin {
@@ -23,25 +23,30 @@ pub enum ToolOrigin {
         tool: String,
         plugin: Option<String>,
     },
+    /// A tool an app-server client registered on its thread (`dynamicTools`). `client` is the
+    /// name the client gave in `initialize`. The client runs the call, not hoocode.
+    Client { client: String },
 }
 
 impl ToolOrigin {
     /// The owning plugin: the plugin of a WASM tool, or of an MCP tool a plugin declares.
     pub fn plugin(&self) -> Option<&str> {
         match self {
-            Self::BuiltIn => None,
+            Self::BuiltIn | Self::Client { .. } => None,
             Self::Plugin { plugin, .. } => Some(plugin),
             Self::Mcp { plugin, .. } => plugin.as_deref(),
         }
     }
 
     /// The short source label a tool header shows after the name (`docs/design/tui.md`):
-    /// the plugin name for a WASM tool, `mcp:<server>` for an MCP tool. `None` for built-ins.
+    /// the plugin name for a WASM tool, `mcp:<server>` for an MCP tool, `client:<name>` for a
+    /// client's tool. `None` for built-ins.
     pub fn label(&self) -> Option<String> {
         match self {
             Self::BuiltIn => None,
             Self::Plugin { plugin, .. } => Some(plugin.clone()),
             Self::Mcp { server, .. } => Some(format!("mcp:{server}")),
+            Self::Client { client } => Some(format!("client:{client}")),
         }
     }
 
@@ -49,7 +54,7 @@ impl ToolOrigin {
     /// tool. A built-in has none of its own, so `model_name` (its model-facing name) stands.
     pub fn own_name<'a>(&'a self, model_name: &'a str) -> &'a str {
         match self {
-            Self::BuiltIn => model_name,
+            Self::BuiltIn | Self::Client { .. } => model_name,
             Self::Plugin { tool, .. } | Self::Mcp { tool, .. } => tool,
         }
     }
@@ -70,6 +75,7 @@ impl ToolOrigin {
                 plugin: Some(plugin),
                 ..
             } => format!("mcp {server} (plugin {plugin})"),
+            Self::Client { client } => format!("client {client}"),
         }
     }
 }
@@ -265,7 +271,7 @@ impl ToolSelector {
             (Self::PluginTool { plugin, tool }, ToolOrigin::Mcp { tool: own, .. }) => {
                 origin.plugin() == Some(plugin.as_str()) && own == tool
             }
-            (Self::PluginTool { .. }, ToolOrigin::BuiltIn) => false,
+            (Self::PluginTool { .. }, ToolOrigin::BuiltIn | ToolOrigin::Client { .. }) => false,
             (Self::AnyMcp, ToolOrigin::Mcp { .. }) => true,
             (Self::Mcp(server), ToolOrigin::Mcp { server: own, .. }) => own == server,
             (
@@ -339,6 +345,16 @@ mod tests {
         assert_eq!(
             mcp("github", "x", Some("docs")).describe(),
             "mcp github (plugin docs)"
+        );
+        let client = ToolOrigin::Client {
+            client: "hoomate".into(),
+        };
+        assert_eq!(client.label().unwrap(), "client:hoomate");
+        assert_eq!(client.describe(), "client hoomate");
+        assert_eq!(client.plugin(), None);
+        assert_eq!(
+            serde_json::to_value(&client).unwrap(),
+            serde_json::json!({"kind": "client", "client": "hoomate"})
         );
     }
 

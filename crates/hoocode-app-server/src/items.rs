@@ -23,7 +23,7 @@ pub enum ToolKind {
 pub fn tool_kind(tool_name: &str, origin: Option<&ToolOrigin>) -> ToolKind {
     if matches!(
         origin,
-        Some(ToolOrigin::Plugin { .. } | ToolOrigin::Mcp { .. })
+        Some(ToolOrigin::Plugin { .. } | ToolOrigin::Mcp { .. } | ToolOrigin::Client { .. })
     ) {
         return ToolKind::Dynamic;
     }
