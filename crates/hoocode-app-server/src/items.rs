@@ -3,8 +3,8 @@
 use hoocode_agent_types::{AgentMessage, AgentToolResult, ToolOrigin};
 use hoocode_ai_types::{Content, UserContent};
 use hoocode_app_server_protocol::{
-    DynamicToolCallStatus, FileUpdateChange, ItemStatus, PatchChangeKind, ThreadItem, Turn,
-    TurnStatus, UserInput,
+    DynamicToolCallStatus, FileUpdateChange, ItemStatus, PatchChangeKind, RunState, ThreadItem,
+    Turn, TurnStatus, UserInput,
 };
 use serde_json::{json, Value};
 
@@ -101,6 +101,7 @@ fn tool_item(
         Some(ToolOutcome::Done { is_error: true, .. }) => ItemStatus::Failed,
         Some(ToolOutcome::Done { .. }) => ItemStatus::Completed,
     };
+    let state = Some(RunState::of_item(status));
     let result = match &outcome {
         Some(ToolOutcome::Done { result, .. }) => Some(*result),
         _ => None,
@@ -116,6 +117,7 @@ fn tool_item(
             cwd: cwd.into(),
             source: "agent".into(),
             status,
+            state,
             command_actions: vec![],
             aggregated_output: result.map(|r| content_text(&r.content)),
             exit_code: result.and_then(exit_code),
@@ -127,6 +129,7 @@ fn tool_item(
             id: id.into(),
             changes: vec![file_change(tool_name, args, cwd, result)],
             status,
+            state,
             origin: origin.clone(),
             render: render.clone(),
         },
@@ -139,6 +142,7 @@ fn tool_item(
                 ItemStatus::Completed => DynamicToolCallStatus::Completed,
                 ItemStatus::Failed | ItemStatus::Declined => DynamicToolCallStatus::Failed,
             },
+            state,
             success: outcome.as_ref().map(|o| {
                 matches!(
                     o,
@@ -334,6 +338,25 @@ pub fn turns_from_messages(messages: &[AgentMessage], cwd: &str) -> Vec<Turn> {
     turns
 }
 
+/// The last turn's status, read from the end of a saved session (`None`: no turn yet). A turn
+/// whose user message has no assistant reply after it was cut off, so it reads `inProgress`;
+/// on an idle thread [`RunState::of_thread`] calls that `stopped`.
+pub fn last_turn_status(messages: &[AgentMessage]) -> Option<TurnStatus> {
+    let start = messages
+        .iter()
+        .rposition(|m| matches!(m, AgentMessage::User(_)))?;
+    let last_reply = messages[start..].iter().rev().find_map(|m| match m {
+        AgentMessage::Assistant(a) => Some(a.stop_reason.clone()),
+        _ => None,
+    });
+    Some(match last_reply {
+        None => TurnStatus::InProgress,
+        Some(hoocode_ai_types::StopReason::Error) => TurnStatus::Failed,
+        Some(hoocode_ai_types::StopReason::Aborted) => TurnStatus::Interrupted,
+        Some(_) => TurnStatus::Completed,
+    })
+}
+
 /// The first user message's text, for previews.
 pub fn preview(messages: &[AgentMessage]) -> String {
     messages
@@ -502,6 +525,77 @@ mod tests {
             turns,
             "ids are stable"
         );
+    }
+
+    #[test]
+    fn the_last_turn_status_reads_the_end_of_a_session() {
+        let reply = |stop_reason| {
+            AgentMessage::Assistant(AssistantMessage {
+                content: vec![Content::text("x")],
+                stop_reason,
+                ..Default::default()
+            })
+        };
+        use hoocode_ai_types::StopReason;
+        assert_eq!(last_turn_status(&[]), None);
+        assert_eq!(
+            last_turn_status(&[user("a"), reply(StopReason::Stop)]),
+            Some(TurnStatus::Completed)
+        );
+        assert_eq!(
+            last_turn_status(&[user("a"), reply(StopReason::Error)]),
+            Some(TurnStatus::Failed)
+        );
+        assert_eq!(
+            last_turn_status(&[user("a"), reply(StopReason::Aborted)]),
+            Some(TurnStatus::Interrupted)
+        );
+        // The last turn decides, and one with no reply was cut off.
+        assert_eq!(
+            last_turn_status(&[user("a"), reply(StopReason::Error), user("b")]),
+            Some(TurnStatus::InProgress)
+        );
+    }
+
+    #[test]
+    fn a_tool_item_carries_its_run_state() {
+        let args = json!({"command": "ls"});
+        let state = |item: ThreadItem| match item {
+            ThreadItem::CommandExecution { state, .. }
+            | ThreadItem::FileChange { state, .. }
+            | ThreadItem::DynamicToolCall { state, .. } => state,
+            _ => None,
+        };
+        let started = tool_item_started("c1", "Shell", &args, "/w", ToolMeta::default());
+        assert_eq!(state(started), Some(RunState::Running));
+        for tool in ["Shell", "Write", "Grep"] {
+            let declined = tool_item_completed(
+                "c1",
+                tool,
+                &args,
+                "/w",
+                ToolOutcome::Declined,
+                ToolMeta::default(),
+            );
+            assert_eq!(state(declined), Some(RunState::Stopped), "{tool}");
+        }
+        let result = AgentToolResult {
+            content: vec![Content::text("no")],
+            details: json!({}),
+            terminate: false,
+        };
+        let failed = tool_item_completed(
+            "c1",
+            "Grep",
+            &args,
+            "/w",
+            ToolOutcome::Done {
+                result: &result,
+                is_error: true,
+            },
+            ToolMeta::default(),
+        );
+        assert_eq!(state(failed), Some(RunState::Failed));
     }
 
     #[test]

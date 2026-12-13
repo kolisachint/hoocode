@@ -23,8 +23,8 @@ use hoocode_app_server_protocol::jsonrpc::{
     INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND,
 };
 use hoocode_app_server_protocol::{
-    self as proto, methods, ApprovalDecision, ApprovalResponse, Message, RequestId, Thread,
-    ThreadActiveFlag, ThreadItem, ThreadStatus, Turn, TurnError, TurnStatus, UserInput,
+    self as proto, methods, ApprovalDecision, ApprovalResponse, Message, RequestId, RunState,
+    Thread, ThreadActiveFlag, ThreadItem, ThreadStatus, Turn, TurnError, TurnStatus, UserInput,
 };
 use hoocode_code_agent_session::{
     AgentSession, AgentSessionEvent, PromptOptions, SessionSubscription,
@@ -221,6 +221,8 @@ struct ThreadState {
     /// `approvalPolicy` and `sandbox` from `thread/start` or `thread/resume`.
     policy: ThreadPolicy,
     created: i64,
+    /// How the last finished turn ended (`None`: no turn yet), for [`RunState`].
+    last_turn: Option<TurnStatus>,
 }
 
 /// A thread's approval policy and sandbox. Kept in memory only: a thread loaded from disk starts
@@ -335,6 +337,12 @@ impl LoadedThread {
         }
     }
 
+    /// The thread's [`RunState`]: its status and how its last turn ended.
+    fn run_state(&self) -> RunState {
+        let last_turn = lock(&self.state).last_turn;
+        RunState::of_thread(&self.status(), last_turn)
+    }
+
     /// Whether `AskUserQuestion` can go to a client: one of the subscribers said it answers
     /// questions. Otherwise the tool says there is no UI, as before.
     fn can_ask_user(&self) -> bool {
@@ -369,6 +377,7 @@ impl LoadedThread {
             &proto::ThreadStatusChangedNotification {
                 thread_id: self.id.clone(),
                 status: self.status(),
+                state: Some(self.run_state()),
             },
         );
     }
@@ -630,6 +639,7 @@ impl LoadedThread {
         } else {
             TurnStatus::Completed
         };
+        lock(&self.state).last_turn = Some(status);
         let turn_error = error.map(|message| TurnError {
             message,
             additional_details: None,
@@ -993,6 +1003,7 @@ impl LoadedThread {
                 .unwrap_or_default(),
             source: "appServer".into(),
             status: self.status(),
+            state: Some(self.run_state()),
             created_at: created,
             updated_at: now_ms() / 1000,
             turns: std::mem::take(&mut turns),
@@ -1544,6 +1555,7 @@ impl Inner {
             server: Arc::downgrade(self),
             state: Mutex::new(ThreadState {
                 created,
+                last_turn: items::last_turn_status(&session.messages()),
                 ..Default::default()
             }),
             _subscription: Mutex::new(None),
@@ -1805,6 +1817,7 @@ impl Inner {
             cli_version: self.config.version.clone(),
             source: "appServer".into(),
             status: ThreadStatus::NotLoaded,
+            state: None,
             created_at: saved.created,
             updated_at: saved.modified,
             turns: vec![],
@@ -1854,8 +1867,12 @@ impl Inner {
             return Err((INVALID_PARAMS, format!("no thread {}", params.thread_id)));
         };
         let mut thread = self.saved_to_thread(&saved);
+        let messages = read_messages(&saved.path);
+        thread.state = Some(RunState::of_thread(
+            &thread.status,
+            items::last_turn_status(&messages),
+        ));
         if params.include_turns {
-            let messages = read_messages(&saved.path);
             thread.turns = items::turns_from_messages(&messages, &saved.cwd);
         }
         ok(proto::ThreadReadResponse { thread })

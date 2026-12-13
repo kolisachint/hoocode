@@ -380,6 +380,9 @@ pub struct ThreadStartedNotification {
 pub struct ThreadStatusChangedNotification {
     pub thread_id: String,
     pub status: ThreadStatus,
+    /// [`crate::RunState`] of `status` and the last turn; hoocode's field, always sent.
+    #[serde(default)]
+    pub state: Option<crate::RunState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
