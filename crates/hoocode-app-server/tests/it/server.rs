@@ -205,6 +205,9 @@ impl Factory {
                     fake_bash(),
                     fake_write(),
                     hoocode_code_tools_optin::create_ask_options_tool_definition(hooks.ask),
+                    hoocode_code_tools_optin::create_todo_write_tool_definition(
+                        hoocode_code_tools_optin::StoreRef::Global,
+                    ),
                 ],
                 stream_fn: Some(Arc::new(self.faux.stream_fn())),
                 permission_gate: Some(hooks.gate),
@@ -2164,4 +2167,185 @@ async fn an_interrupt_stops_the_thread_and_an_error_fails_it() {
     assert_eq!(failed["params"]["status"]["type"], json!("idle"));
     let read = c.ok("thread/read", json!({"threadId": thread})).await;
     assert_eq!(read["thread"]["state"], json!("failed"));
+}
+
+/// One tool call with its own call id.
+fn call_with_id(tool: &str, id: &str, arguments: Value) -> FauxResponseStep {
+    FauxResponseStep::Message(faux_assistant_message(
+        vec![faux_tool_call(tool, arguments, Some(id.into()))],
+        hoocode_ai_provider_faux::FauxMessageOptions {
+            stop_reason: Some(StopReason::ToolUse),
+            ..Default::default()
+        },
+    ))
+}
+
+fn todo_call(id: &str, todos: Value) -> FauxResponseStep {
+    call_with_id("TodoWrite", id, json!({ "todos": todos }))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_todo_write_sends_the_plan_and_a_resume_during_the_turn_gets_it() {
+    let s = setup(false);
+    s.faux.set_responses(vec![
+        todo_call(
+            "plan-1",
+            json!([
+                {"content": "Read the spec", "status": "in_progress", "activeForm": "Reading"},
+                {"content": "Write the code", "status": "pending"}
+            ]),
+        ),
+        todo_call(
+            "plan-2",
+            json!([
+                {"content": "Read the spec", "status": "completed"},
+                {"content": "Write the code", "status": "in_progress"}
+            ]),
+        ),
+        // A bad status: TodoWrite fails and the plan stays as it was.
+        todo_call("plan-3", json!([{"content": "x", "status": "later"}])),
+        // The turn waits on the client here, so a second client can join.
+        client_tool_call("task_start", json!({"title": "Fix login"})),
+        reply("done"),
+    ]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) = start_thread_with(
+        &mut c,
+        json!({"approvalPolicy": "never", "dynamicTools": task_start_tool()}),
+    )
+    .await;
+    let turn = start_turn(&mut c, &thread, "plan it").await;
+    let first = c.notification("turn/plan/updated").await;
+    assert_eq!(
+        first,
+        json!({"threadId": thread, "turnId": turn, "explanation": null, "plan": [
+            {"step": "Read the spec", "status": "inProgress"},
+            {"step": "Write the code", "status": "pending"}
+        ]})
+    );
+    let second = c.notification("turn/plan/updated").await;
+    assert_eq!(second["plan"][0]["status"], json!("completed"));
+    assert_eq!(second["plan"][1]["status"], json!("inProgress"));
+    let call = c.server_request("item/tool/call").await;
+    assert!(
+        !c.drain_backlog()
+            .iter()
+            .any(|v| v["method"] == "turn/plan/updated"),
+        "a failed TodoWrite sends no plan"
+    );
+
+    // A client that resumes mid-turn gets the open call and the latest plan.
+    let mut late = Client::connect(&s.server);
+    late.initialize().await;
+    late.ok("thread/resume", json!({"threadId": thread})).await;
+    late.server_request("item/tool/call").await;
+    let replayed = late.notification("turn/plan/updated").await;
+    assert_eq!(replayed, second);
+
+    c.send(json!({"id": call["id"], "result": {"contentItems": [{"type": "inputText", "text": "started"}], "success": true}}))
+        .await;
+    let completed = c.notification("turn/completed").await;
+    assert_eq!(completed["turn"]["status"], json!("completed"));
+    // No turn, no plan to replay.
+    let mut after = Client::connect(&s.server);
+    after.initialize().await;
+    after.ok("thread/resume", json!({"threadId": thread})).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        !after
+            .drain_backlog()
+            .iter()
+            .any(|v| v["method"] == "turn/plan/updated"),
+        "an idle thread replays no plan"
+    );
+}
+
+fn result_files(turn: &Value) -> Vec<Value> {
+    turn["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["type"] == "resultFile")
+        .cloned()
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_turn_ends_with_one_result_file_item_per_file_it_wrote() {
+    let s = setup(false);
+    let cwd = s._temp.path().canonicalize().unwrap();
+    // The fake Write writes nothing, so the files are put in place here.
+    std::fs::write(
+        cwd.join("notes.md"),
+        "Intro\n\n## Weekly notes ##\n\ntext\n",
+    )
+    .unwrap();
+    std::fs::write(cwd.join("chart.png"), [0u8; 4]).unwrap();
+    s.faux.set_responses(vec![
+        call_with_id("Write", "w1", json!({"path": "notes.md", "content": "x"})),
+        call_with_id("Write", "w2", json!({"path": "chart.png", "content": "x"})),
+        // Written twice: one item.
+        call_with_id("Write", "w3", json!({"path": "notes.md", "content": "y"})),
+        // Gone by the end of the turn: no item.
+        call_with_id(
+            "Write",
+            "w4",
+            json!({"path": "scratch.txt", "content": "x"}),
+        ),
+        reply("wrote them"),
+    ]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) = start_thread_with(&mut c, json!({"approvalPolicy": "never"})).await;
+    let turn = start_turn(&mut c, &thread, "write").await;
+    let completed = c.notification("turn/completed").await;
+    let files = result_files(&completed["turn"]);
+    let notes = cwd.join("notes.md").to_string_lossy().into_owned();
+    let chart = cwd.join("chart.png").to_string_lossy().into_owned();
+    assert_eq!(
+        files,
+        vec![
+            json!({"type": "resultFile", "id": format!("{turn}-file-0"), "path": notes,
+                   "kind": "markdown", "title": "Weekly notes"}),
+            json!({"type": "resultFile", "id": format!("{turn}-file-1"), "path": chart,
+                   "kind": "image", "title": "chart.png"}),
+        ]
+    );
+    // Each was also sent as item/started and item/completed, before turn/completed.
+    let backlog = c.drain_backlog();
+    for method in ["item/started", "item/completed"] {
+        let sent = backlog
+            .iter()
+            .filter(|v| v["method"] == method && v["params"]["item"]["type"] == "resultFile")
+            .count();
+        assert_eq!(sent, 2, "{method}");
+    }
+
+    // A read rebuilds them from the saved session, with the same titles.
+    let read = c
+        .ok(
+            "thread/read",
+            json!({"threadId": thread, "includeTurns": true}),
+        )
+        .await;
+    let rebuilt = result_files(&read["thread"]["turns"][0]);
+    assert_eq!(rebuilt.len(), 2, "{read}");
+    assert_eq!(rebuilt[0]["title"], json!("Weekly notes"));
+    assert_eq!(rebuilt[1]["path"], json!(chart));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_or_blocked_write_is_not_a_result_file() {
+    let s = setup(false);
+    let cwd = s._temp.path().canonicalize().unwrap();
+    std::fs::write(cwd.join("notes.txt"), "x").unwrap();
+    s.faux
+        .set_responses(vec![write_call("notes.txt"), reply("could not")]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) = start_thread_with(&mut c, json!({"sandbox": "read-only"})).await;
+    start_turn(&mut c, &thread, "x").await;
+    let completed = c.notification("turn/completed").await;
+    assert!(result_files(&completed["turn"]).is_empty(), "{completed}");
 }

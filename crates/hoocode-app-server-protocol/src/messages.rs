@@ -3,7 +3,9 @@
 //! many more.
 
 use crate::jsonrpc::RequestId;
-use crate::types::{SandboxPolicy, Thread, ThreadItem, ThreadStatus, Turn, TurnError, UserInput};
+use crate::types::{
+    SandboxPolicy, Thread, ThreadItem, ThreadStatus, Turn, TurnError, TurnPlanStep, UserInput,
+};
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -33,6 +35,8 @@ pub mod methods {
     pub const ITEM_STARTED: &str = "item/started";
     pub const ITEM_COMPLETED: &str = "item/completed";
     pub const AGENT_MESSAGE_DELTA: &str = "item/agentMessage/delta";
+    /// The turn's plan changed (hoocode's `TodoWrite`): the whole list each time.
+    pub const TURN_PLAN_UPDATED: &str = "turn/plan/updated";
     pub const SERVER_REQUEST_RESOLVED: &str = "serverRequest/resolved";
     pub const ERROR: &str = "error";
 
@@ -426,6 +430,19 @@ pub struct AgentMessageDeltaNotification {
     pub delta: String,
 }
 
+/// `turn/plan/updated`: the whole plan, sent after each successful `TodoWrite` and replayed to a
+/// client that resumes the thread during the turn. `explanation` is always `null` (TodoWrite has
+/// none).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnPlanUpdatedNotification {
+    pub thread_id: String,
+    pub turn_id: String,
+    #[serde(default)]
+    pub explanation: Option<String>,
+    pub plan: Vec<TurnPlanStep>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerRequestResolvedNotification {
@@ -809,5 +826,54 @@ mod tests {
             serde_json::to_value(p).unwrap(),
             json!({"threadId":"t","turnId":"u","itemId":"i","startedAtMs":5,"command":"ls","cwd":"/w"})
         );
+    }
+
+    #[test]
+    fn a_plan_update_carries_every_step_and_a_null_explanation() {
+        let n = TurnPlanUpdatedNotification {
+            thread_id: "t".into(),
+            turn_id: "u".into(),
+            explanation: None,
+            plan: vec![
+                crate::TurnPlanStep {
+                    step: "Read the spec".into(),
+                    status: crate::TurnPlanStepStatus::Completed,
+                },
+                crate::TurnPlanStep {
+                    step: "Write the code".into(),
+                    status: crate::TurnPlanStepStatus::InProgress,
+                },
+                crate::TurnPlanStep {
+                    step: "Open the PR".into(),
+                    status: crate::TurnPlanStepStatus::Pending,
+                },
+            ],
+        };
+        assert_eq!(
+            serde_json::to_value(&n).unwrap(),
+            json!({"threadId": "t", "turnId": "u", "explanation": null, "plan": [
+                {"step": "Read the spec", "status": "completed"},
+                {"step": "Write the code", "status": "inProgress"},
+                {"step": "Open the PR", "status": "pending"}
+            ]})
+        );
+        assert_eq!(methods::TURN_PLAN_UPDATED, "turn/plan/updated");
+    }
+
+    #[test]
+    fn a_result_file_item_has_a_path_a_kind_and_a_title() {
+        let item = ThreadItem::ResultFile {
+            id: "f".into(),
+            path: "/w/notes.md".into(),
+            kind: crate::ResultFileKind::Markdown,
+            title: "Notes".into(),
+        };
+        let v = serde_json::to_value(&item).unwrap();
+        assert_eq!(
+            v,
+            json!({"type": "resultFile", "id": "f", "path": "/w/notes.md", "kind": "markdown", "title": "Notes"})
+        );
+        assert_eq!(serde_json::from_value::<ThreadItem>(v).unwrap(), item);
+        assert_eq!(item.id(), "f");
     }
 }

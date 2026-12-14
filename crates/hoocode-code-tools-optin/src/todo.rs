@@ -186,7 +186,8 @@ pub fn todo_write_parameters_schema() -> Value {
     })
 }
 
-fn parse_items(args: &Value) -> Result<Vec<TodoItem>, ToolError> {
+/// Parses TodoWrite's arguments as the tool does (a missing `todos` is an empty list).
+pub fn parse_items(args: &Value) -> Result<Vec<TodoItem>, ToolError> {
     let Some(todos) = args.get("todos") else {
         return Ok(Vec::new());
     };
