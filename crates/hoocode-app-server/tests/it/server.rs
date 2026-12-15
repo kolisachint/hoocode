@@ -2448,3 +2448,69 @@ async fn a_failed_or_blocked_write_is_not_a_result_file() {
     let completed = c.notification("turn/completed").await;
     assert!(result_files(&completed["turn"]).is_empty(), "{completed}");
 }
+
+/// A reply that records the system prompt the model was given.
+fn reply_seeing(text: &'static str, seen: Arc<std::sync::Mutex<Vec<String>>>) -> FauxResponseStep {
+    FauxResponseStep::factory(move |context, _options, _state, _model| {
+        seen.lock().unwrap().push(context.system_prompt.clone());
+        Ok(faux_assistant_message(text, Default::default()))
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn developer_instructions_reach_the_model_and_a_resume_replaces_them() {
+    let s = setup(false);
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    s.faux
+        .set_responses(vec![reply_seeing("one", seen.clone())]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let result = c
+        .ok(
+            "thread/start",
+            json!({"developerInstructions": "Plan with TodoWrite before any other tool."}),
+        )
+        .await;
+    let thread = result["thread"]["id"].as_str().unwrap().to_string();
+    c.notification("thread/started").await;
+    start_turn(&mut c, &thread, "hi").await;
+    c.notification("turn/completed").await;
+
+    s.faux
+        .set_responses(vec![reply_seeing("two", seen.clone())]);
+    c.ok(
+        "thread/resume",
+        json!({"threadId": thread, "developerInstructions": "Answer in one line."}),
+    )
+    .await;
+    start_turn(&mut c, &thread, "again").await;
+    c.notification("turn/completed").await;
+
+    // A resume without them keeps them; blank text removes them.
+    s.faux
+        .set_responses(vec![reply_seeing("three", seen.clone())]);
+    c.ok("thread/resume", json!({"threadId": thread})).await;
+    start_turn(&mut c, &thread, "third").await;
+    c.notification("turn/completed").await;
+    s.faux
+        .set_responses(vec![reply_seeing("four", seen.clone())]);
+    c.ok(
+        "thread/resume",
+        json!({"threadId": thread, "developerInstructions": "  "}),
+    )
+    .await;
+    start_turn(&mut c, &thread, "fourth").await;
+    c.notification("turn/completed").await;
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 4);
+    assert!(seen[2].contains("Answer in one line."), "{}", seen[2]);
+    assert!(!seen[3].contains("Answer in one line."), "{}", seen[3]);
+    assert!(
+        seen[0].contains("Plan with TodoWrite before any other tool."),
+        "{}",
+        seen[0]
+    );
+    assert!(seen[1].contains("Answer in one line."), "{}", seen[1]);
+    assert!(!seen[1].contains("Plan with TodoWrite"), "{}", seen[1]);
+}

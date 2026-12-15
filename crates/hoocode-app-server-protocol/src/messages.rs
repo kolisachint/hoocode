@@ -106,8 +106,10 @@ pub struct ThreadStartParams {
     pub config: Option<Map<String, Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ephemeral: Option<bool>,
+    /// Not used yet: the built-in system prompt stays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_instructions: Option<String>,
+    /// Standing instructions for the thread, added to its system prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub developer_instructions: Option<String>,
     /// Reasoning effort (`off` … `xhigh`) for the new thread. Must be one the
@@ -147,6 +149,11 @@ pub struct ThreadResumeParams {
     /// `read-only`, `workspace-write` or `danger-full-access` (the default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox: Option<String>,
+    /// The thread's standing instructions, as on `thread/start`. When given, they replace the
+    /// thread's (blank text removes them); when absent, the thread keeps the ones it has. A
+    /// thread opened from disk has none until a resume gives them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub developer_instructions: Option<String>,
 }
 
 /// A tool the client registers on a thread and runs itself.

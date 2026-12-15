@@ -196,8 +196,8 @@ App-server (`hoocode app-server`):
 | Method | Notes |
 |---|---|
 | `initialize` | Result: `userAgent`, `codexHome`, `platformFamily`, `platformOs`. `capabilities.requestUserInput: true` says the client answers questions (below). |
-| `thread/start` | New session in the server cwd. Optional `model`, `effort`, `dynamicTools`, `approvalPolicy`, `sandbox`. Caller subscribes. |
-| `thread/resume` | By `threadId` or `path`. Rebuilds turns. Replays pending server requests to the caller. Optional `dynamicTools` replaces the thread's client tools between turns; `approvalPolicy` and `sandbox` change between turns. |
+| `thread/start` | New session in the server cwd. Optional `model`, `effort`, `dynamicTools`, `approvalPolicy`, `sandbox`, `developerInstructions` (added to the system prompt; subagents do not get them). Caller subscribes. |
+| `thread/resume` | By `threadId` or `path`. Rebuilds turns. Replays pending server requests to the caller. Optional `dynamicTools` replaces the thread's client tools between turns; `approvalPolicy`, `sandbox` and `developerInstructions` change between turns (a thread opened from disk has no instructions until a resume gives them). |
 | `thread/list`, `thread/read`, `thread/unsubscribe` | Newest first, `limit` and `cursor`. `read` does not subscribe. |
 | `turn/start` | `input` (text, data-URL or local image). Optional `model` and `effort`. Error if a turn is running. |
 | `turn/steer`, `turn/interrupt` | Steer needs `expectedTurnId`. Interrupt denies pending approvals and answers `{}` at once. |
@@ -305,6 +305,7 @@ rpc (`--mode rpc`):
 | 2026-12-13 | Threads and tool items carry `state` (ours): `todo`, `running`, `waiting`, `failed`, `stopped`, `done`. Options were a state on threads only, or on threads and tool items; and `failed` folded into `stopped`, or apart. The user chose threads and items, with `failed` apart from `stopped` so the root cause is clear. `thread/list` leaves it `null` for unloaded threads. |
 | 2026-11-19 | Tool names follow plugins.md Naming and identity (option D). The origin is structured. A plugin's WASM tools use the names the plugin declares (`WebFetch`, `WebSearch` for webtools). MCP tools are `mcp__<server>__<tool>`. Old `ext_*` and `mcp_*` names are removed with no aliases. Tool selectors are in plugins.md. PL-17. |
 | 2026-12-13 | Plan updates are Codex's `turn/plan/updated`, sent after each successful `TodoWrite` and replayed on a mid-turn resume; result files are our own `resultFile` item, one per file a built-in `Write` or `Edit` changed, sent when the turn ends with a kind and a title. Options were a step state word from `RunState` (needs that change first); title and kind on `fileChange` items (clients dedupe); a `resultFile` after each write (repeats); and a folder scan to catch shell output (slow, noisy). The user chose Codex's shape, one item per file at turn end, and Write/Edit only. |
+| 2026-12-15 | `developerInstructions` on `thread/start` and `thread/resume` is added to the thread's system prompt. Before this it was accepted and dropped, so hoomate's workers never saw their instructions (found by hoomate's live end-to-end run). `baseInstructions` stays unused. |
 
 ## Open
 
