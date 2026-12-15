@@ -105,7 +105,7 @@ html[data-theme="light"] .term .tbar{background:#e9e9ee;color:#6a6a75;border-bot
 .scr:not(.foc) .cur{background:transparent;outline:1px solid var(--t-dim);outline-offset:-1px;color:var(--t-text);animation:none}
 @keyframes blink{50%{background:transparent;color:var(--t-text)}}
 #kin{position:absolute;left:8px;bottom:var(--lh);width:60%;height:var(--lh);opacity:0;border:0;padding:0;margin:0;resize:none;font-size:16px;pointer-events:none;background:transparent;color:transparent;caret-color:transparent;z-index:-1}
-.tapme{position:absolute;right:10px;bottom:calc(var(--lh) * 2 + 10px);font:600 11px var(--sans);background:var(--pk);color:#fff;padding:4px 8px;border-radius:999px;pointer-events:none;opacity:.92}
+.tapme{position:absolute;right:10px;top:5px;font:600 11px var(--sans);background:var(--pk);color:#fff;padding:4px 8px;border-radius:999px;pointer-events:none;opacity:.92}
 .scr.foc + .tapme,.scr.foc ~ .tapme{display:none}
 /* ---------- pink controls ---------- */
 .ctrl{width:100%;max-width:1180px;flex:none;border:1.5px dashed var(--pk);border-radius:12px;background:var(--pk-bg);color:var(--pk-text);padding:10px 12px;display:flex;flex-direction:column;gap:9px}
@@ -1547,7 +1547,7 @@ function emit(){
   scr.innerHTML = rowsHtml(screen(g.W, g.H));
   scr.classList.toggle('foc', UI.focused);
   $('tapme').textContent = phone() ? 'tap to type' : 'click to type';
-  $('ttitle').textContent = 'hoocode — ' + CWD + ' — ' + g.W + '×' + g.H;
+  $('ttitle').textContent = phone() ? ('hoocode — ' + g.W + '×' + g.H) : ('hoocode — ' + CWD + ' — ' + g.W + '×' + g.H);
   $('flabel').innerHTML = '<b>Terminal</b> · ' + g.W + ' columns × ' + g.H + ' rows · theme ' + esc(termTheme()) + (S.themeSet === 'auto' ? ' (auto follows the page)' : '') + (phone() ? '' : ' · click the terminal and type, or use the pink panel');
   var ch = ctrlHtml(); if (ch !== lastCtrl){ $('ctrl').innerHTML = ch; lastCtrl = ch; }
   $('cstat').innerHTML = statusHelp();
