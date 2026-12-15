@@ -1761,6 +1761,9 @@ impl Inner {
             self.unload_if_unused(&thread.id);
             return Err(e);
         }
+        thread
+            .session
+            .set_client_instructions(params.developer_instructions);
         lock(&thread.state).policy = policy;
         self.subscribe(&thread, connection);
         let response = self.session_response(&thread, false);
@@ -1842,6 +1845,7 @@ impl Inner {
                 || params.dynamic_tools.is_some()
                 || params.approval_policy.is_some()
                 || params.sandbox.is_some()
+                || params.developer_instructions.is_some()
             {
                 return Err(turn_running());
             }
@@ -1858,6 +1862,9 @@ impl Inner {
                     self.unload_if_unused(&thread.id);
                 }
                 return Err(e);
+            }
+            if let Some(text) = params.developer_instructions {
+                thread.session.set_client_instructions(Some(text));
             }
             let mut state = lock(&thread.state);
             if let Ok(policy) = ThreadPolicy::from_params(

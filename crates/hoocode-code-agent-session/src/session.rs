@@ -468,6 +468,9 @@ struct State {
     plugin_tools: Vec<ToolDefinition>,
     /// Tools an app-server client registered (`ToolOrigin::Client`), see `set_client_tools`.
     client_tools: Vec<ToolDefinition>,
+    /// Standing instructions an app-server client gave (`developerInstructions`), see
+    /// `set_client_instructions`.
+    client_instructions: Option<String>,
     /// The plugin generation the tools above were built from.
     plugin_generation: Option<u64>,
     /// The MCP servers of the plugins the MCP hub was built from (`None`: the source does not
@@ -1856,6 +1859,27 @@ impl AgentSession {
         Ok(())
     }
 
+    /// Sets the standing instructions an app-server client gives this session
+    /// (`developerInstructions`). They are added to the system prompt, after any appended prompt
+    /// of the session's own. `None` or blank text removes them. Takes effect on the next
+    /// turn.
+    pub fn set_client_instructions(&self, text: Option<String>) {
+        let text = text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        {
+            let mut state = lock(&self.inner.state);
+            if state.client_instructions == text {
+                return;
+            }
+            state.client_instructions = text;
+        }
+        self.set_active_tools_by_name(&self.get_active_tool_names());
+    }
+
+    /// The standing instructions an app-server client gave this session, if any.
+    pub fn client_instructions(&self) -> Option<String> {
+        lock(&self.inner.state).client_instructions.clone()
+    }
+
     /// Takes the hub's tool list when it changed since the last sync. Runs before each prompt
     /// and between the turns of a run, so a tool list change applies from the next turn.
     fn sync_mcp_tools(&self) {
@@ -1957,6 +1981,10 @@ impl AgentSession {
             if let Some(section) = scoped_models_section(&scoped) {
                 append.push(section);
             }
+        }
+        let instructions = lock(&self.inner.state).client_instructions.clone();
+        if let Some(text) = instructions {
+            append.push(text);
         }
         hoocode_code_prompts::build_system_prompt(&BuildSystemPromptOptions {
             custom_prompt: loader.system_prompt(),
