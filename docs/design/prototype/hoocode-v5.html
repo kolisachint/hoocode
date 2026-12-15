@@ -353,7 +353,7 @@ function startTurn(text, opts){
   addBlock({ k:'user', text:text });
   S.work = { t0:Date.now(), tokens:0, failed:0, text:text };
   goLive();
-  if (!tick) tick = setInterval(function(){ if (S.work || S.notice || S.band || S.transient) emit(); }, 1000);
+  if (!tick) tick = setInterval(function(){ if (S.work || S.notice || S.band || S.transient || runningJobs().length) emit(); }, 1000);
 }
 function play(steps){ RUN = { steps:steps, i:0, id:++runSeq, timer:null, wait:false }; nextStep(); }
 function nextStep(){
