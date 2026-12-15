@@ -404,6 +404,9 @@ pub enum ApprovalPolicy {
     /// The workspace's mode decides (hoocode's usual rules).
     #[default]
     OnRequest,
+    /// hoocode's addition: ask the first time the mode would ask, then not again in this thread
+    /// once the person accepts one request. A change to hoocode's own project config still asks.
+    OnFirstRequest,
     /// Never ask: what the mode would ask about runs.
     Never,
 }
@@ -413,6 +416,7 @@ impl ApprovalPolicy {
         match self {
             Self::Untrusted => "untrusted",
             Self::OnRequest => "on-request",
+            Self::OnFirstRequest => "on-first-request",
             Self::Never => "never",
         }
     }
@@ -423,12 +427,13 @@ impl ApprovalPolicy {
         match value.as_str() {
             Some("untrusted") => Ok(Self::Untrusted),
             Some("on-request") => Ok(Self::OnRequest),
+            Some("on-first-request") => Ok(Self::OnFirstRequest),
             Some("never") => Ok(Self::Never),
             Some(other) => Err(format!(
-                "approvalPolicy {other:?} is not supported (use untrusted, on-request or never)"
+                "approvalPolicy {other:?} is not supported (use untrusted, on-request, on-first-request or never)"
             )),
             None => Err(
-                "approvalPolicy must be untrusted, on-request or never (granular is not supported)"
+                "approvalPolicy must be untrusted, on-request, on-first-request or never (granular is not supported)"
                     .into(),
             ),
         }
@@ -695,6 +700,10 @@ mod tests {
         );
         assert!(ApprovalPolicy::parse(&json!({"granular": {}})).is_err());
         assert!(ApprovalPolicy::parse(&json!("on-failure")).is_err());
+        assert_eq!(
+            ApprovalPolicy::parse(&json!("on-first-request")).map(ApprovalPolicy::as_str),
+            Ok("on-first-request")
+        );
         assert_eq!(ApprovalPolicy::default().as_str(), "on-request");
         assert_eq!(
             SandboxMode::parse("workspace-write"),
