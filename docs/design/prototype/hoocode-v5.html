@@ -1130,7 +1130,7 @@ function screen(W, H){
     rpad(r, tw); rcut(r, tw);
     var sb = v.pinned && n > bodyH ? (j + pad0 >= thumbA && j + pad0 < thumbB ? ['┃', 'f-accent'] : ['░', 'f-faint']) : [' ', ''];
     if (x.blk != null) r.s.forEach(function(s){ if (!s[2]) { s[2] = 'blk'; s[3] = String(x.blk); } });
-    r.s.push([sb[0], sb[1] + ' b-base', 'sb', '']);
+    r.s.push([sb[0], sb[1] + (v.pinned && n > bodyH ? ' b-base' : ''), 'sb', '']);
     body.push(r);
   });
   v.vis = { a:start + 1, b:Math.min(n, start + bodyH), n:n, fresh:v.pinned && v.n0 != null && n > v.n0 ? n - v.n0 : 0 };
@@ -1514,7 +1514,7 @@ function grid(){
   W = Math.max(36, W);
   lh = Math.round(FONT * 1.36);
   var vh = window.innerHeight || 900;
-  var H = ph ? Math.max(20, Math.min(30, Math.floor((vh * 0.62) / lh))) : Math.max(22, Math.min(32, Math.floor((vh - 40 - 30 - 250) / lh)));
+  var H = ph ? Math.max(20, Math.min(30, Math.floor((vh * 0.62) / lh))) : Math.max(20, Math.min(32, Math.floor((vh - 40 - 30 - 300) / lh)));
   GRID = { W:W, H:H };
   return GRID;
 }
