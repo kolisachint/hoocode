@@ -1,0 +1,1763 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hoocode · live TUI prototype (v1.0.14)</title>
+<meta name="claude:search" content="A live, clickable prototype of the hoocode terminal coding agent. You type into a simulated terminal or tap prompt chips under it to play scenarios with tool calls, permission dialogs, settings panes and a status line. It looks like a dark or light terminal window with a pink prototype toolbar, and works on desktop and phone.">
+<style>
+:root{
+  --bg:#ffffff;--panel:#f7f7f8;--surface:#f2f2f5;--hover:#ececf0;--border:#e4e4e9;
+  --text:#18181b;--muted:#6b6b76;--faint:#a0a0aa;--accent:#00625c;
+  --pk:#db2777;--pk-soft:#fdf2f8;--pk-bg:#ffffff;--pk-text:#1f1f23;--pk-muted:#6b6b76;--pk-line:#e5e5ea;
+  --page:#ebebef;--pop:0 16px 48px rgba(0,0,0,.18);--win:0 12px 40px rgba(0,0,0,.18);
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",system-ui,Roboto,sans-serif;
+  --mono:"SF Mono",ui-monospace,Menlo,Consolas,"DejaVu Sans Mono","Liberation Mono",monospace;
+}
+html[data-theme="dark"]{
+  --bg:#151517;--panel:#1b1b1e;--surface:#232327;--hover:#29292e;--border:#2f2f35;
+  --text:#ececef;--muted:#9c9ca7;--faint:#66666f;--accent:#5cc8bb;
+  --pk:#f472b6;--pk-soft:#3b0a24;--pk-bg:#1c1c20;--pk-text:#ededf0;--pk-muted:#a0a0ab;--pk-line:#34343c;
+  --page:#0c0c0e;--pop:0 16px 48px rgba(0,0,0,.6);--win:0 12px 40px rgba(0,0,0,.55);
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--page);color:var(--text);font:13px/1.45 var(--sans);-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
+input{font:inherit;color:inherit}
+[hidden]{display:none!important}
+code{font-family:var(--mono);font-size:.92em;background:var(--surface);padding:1px 4px;border-radius:4px}
+
+/* prototype bar (hoomate v2 format) */
+.pbar{position:fixed;inset:0 0 auto 0;height:40px;display:flex;align-items:center;gap:6px;padding:0 10px;background:var(--pk-bg);border-bottom:2px solid var(--pk);color:var(--pk-text);z-index:50;white-space:nowrap;overflow-x:auto}
+.pbar .brand{font-weight:600;margin-right:6px}.pbar .brand b{color:var(--pk)}
+.pbar .sep{width:1px;height:20px;background:var(--pk-line);margin:0 4px;flex:none}
+.pseg{display:inline-flex;border:1px solid var(--pk-line);border-radius:7px;overflow:hidden;flex:none}
+.pseg button{padding:4px 9px;font-size:12px;color:var(--pk-muted)}
+.pseg button[aria-pressed="true"]{background:var(--pk-soft);color:var(--pk);font-weight:600}
+.pbtn{padding:4px 9px;border:1px solid var(--pk-line);border-radius:7px;font-size:12px;color:var(--pk-text);flex:none}
+.pbtn[aria-pressed="true"]{background:var(--pk-soft);color:var(--pk);border-color:var(--pk)}
+.pbar .hint{color:var(--pk-muted);font-size:11.5px;margin-left:auto;padding-left:8px}
+.stage{position:fixed;top:40px;left:0;right:0;bottom:0;display:flex}
+body.notes-open .stage{right:440px}
+body.labels [data-pin]{position:relative;outline:1.5px dashed var(--pk);outline-offset:2px}
+body.labels [data-pin]::after{content:attr(data-pin);position:absolute;top:-8px;right:-6px;background:var(--pk);color:#fff;font:700 10px/1 var(--sans);padding:3px 5px;border-radius:8px;z-index:8;pointer-events:none}
+.pin-pop{position:fixed;z-index:60;width:300px;background:var(--pk-bg);color:var(--pk-text);border:1px solid var(--pk);border-radius:10px;box-shadow:var(--pop);padding:10px 12px;font-size:12.5px}
+.pin-pop h4{margin:0 0 4px;font-size:13px}
+.pin-pop .ref{color:var(--pk-muted);font-size:11.5px;margin-top:6px;font-family:var(--mono);word-break:break-all}
+.notes{position:fixed;top:40px;right:0;bottom:0;width:440px;background:var(--pk-bg);color:var(--pk-text);border-left:2px solid var(--pk);z-index:45;display:flex;flex-direction:column}
+.notes-h{display:flex;align-items:center;gap:6px;padding:10px 12px;border-bottom:1px solid var(--pk-line)}
+.notes-h b{flex:1}
+.notes-tabs{display:flex;flex-wrap:wrap;gap:4px;padding:8px 12px;border-bottom:1px solid var(--pk-line);max-height:120px;overflow:auto}
+.notes-tabs button{padding:3px 8px;border-radius:6px;font-size:11.5px;color:var(--pk-muted);border:1px solid var(--pk-line)}
+.notes-tabs button[aria-pressed="true"]{color:var(--pk);border-color:var(--pk);background:var(--pk-soft);font-weight:600}
+.notes-b{flex:1;overflow:auto;padding:14px 16px 30px}
+.md{font-size:13px;line-height:1.55}
+.md h3{font-size:15px;margin:0 0 8px}
+.md table{border-collapse:collapse;font-size:12px;margin:8px 0}
+.md td,.md th{border:1px solid var(--pk-line);padding:4px 6px;text-align:left;vertical-align:top}
+.md ul,.md ol{padding-left:20px;margin:6px 0}.md li{margin:3px 0}
+.md p{margin:6px 0}
+.errbox{position:fixed;left:10px;right:10px;bottom:10px;z-index:99;background:#b91c1c;color:#fff;padding:10px 12px;border-radius:8px;font:12px/1.5 var(--mono);white-space:pre-wrap;display:none}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--pk);color:#fff;padding:7px 14px;border-radius:8px;font-size:12.5px;z-index:70;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.on{opacity:1}
+
+
+.md{font-size:13px;line-height:1.55}
+.md h3{font-size:15px;margin:0 0 8px}
+.md table{border-collapse:collapse;font-size:12px;margin:8px 0}
+.md td,.md th{border:1px solid var(--pk-line);padding:4px 6px;text-align:left;vertical-align:top}
+.md ul,.md ol{padding-left:20px;margin:6px 0}.md li{margin:3px 0}
+.md p{margin:6px 0}
+
+.md{color:var(--pk-text)}
+.md code{background:var(--pk-soft)}
+.md td,.md th{border:1px solid var(--pk-line);padding:4px 8px;text-align:left;vertical-align:top}
+.md h4{margin:14px 0 4px;font-size:13px}
+.md pre{background:var(--pk-soft);padding:8px 10px;border-radius:6px;overflow:auto;font:11.5px/1.45 var(--mono)}
+/* ---------- stage ---------- */
+.stage{position:fixed;top:40px;left:0;right:0;bottom:0;overflow:auto;display:flex;flex-direction:column;align-items:center;padding:12px 16px 18px;gap:12px}
+body.notes-open .stage{right:440px}
+.flabel{font-size:12px;color:var(--muted);margin:0;text-align:center}
+.flabel b{color:var(--text);font-weight:650}
+/* ---------- the terminal ---------- */
+.term{flex:none;border-radius:11px;overflow:hidden;box-shadow:var(--win);border:1px solid rgba(127,127,127,.25);position:relative;max-width:100%}
+.term .tbar{height:30px;display:flex;align-items:center;justify-content:center;position:relative;font:12px var(--sans);color:#8e8e98;background:#2a2a30;border-bottom:1px solid rgba(0,0,0,.35)}
+html[data-theme="light"] .term .tbar{background:#e9e9ee;color:#6a6a75;border-bottom-color:rgba(0,0,0,.1)}
+.term .tl3{position:absolute;left:12px;top:9px;display:flex;gap:7px}
+.term .tl3 i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.term .tl3 i:nth-child(2){background:#febc2e}.term .tl3 i:nth-child(3){background:#28c840}
+.scr{position:relative;background:var(--t-base);color:var(--t-text);font-family:"SF Mono","JetBrains Mono","Cascadia Mono","DejaVu Sans Mono",Menlo,Consolas,"Liberation Mono",monospace;font-variant-ligatures:none;padding:6px 6px 6px;cursor:text;-webkit-user-select:none;user-select:none;touch-action:pan-y;outline:none}
+.scr .tr{white-space:pre;height:var(--lh);line-height:var(--lh);overflow:hidden}
+.scr span{white-space:pre}
+.scr .g{display:inline-block;width:1ch;text-align:center;font-style:normal;overflow:visible;vertical-align:top;font-family:"SF Mono","DejaVu Sans Mono",Menlo,"Segoe UI Symbol",monospace}
+.scr [data-a]{cursor:pointer}
+.scr [data-a="blk"]:hover,.scr [data-a="menu"]:hover,.scr [data-a="pick"]:hover,.scr [data-a="perm"]:hover,.scr [data-a="qopt"]:hover,.scr [data-a="lead"]:hover{text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--t-dim) 60%,transparent);text-underline-offset:2px}
+.f-text{color:var(--t-text)}.f-dim{color:var(--t-dim)}.f-accent{color:var(--t-accent)}.f-ok{color:var(--t-success)}.f-err{color:var(--t-error)}.f-warn{color:var(--t-warning)}
+.f-tt{color:var(--t-toolTitle)}.f-ext{color:var(--t-toolExternal)}.f-think{color:var(--t-thinkingText)}.f-code{color:var(--t-mdCode)}.f-bul{color:var(--t-mdListBullet)}.f-bash{color:var(--t-bashMode)}
+.f-dadd{color:var(--t-toolDiffAdded)}.f-ddel{color:var(--t-toolDiffRemoved)}.f-dctx{color:var(--t-toolDiffContext)}.f-faint{color:var(--t-faint);opacity:.55}
+.f-b{font-weight:700}.f-i{font-style:italic}
+.f-chip{color:var(--t-chipFg)}
+.b-base{background:var(--t-base)}.b-pane{background:var(--t-pane)}.b-sel{background:var(--t-paneSel)}.b-input{background:var(--t-paneInput)}.b-detail{background:var(--t-paneDetail)}.b-surface{background:var(--t-surface)}
+.b-chip{background:var(--t-chip)}.b-chipw{background:var(--t-chipWarn);color:#14141c}.b-hit{background:color-mix(in srgb,var(--t-warning) 28%,var(--t-base))}
+.f-pulse{animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.45}}
+.cur{background:var(--t-text);color:var(--t-base);animation:blink 1.06s steps(1) infinite}
+.scr:not(.foc) .cur{background:transparent;outline:1px solid var(--t-dim);outline-offset:-1px;color:var(--t-text);animation:none}
+@keyframes blink{50%{background:transparent;color:var(--t-text)}}
+#kin{position:absolute;left:8px;bottom:var(--lh);width:60%;height:var(--lh);opacity:0;border:0;padding:0;margin:0;resize:none;font-size:16px;pointer-events:none;background:transparent;color:transparent;caret-color:transparent;z-index:-1}
+.tapme{position:absolute;right:10px;bottom:calc(var(--lh) * 2 + 10px);font:600 11px var(--sans);background:var(--pk);color:#fff;padding:4px 8px;border-radius:999px;pointer-events:none;opacity:.92}
+.scr.foc + .tapme,.scr.foc ~ .tapme{display:none}
+/* ---------- pink controls ---------- */
+.ctrl{width:100%;max-width:1180px;flex:none;border:1.5px dashed var(--pk);border-radius:12px;background:var(--pk-bg);color:var(--pk-text);padding:10px 12px;display:flex;flex-direction:column;gap:9px}
+.crow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center}
+.crow .lab{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--pk-muted);font-weight:650;margin-right:2px;flex:none}
+.pchip{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:999px;background:var(--pk);color:#fff;font-weight:600;font-size:13px;line-height:1.2}
+.pchip::before{content:"▸";font-size:10px;opacity:.85}
+.pchip:disabled{opacity:.45;cursor:default}
+.cchip{padding:4px 9px;border-radius:7px;border:1px solid var(--pk-line);font:600 12px var(--mono);color:var(--pk-text);background:var(--pk-soft)}
+.kc{display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:30px;padding:0 8px;border-radius:7px;background:rgba(255,255,255,.95);color:#111;border:1px solid rgba(0,0,0,.25);border-bottom-width:3px;font:600 12px var(--mono);-webkit-user-select:none;user-select:none;touch-action:manipulation}
+html[data-theme="dark"] .kc{background:#2b2b31;color:#eee;border-color:#4a4a52}
+.kc[aria-pressed="true"]{background:var(--pk);color:#fff;border-color:var(--pk)}
+.kc.wide{min-width:54px}
+.chip{padding:4px 10px;border-radius:999px;border:1px solid var(--pk-line);font-size:12px;color:var(--pk-text);background:transparent}
+.chip[aria-pressed="true"]{border-color:var(--pk);color:var(--pk);background:var(--pk-soft);font-weight:600}
+.cstat{font-size:12.5px;color:var(--pk-muted);text-align:center;min-height:18px}
+.cstat b{color:var(--pk-text)}
+.cstat code{background:var(--pk-soft);color:var(--pk-text)}
+.pbar{scrollbar-width:none}.pbar::-webkit-scrollbar{display:none}
+@media (max-width:1380px){.pbar .hint{display:none}}
+/* phone */
+body.phone .stage{padding:8px 6px 14px;gap:8px}
+body.phone .term{border-radius:10px;width:100%}
+body.phone .ctrl{padding:8px 8px 10px;gap:8px}
+body.phone .crow{justify-content:flex-start}
+body.phone .crow.keys{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px;justify-content:flex-start}
+body.phone .crow.keys::-webkit-scrollbar{display:none}
+body.phone .crow.keys .kc{flex:none}
+body.phone .crow .lab{width:100%}
+body.phone .pchip{font-size:12.5px;padding:7px 10px}
+body.phone .flabel{font-size:11.5px}
+/* try panel */
+.trypan{position:fixed;top:48px;right:12px;width:min(340px,calc(100vw - 24px));max-height:calc(100vh - 60px);overflow:auto;background:var(--pk-bg);color:var(--pk-text);border:1.5px solid var(--pk);border-radius:12px;box-shadow:var(--pop);z-index:55;padding:10px 12px 12px}
+body.notes-open .trypan{right:452px}
+.trypan h4{margin:0 0 6px;font-size:13.5px;display:flex;align-items:center;gap:8px}
+.trypan h4 span{flex:1}
+.trypan ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+.trypan li{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;line-height:1.45}
+.trypan li i{flex:none;width:18px;height:18px;border-radius:50%;border:1.5px solid var(--pk-line);display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:11px;margin-top:1px}
+.trypan li.done{color:var(--pk-muted)}
+.trypan li.done i{background:var(--pk);border-color:var(--pk);color:#fff}
+.trypan .tp{font-size:11.5px;color:var(--pk-muted);margin-top:8px}
+.trypan code{background:var(--pk-soft)}
+/* labels */
+body.labels .scr .tr[data-pin]{position:relative;outline:1.5px dashed var(--pk);outline-offset:-1px;overflow:visible}
+body.labels .scr .tr[data-pin]::after{top:2px;right:4px}
+@media (max-width:760px){
+  .notes{width:100%}
+  body.notes-open .stage{right:0}
+  body.notes-open .trypan{right:12px}
+  .pbar .brand span{display:none}
+}
+.scr[data-tt="dark"]{--t-accent:#5cc8bb;--t-success:#b5bd68;--t-error:#dc9494;--t-warning:#f0c674;--t-muted:#a7a7a7;--t-dim:#a7a7a7;--t-text:#e5e5e7;--t-thinkingText:#a7a7a7;--t-surface:#393949;--t-pane:#303043;--t-paneSel:#2c3f47;--t-paneInput:#393949;--t-paneDetail:#363854;--t-chip:#5cc8bb;--t-chipWarn:#f0c674;--t-chipFg:#14141c;--t-toolTitle:#e5e5e7;--t-toolExternal:#e394d8;--t-toolOutput:#a7a7a7;--t-mdHeading:#f0c674;--t-mdLink:#8dabc4;--t-mdCode:#5cc8bb;--t-mdCodeBlock:#b5bd68;--t-mdListBullet:#5cc8bb;--t-mdQuote:#a7a7a7;--t-toolDiffAdded:#b5bd68;--t-toolDiffRemoved:#dc9494;--t-toolDiffContext:#a7a7a7;--t-bashMode:#b5bd68;--t-syntaxComment:#89b275;--t-syntaxKeyword:#72addd;--t-syntaxFunction:#DCDCAA;--t-syntaxString:#d29a83;--t-syntaxType:#4EC9B0;--t-syntaxNumber:#9fd45f;--t-faint:#a7a7a7;--t-base:#14141c}
+.scr[data-tt="light"]{--t-accent:#00625c;--t-success:#0a6625;--t-error:#b0101d;--t-warning:#785000;--t-muted:#555763;--t-dim:#555763;--t-text:#2b2f36;--t-thinkingText:#555763;--t-surface:#cfd1df;--t-pane:#dfdfea;--t-paneSel:#b6d5d5;--t-paneInput:#cfd1df;--t-paneDetail:#cdd2e6;--t-chip:#00625c;--t-chipWarn:#f0c674;--t-chipFg:#f8f8fb;--t-toolTitle:#2b2f36;--t-toolExternal:#9c1f7a;--t-toolOutput:#555763;--t-mdHeading:#785000;--t-mdLink:#0a4fbd;--t-mdCode:#00625c;--t-mdCodeBlock:#2b2f36;--t-mdListBullet:#00625c;--t-mdQuote:#555763;--t-toolDiffAdded:#0a6625;--t-toolDiffRemoved:#b0101d;--t-toolDiffContext:#555763;--t-bashMode:#0a6625;--t-syntaxComment:#285f23;--t-syntaxKeyword:#0a4fbd;--t-syntaxFunction:#874800;--t-syntaxString:#a31515;--t-syntaxType:#006076;--t-syntaxNumber:#04644e;--t-faint:#555763;--t-base:#f8f8fb}
+.scr[data-tt="dusk"]{--t-accent:#f5b26b;--t-success:#8fd694;--t-error:#ff8a8a;--t-warning:#ffd166;--t-muted:#b9b2d4;--t-dim:#a59fc4;--t-text:#ece8f7;--t-thinkingText:#b9b2d4;--t-surface:#22203a;--t-pane:#1a1930;--t-paneSel:#34305a;--t-paneInput:#26243f;--t-paneDetail:#2a2748;--t-chip:#f5b26b;--t-chipWarn:#ffd166;--t-chipFg:#15142a;--t-toolTitle:#ece8f7;--t-toolExternal:#ff9be0;--t-toolOutput:#b9b2d4;--t-mdHeading:#ffd166;--t-mdLink:#9fb8ff;--t-mdCode:#f5b26b;--t-mdCodeBlock:#a8e6b0;--t-mdListBullet:#f5b26b;--t-mdQuote:#b9b2d4;--t-toolDiffAdded:#8fd694;--t-toolDiffRemoved:#ff8a8a;--t-toolDiffContext:#b9b2d4;--t-bashMode:#8fd694;--t-syntaxComment:#aaa5d6;--t-syntaxKeyword:#7fd1ff;--t-syntaxFunction:#ffd166;--t-syntaxString:#b5f5a0;--t-syntaxType:#7fe3d2;--t-syntaxNumber:#ffb07a;--t-faint:#a59fc4;--t-base:#15142a}
+.scr[data-tt="high-contrast"]{--t-accent:#00ffff;--t-success:#4dff7a;--t-error:#ffa0a0;--t-warning:#ffe600;--t-muted:#d0d0d0;--t-dim:#b8b8b8;--t-text:#ffffff;--t-thinkingText:#d0d0d0;--t-surface:#141414;--t-pane:#000000;--t-paneSel:#262626;--t-paneInput:#0c0c0c;--t-paneDetail:#101010;--t-chip:#00ffff;--t-chipWarn:#ffe600;--t-chipFg:#000000;--t-toolTitle:#ffffff;--t-toolExternal:#ff8ad8;--t-toolOutput:#d0d0d0;--t-mdHeading:#ffe600;--t-mdLink:#8dbcff;--t-mdCode:#00ffff;--t-mdCodeBlock:#4dff7a;--t-mdListBullet:#00ffff;--t-mdQuote:#d0d0d0;--t-toolDiffAdded:#4dff7a;--t-toolDiffRemoved:#ffa0a0;--t-toolDiffContext:#d0d0d0;--t-bashMode:#4dff7a;--t-syntaxComment:#a6e88a;--t-syntaxKeyword:#7fb4ff;--t-syntaxFunction:#ffe066;--t-syntaxString:#ffb070;--t-syntaxType:#5fffd7;--t-syntaxNumber:#d7a8ff;--t-faint:#b8b8b8;--t-base:#000000}
+.scr[data-tt="paper"]{--t-accent:#9a3d12;--t-success:#2e6b2a;--t-error:#a4262b;--t-warning:#6e4800;--t-muted:#4f4a40;--t-dim:#5d574b;--t-text:#2a2620;--t-thinkingText:#4f4a40;--t-surface:#e9e3d2;--t-pane:#f1ecde;--t-paneSel:#c9dce4;--t-paneInput:#e6e0cf;--t-paneDetail:#e3ddcc;--t-chip:#9a3d12;--t-chipWarn:#f3d27a;--t-chipFg:#fbf8ef;--t-toolTitle:#2a2620;--t-toolExternal:#9a2a78;--t-toolOutput:#4f4a40;--t-mdHeading:#6e4800;--t-mdLink:#2f4b8f;--t-mdCode:#9a3d12;--t-mdCodeBlock:#2a2620;--t-mdListBullet:#9a3d12;--t-mdQuote:#4f4a40;--t-toolDiffAdded:#2e6b2a;--t-toolDiffRemoved:#a4262b;--t-toolDiffContext:#4f4a40;--t-bashMode:#2e6b2a;--t-syntaxComment:#3f5e10;--t-syntaxKeyword:#1f4fa3;--t-syntaxFunction:#8c4a00;--t-syntaxString:#9b2a6b;--t-syntaxType:#156b4a;--t-syntaxNumber:#5b3ea8;--t-faint:#4f4a40;--t-base:#f7f4ea}
+</style>
+</head>
+<body>
+<div class="pbar" id="pbar">
+  <span class="brand"><b>hoocode</b><span> live TUI prototype · v1.0.14</span></span>
+  <span class="pseg" id="pLayout" data-pin="L1"><button data-v="auto">Auto</button><button data-v="desktop">Desktop</button><button data-v="phone">Phone</button></span>
+  <span class="sep"></span>
+  <span class="pseg" id="pTheme" data-pin="T1"><button data-v="System">System</button><button data-v="Light">Light</button><button data-v="Dark">Dark</button></span>
+  <span class="sep"></span>
+  <button class="pbtn" id="pTry" aria-pressed="false" data-pin="TY" title="A short list of things to try">What to try</button>
+  <button class="pbtn" id="pLabels" aria-pressed="false" title="Numbered points; click one to see its source">Labels</button>
+  <button class="pbtn" id="pNotes" aria-pressed="false" title="Written spec for agents: screen, rows, dialogs, keys, tokens">Spec</button>
+  <button class="pbtn" id="pReset">Reset</button>
+  <span class="hint">One terminal, one live session. Click it and type, or run a prompt from the pink panel. Pink is prototype only.</span>
+</div>
+<div class="stage" id="stage">
+  <p class="flabel" id="flabel"></p>
+  <div class="term" id="term" data-pin="T0">
+    <div class="tbar"><span class="tl3"><i></i><i></i><i></i></span><span id="ttitle">hoocode — ~/work/wrap</span></div>
+    <div class="scr" id="scr" tabindex="-1"></div>
+    <textarea id="kin" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="send" aria-label="Type into hoocode"></textarea>
+    <span class="tapme" id="tapme">tap to type</span>
+  </div>
+  <div class="ctrl" id="ctrl"></div>
+</div>
+<div class="trypan" id="trypan" hidden></div>
+<aside class="notes" id="notes" hidden><div class="notes-h"><b>hoocode TUI spec</b><button class="pbtn" id="nCopyMd">Copy as Markdown</button><button class="pbtn" id="nClose">✕</button></div><div class="notes-tabs" id="notesTabs"></div><div class="notes-b" id="notesB"></div></aside>
+<div class="errbox" id="errbox"></div>
+<div class="toast" id="toast"></div>
+<script>
+window.addEventListener('error', function(e){ var b = document.getElementById('errbox'); b.style.display = 'block'; b.textContent = 'Prototype error: ' + e.message + (e.lineno ? ' (line ' + e.lineno + ')' : ''); });
+(function(){
+'use strict';
+var POINTS = {"L1":["Layout","Auto shows the desktop terminal, or the phone layout under 700 px wide. Desktop and Phone force one. The phone layout uses a narrower terminal (about 46 to 64 columns) and a scrolling key row. hoocode itself is a terminal app; the phone view is for viewing and trying it.","prototype only"],"T1":["Page theme","System follows your device. Light and Dark set it. The terminal follows it while the TUI theme is auto (Settings › Interface › Theme). A named TUI theme (dark, light, dusk, high-contrast, paper) wins.","crates/hoocode-tui/src/theme; themes.json"],"TY":["What to try","A short checklist. Items tick when you do them in the terminal.","prototype only"],"T0":["Terminal","One TUI surface. The grid is real columns and rows: the window title shows the size. Click or tap it to type. The keys, menus, panes and dialogs follow the hoocode goldens.","docs/design/tui.md; docs/maps/ui.md"],"H1":["Start header","First row: hoocode and the version in bold, then the working folder, skill count and agent count, dim. After the first turn it becomes one blank row.","docs/design/tui.md (start header)"],"AT":["Attach view","Read-only log of one subagent run. Header: type, description, state, esc back. Footer: READ-ONLY, this agent's own log. Escape goes back to the session.","docs/design/tui.md (attach); /agents; ctrl+x n"],"TR":["Tool row","One row per tool call: mark (● ok, ◉ running, ⊗ failed), tool name, target, facts on the right, ▸ when it opens. Click it or press enter on focus to open. Body shows a 5-line peek, then … N more lines.","docs/design/tui.md (transcript rows)"],"TP":["Task panel","Pane-coloured strip over the prompt: plan, agents, shell, mcp counts and the hint ctrl+x l next tab · ctrl+x g hide. ctrl+x g shows or hides it. Focused (/tasks), it takes ↑↓ and ←→.","docs/design/tui.md (task panel)"],"M1":["Completion menu","Opens for / commands, @ files and model names. ↑↓ move, tab completes, enter runs, esc closes. Matches rank by prefix, then by subsequence.","crates/hoocode-tui (completion); SLASH list from the command registry"],"LD":["Leader popup","ctrl+x starts the leader. After 400 ms a which-key grid shows the next keys. It times out after 1500 ms. The pink ctrl+x key keeps it open until you press a key (prototype).","keybindings: leader ctrl+x, timeout 1500 ms"],"RT":["Transient rows","Retry rows while the model is overloaded, and other short-lived lines above the prompt.","docs/design/tui.md (transient rows)"],"Q1":["Queued messages","Messages you send while the agent works wait here: ○ text · sends after this step. ctrl+x d takes the last one back.","docs/design/tui.md (queued rows)"],"D1":["Dialog or pane","Permission asks, questions, quit, and the panes (model, settings, thinking, theme, sessions, agents, hotkeys) take the prompt row and the rows above it. Chip title, list, detail on the right at 100 columns and wider, filter row, hint row.","docs/design/tui.md (dialogs, panes)"],"P1":["Prompt","The › prompt on the surface colour. / opens commands, @ opens files, ! runs a shell command. enter sends; while the agent works it steers. shift+enter adds a line.","docs/design/tui.md (prompt)"],"S1":["Status line","Left: one state, in priority order: search, scrolled, working, notice, not signed in, then the last turn. Right: mode, session, model and effort, context %, cost. Narrow terminals drop cost, then session name, then the word context, then effort.","docs/design/tui.md (status line)"],"PR":["Prompts","Prototype only. Each chip types a prompt into the terminal and sends it. The mock model then plays a scenario: tool calls, permission asks, questions, subagents, background jobs, web tools, failures.","prototype only"],"CM":["Commands","Prototype only. Types a slash command, @ or a shell command into the prompt.","prototype only"],"KB":["Keys","Prototype only. Keys a phone keyboard has not got. On a desktop the real keys work too.","prototype only"],"SI":["Situations","Prototype only. Not signed in, context almost full (the next prompt compacts first), and model overloaded (529, retries, then gives up).","prototype only"],"WD":["Width","Prototype only. Auto fits the window. Fixed widths show the narrow-terminal rules: what the status line and tool rows drop.","prototype only"]};
+var SPEC_MD = "### About\nLive prototype of the **hoocode TUI v1.0.14** (commit `190c1c8`). It has two readers.\n\n**For you:** one terminal. Click it and type, or run a prompt from the pink panel under it. Everything in the terminal reacts: menus, dialogs, panes, keys, the task panel and the status line.\n\n**For agents:** Labels shows numbered points with their source files. These tabs hold the spec: screen layout, rows, dialogs, keys, tokens, gaps. Copy as Markdown copies all of it.\n\n**Layout:** Auto shows the desktop layout, or the phone layout under 700 px. hoocode runs in a terminal; the phone layout is for viewing and trying it, with a pink key row for the keys a phone keyboard lacks.\n\n**As-is:** the screen follows the TUI goldens and design docs. There are no Ideas in this version. The model, tools, files and sessions are mock data. Nothing is saved and nothing leaves the page.\n\n### Screen\nRows from top to bottom. Each one is absent when empty.\n\n1. **Start header:** ` hoocode v1.0.14` bold, then ` ~/work/wrap · 12 skills · 4 agents` dim. One blank row after the first turn.\n2. **Attach header** (attach view only): `› <type> · <description> · <state> · esc back`.\n3. **Body:** the transcript. The last column is the scrollbar: `░` track, `┃` thumb, shown when the view is scrolled up (pinned).\n4. **Task panel:** pane background. Strip: `plan 1/3 · agents 1/1 · mcp 1/1   ctrl+x l next tab · ctrl+x g hide`.\n5. **Notices:** at most 3.\n6. **Completion menu:** pmenu style.\n7. **Transient rows:** leader which-key grid, retry rows.\n8. **Queued rows:** `○ text · sends after this step`.\n9. **Prompt:** ` › ` on the surface colour. A dialog takes this row.\n10. **Status line.**\n\n#### Status line\nLeft, first match wins: search, scrolled, working `◉ working · 4s · esc stop`, notice, `⊗ not signed in  /login`, last turn `● done · 11s · 23k tokens · 1 failed call`.\n\nRight: `[mode ·] session · model effort · 42% context · $1.23`. When narrow, drop in this order: cost, session name, the word context, effort.\n\n### Transcript rows\n| Row | Form |\n|---|---|\n| User | `› text` on the surface colour |\n| Thinking | dim italic, hidden with ctrl+x b |\n| Reply | markdown: headings, lists, code, links |\n| Tool | `● Read src/wrap.rs  42 lines ▸` |\n| Edit | facts `+2 −2`, a 5-line diff peek, then `… N more lines` |\n| Failed | `⊗ Shell cargo test  exit 101 · 12 lines ▸` |\n| Denied | `⊗ Shell touch notes.txt  Denied by permission gate · 1 line ▸` |\n| Agent | `● Agent explore · Trace escaped quotes  2 calls · 1 failed ▸`, children at indent 3 |\n| External | MCP and web tools in the external colour, labelled `mcp:github`, `webtools` |\n| Bang | `! git status` and its output |\n| Compact | a rule with the summary size |\n| Turn end | `● done · 11s · 23k tokens` or `⊗ failed` |\n\nMarks: `●` done, `◉` running, `⊗` failed. Red is only for `⊗` and `exit N`.\n\n### Dialogs and panes\n- **Permission:** `Allow Edit?` or `Allow Shell?`, with 1 yes, 2 yes always (for this command this session), 3 no. `e` edits. Typing a reason and enter says no with that reason.\n- **Question:** chip `where should retry logic live?   1 of 2`, a detail line, numbered options, `▏ or type your own answer`, hint `1–2 pick · tab next question · esc skip`.\n- **Quit:** enter quits. With a job running: k stops it and quits, l leaves it running.\n- **Model** `/model`: list with provider, context and price; detail on the right at 100 columns and wider.\n- **Scoped models** `/scoped-models`: space toggles which models ctrl+x m cycles.\n- **Settings** `/settings` or ctrl+x s: groups on the left, detail on the right, filter row, hint `↑↓ move · space toggle · enter open · esc close`. Interface holds Theme.\n- **Thinking level:** `Thinking level  /settings  6 levels`, `● medium  in use`.\n- **Theme:** auto, dark, light, dusk, high-contrast, paper. ↑↓ previews, enter keeps.\n- **Sessions** `/resume` or ctrl+x h, **Fork** `/fork`, **Agents** `/agents`, **Hotkeys** `/hotkeys`, **Login** and **Logout**.\n\nPanes: ↑↓ or j k move, typing or `/` filters, enter opens or sets, esc goes back, q closes when the filter is empty.\n\n### Keys\n| Key | Does |\n|---|---|\n| enter | Send; steer while the agent works |\n| shift+enter | New line |\n| esc | Stop the turn, close a popup, go live |\n| tab, shift+tab | Complete; cycle mode (ask, plan, build, debug) |\n| ctrl+c | Clear the prompt; stop when empty |\n| ctrl+d | Quit when the prompt is empty |\n| ctrl+r | Search prompt history |\n| PgUp, PgDn, wheel | Scroll the transcript (pins the view) |\n| { } | Focus the previous or next block |\n| ctrl+x | Leader: m model, M back, t thinking, s settings, g task panel, l tab, n attach, h resume, u newest tool, o open all, / search, b thinking blocks, c copy, f queue, d take back, a mode back, ? keys |\n\nNot simulated: ctrl+x e (editor), r (voice), w (folder), y (yank), z (redo), and the plain and alt key layers.\n\n### Prompts\nEach pink chip types its prompt and sends it. Keyword matching also works when you type your own words.\n\n| Chip | Plays |\n|---|---|\n| Explain how wrap_text works | Read, then a markdown reply |\n| Fix the failing wrap test | Plan, failing test (exit 101), Read, Edit behind `Allow Edit?`, passing test |\n| Create notes.txt | `Allow Shell?`, with \"always for touch this session\" |\n| Add retry logic to the client | Two questions for you |\n| Research how sessions are saved | Subagent with child calls; agents tab; ctrl+x n attaches |\n| Run the benchmarks in the background | Background job (about 40 s); quit asks about it |\n| Find the textwrap docs | Web search, web fetch, an MCP GitHub call |\n| Deploy to production | Shell fails with exit 1; the turn fails |\n\nOther text gets a short generic reply. `!cmd` runs a mock shell command.\n\n### Themes and tokens\nThe terminal uses the TUI theme tokens from `themes.json`: accent, success, error, warning, text, dim, surface, pane, paneSel, paneInput, paneDetail, chip, chipWarn, chipFg, toolTitle, toolExternal, diff colours, markdown colours and base.\n\nThe TUI theme `auto` follows the page theme (System, Light, Dark). Settings › Interface › Theme picks a fixed theme.\n\n### Controls\nUnder the terminal, all pink and prototype only:\n- **Prompts:** run a scenario.\n- **Commands:** type a command.\n- **Keys:** esc, tab, shift+tab, arrows, enter, ctrl+x, ctrl+c, ctrl+r, ctrl+d, PgUp, PgDn, { }.\n- **Situations:** not signed in, context almost full, model overloaded.\n- **Width:** Auto, or 120 to 40 columns, to see the narrow rules.\n\n### Sources\n- `docs/design/tui.md`: rows, marks, status line, dialogs.\n- `docs/maps/ui.md`: the screen map.\n- TUI goldens (snapshot tests) for the exact row text.\n- `themes.json`: theme tokens.\n- Command registry: the slash commands. `models.json` in `crates/hoocode-ai-models/data`: models and prices.\n- Keybindings: the ctrl layer and the leader.\n\n### As-is gaps\nWhere the prototype differs from hoocode:\n- The pink ctrl+x key keeps the leader open until you press a key. The real leader times out after 1500 ms.\n- Steer messages are delivered at the end of the turn.\n- The ctrl+r history search line is approximate.\n- `/tree`, `/plugin`, `/loop`, `/goal`, `/grill`, `/cd`, `/update` and some others say \"not simulated\".\n- No real clipboard, editor, voice or file system.\n\n### Iterate\nTo change this prototype, edit the HTML. The screen is built in JavaScript from rows of segments (text, colour class, action). The engine, the screen drawing, the keys and the page shell are separate blocks in the one script.\n\nTo check a change: open the page, run each prompt chip, try Desktop and Phone, and try widths 120 and 40.\n";
+var THEMES = {"dark":{"accent":"#5cc8bb","success":"#b5bd68","error":"#dc9494","warning":"#f0c674","muted":"#a7a7a7","dim":"#a7a7a7","text":"#e5e5e7","thinkingText":"#a7a7a7","surface":"#393949","pane":"#303043","paneSel":"#2c3f47","paneInput":"#393949","paneDetail":"#363854","chip":"#5cc8bb","chipWarn":"#f0c674","chipFg":"#14141c","toolTitle":"#e5e5e7","toolExternal":"#e394d8","toolOutput":"#a7a7a7","mdHeading":"#f0c674","mdLink":"#8dabc4","mdCode":"#5cc8bb","mdCodeBlock":"#b5bd68","mdListBullet":"#5cc8bb","mdQuote":"#a7a7a7","toolDiffAdded":"#b5bd68","toolDiffRemoved":"#dc9494","toolDiffContext":"#a7a7a7","bashMode":"#b5bd68","syntaxComment":"#89b275","syntaxKeyword":"#72addd","syntaxFunction":"#DCDCAA","syntaxString":"#d29a83","syntaxType":"#4EC9B0","syntaxNumber":"#9fd45f","faint":"#a7a7a7","base":"#14141c","desc":"Default dark theme"},"light":{"accent":"#00625c","success":"#0a6625","error":"#b0101d","warning":"#785000","muted":"#555763","dim":"#555763","text":"#2b2f36","thinkingText":"#555763","surface":"#cfd1df","pane":"#dfdfea","paneSel":"#b6d5d5","paneInput":"#cfd1df","paneDetail":"#cdd2e6","chip":"#00625c","chipWarn":"#f0c674","chipFg":"#f8f8fb","toolTitle":"#2b2f36","toolExternal":"#9c1f7a","toolOutput":"#555763","mdHeading":"#785000","mdLink":"#0a4fbd","mdCode":"#00625c","mdCodeBlock":"#2b2f36","mdListBullet":"#00625c","mdQuote":"#555763","toolDiffAdded":"#0a6625","toolDiffRemoved":"#b0101d","toolDiffContext":"#555763","bashMode":"#0a6625","syntaxComment":"#285f23","syntaxKeyword":"#0a4fbd","syntaxFunction":"#874800","syntaxString":"#a31515","syntaxType":"#006076","syntaxNumber":"#04644e","faint":"#555763","base":"#f8f8fb","desc":"Default light theme"},"dusk":{"accent":"#f5b26b","success":"#8fd694","error":"#ff8a8a","warning":"#ffd166","muted":"#b9b2d4","dim":"#a59fc4","text":"#ece8f7","thinkingText":"#b9b2d4","surface":"#22203a","pane":"#1a1930","paneSel":"#34305a","paneInput":"#26243f","paneDetail":"#2a2748","chip":"#f5b26b","chipWarn":"#ffd166","chipFg":"#15142a","toolTitle":"#ece8f7","toolExternal":"#ff9be0","toolOutput":"#b9b2d4","mdHeading":"#ffd166","mdLink":"#9fb8ff","mdCode":"#f5b26b","mdCodeBlock":"#a8e6b0","mdListBullet":"#f5b26b","mdQuote":"#b9b2d4","toolDiffAdded":"#8fd694","toolDiffRemoved":"#ff8a8a","toolDiffContext":"#b9b2d4","bashMode":"#8fd694","syntaxComment":"#aaa5d6","syntaxKeyword":"#7fd1ff","syntaxFunction":"#ffd166","syntaxString":"#b5f5a0","syntaxType":"#7fe3d2","syntaxNumber":"#ffb07a","faint":"#a59fc4","base":"#15142a","desc":"Dusk: a dark indigo theme with apricot accents"},"high-contrast":{"accent":"#00ffff","success":"#4dff7a","error":"#ffa0a0","warning":"#ffe600","muted":"#d0d0d0","dim":"#b8b8b8","text":"#ffffff","thinkingText":"#d0d0d0","surface":"#141414","pane":"#000000","paneSel":"#262626","paneInput":"#0c0c0c","paneDetail":"#101010","chip":"#00ffff","chipWarn":"#ffe600","chipFg":"#000000","toolTitle":"#ffffff","toolExternal":"#ff8ad8","toolOutput":"#d0d0d0","mdHeading":"#ffe600","mdLink":"#8dbcff","mdCode":"#00ffff","mdCodeBlock":"#4dff7a","mdListBullet":"#00ffff","mdQuote":"#d0d0d0","toolDiffAdded":"#4dff7a","toolDiffRemoved":"#ffa0a0","toolDiffContext":"#d0d0d0","bashMode":"#4dff7a","syntaxComment":"#a6e88a","syntaxKeyword":"#7fb4ff","syntaxFunction":"#ffe066","syntaxString":"#ffb070","syntaxType":"#5fffd7","syntaxNumber":"#d7a8ff","faint":"#b8b8b8","base":"#000000","desc":"High-contrast dark theme: white text on black, bright accents, for low vision"},"paper":{"accent":"#9a3d12","success":"#2e6b2a","error":"#a4262b","warning":"#6e4800","muted":"#4f4a40","dim":"#5d574b","text":"#2a2620","thinkingText":"#4f4a40","surface":"#e9e3d2","pane":"#f1ecde","paneSel":"#c9dce4","paneInput":"#e6e0cf","paneDetail":"#e3ddcc","chip":"#9a3d12","chipWarn":"#f3d27a","chipFg":"#fbf8ef","toolTitle":"#2a2620","toolExternal":"#9a2a78","toolOutput":"#4f4a40","mdHeading":"#6e4800","mdLink":"#2f4b8f","mdCode":"#9a3d12","mdCodeBlock":"#2a2620","mdListBullet":"#9a3d12","mdQuote":"#4f4a40","toolDiffAdded":"#2e6b2a","toolDiffRemoved":"#a4262b","toolDiffContext":"#4f4a40","bashMode":"#2e6b2a","syntaxComment":"#3f5e10","syntaxKeyword":"#1f4fa3","syntaxFunction":"#8c4a00","syntaxString":"#9b2a6b","syntaxType":"#156b4a","syntaxNumber":"#5b3ea8","faint":"#4f4a40","base":"#f7f4ea","desc":"Paper: a light cream theme with rust and indigo accents"}};
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+/* ================= hoocode v5: data taken from the code (v1.0.14) ================= */
+var VERSION = '1.0.14';
+var CWD = '~/work/wrap';
+/* BUILTIN_SLASH_COMMANDS (crates/hoocode-code-resources/src/slash_commands.rs), /mode moved after /model (mode/input.rs), then MODE_COMMANDS */
+var SLASH = [
+  ['settings', 'Open settings menu'],
+  ['model', 'Select model (opens selector UI)'],
+  ['mode', 'Switch agent mode: ask, plan, build, debug'],
+  ['scoped-models', 'Enable/disable models for model cycling'],
+  ['export', 'Export the session to a JSONL file: /export <file.jsonl>'],
+  ['import', 'Import and resume a session from a JSONL file'],
+  ['copy', 'Copy as markdown + formatted text: /copy (last reply), /copy all, /copy <turns>'],
+  ['name', 'Set session display name'],
+  ['session', 'Show session info and stats'],
+  ['plugin', 'Manage plugins: /plugin list, install, remove, update, trust, marketplace'],
+  ['changelog', 'Show changelog entries'],
+  ['hotkeys', 'Show all keyboard shortcuts'],
+  ['perf', 'Show UI performance counters (threads, RSS, frame and keystroke timing)'],
+  ['fork', 'Create a new fork from a previous user message'],
+  ['clone', 'Duplicate the current session at the current position'],
+  ['tree', 'Navigate session tree (switch branches)'],
+  ['login', 'Configure provider authentication'],
+  ['logout', 'Remove provider authentication'],
+  ['new', 'Start a new session'],
+  ['compact', 'Manually compact the session context'],
+  ['resume', 'Resume a different session'],
+  ['cd', 'Change working directory: /cd <path> (bare = home, - = previous). Starts a session there.'],
+  ['reload', 'Reload keybindings, skills, prompts, and themes'],
+  ['update', 'Update hoocode to the latest release: /update, /update --check'],
+  ['quit', 'Quit hoocode (exit)'],
+  ['subagent', 'Spawn a subagent directly: /subagent <mode> <task>'],
+  ['subagent-cancel', 'Cancel the newest running subagent: /subagent-cancel [task_id]'],
+  ['subagent-retry', 'Re-dispatch the newest failed subagent: /subagent-retry [agent] [task]'],
+  ['subagent-stats', 'Subagent reliability from the dispatch ledger: /subagent-stats [24h|7d|all]'],
+  ['agents', 'Attach to a subagent run of this session (read-only)'],
+  ['loop', 'Schedule a prompt (/loop 5m <prompt>) or run until done (/loop auto <task>)'],
+  ['plan', 'Switch to plan mode. Shorthand for /mode plan.'],
+  ['grill', 'Stress-test the current plan. Usage: /grill [me|plan]'],
+  ['goal', 'Work autonomously toward a goal. Usage: /goal [--max-turns N] [objective]'],
+  ['approve', 'Approve the current plan and switch to build mode to execute it.']
+];
+var MODES = ['ask', 'plan', 'build', 'debug'];
+/* the demo repository the agent works in */
+var FILES = ['src/wrap.rs', 'tests/wrap_tests.rs', 'src/main.rs', 'src/config.rs', 'Cargo.toml', 'README.md', 'docs/notes.md', 'benches/wrap_bench.rs'];
+/* models.json (crates/hoocode-ai-models/data), price as format_price: $in / $out per 1M */
+var MODELS = [
+  { id:'claude-opus-4-7', provider:'anthropic', name:'Claude Opus 4.7', ctx:1000000, inp:5, out:25, think:true, scoped:true },
+  { id:'claude-sonnet-4-6', provider:'anthropic', name:'Claude Sonnet 4.6', ctx:1000000, inp:3, out:15, think:true, scoped:true },
+  { id:'claude-haiku-4-5', provider:'anthropic', name:'Claude Haiku 4.5', ctx:200000, inp:1, out:5, think:true, scoped:false },
+  { id:'gpt-5.4', provider:'openai', name:'GPT-5.4', ctx:272000, inp:2.5, out:15, think:true, scoped:true },
+  { id:'gpt-5.4-mini', provider:'openai', name:'GPT-5.4 mini', ctx:400000, inp:0.75, out:4.5, think:true, scoped:false },
+  { id:'gemini-3.1-pro-preview', provider:'google', name:'Gemini 3.1 Pro Preview', ctx:1048576, inp:2, out:12, think:true, scoped:false },
+  { id:'gemini-3.1-pro-preview', provider:'google-gemini-cli', name:'Gemini 3.1 Pro Preview (Cloud Code Assist)', ctx:1048576, inp:0, out:0, think:true, scoped:false },
+  { id:'deepseek-v4-pro', provider:'deepseek', name:'DeepSeek V4 Pro', ctx:1000000, inp:0.66, out:1.98, think:true, scoped:false }
+];
+var THINK_LEVELS = [['off', 'No reasoning'], ['minimal', 'Very brief reasoning (~1k tokens)'], ['low', 'Light reasoning (~2k tokens)'], ['medium', 'Moderate reasoning (~8k tokens)'], ['high', 'Deep reasoning (~16k tokens)'], ['xhigh', 'Maximum reasoning (~32k tokens)']];
+var THEME_NAMES = ['auto', 'dark', 'dusk', 'high-contrast', 'light', 'paper'];
+var SESSIONS = [
+  { name:'wrap width', slug:'clay-arbor', msgs:5, age:'2h', first:'why does wrap_text ignore width', branch:'main' },
+  { name:'config loader', slug:'quiet-fjord', msgs:12, age:'1d', first:'read the config from env first', branch:'feat/env' },
+  { name:'add a bench for wrap_text', slug:'tidal-ember', msgs:3, age:'3d', first:'add a bench for wrap_text', branch:'main' }
+];
+var PROVIDERS = [['Anthropic', 'configured', ''], ['OpenAI', 'configured', 'env OPENAI_API_KEY'], ['Google', 'not configured', ''], ['GitHub Copilot', 'not configured', ''], ['Ollama', 'not configured', '']];
+/* leader keys: docs/design/tui.md, Leader (Ctrl+X, then) */
+var LEADER = [
+  ['e', 'External editor'], ['g', 'Show or hide the task panel'], ['r', 'Voice input'], ['l', 'Task panel tab next'], ['L', 'Task panel tab previous'],
+  ['c', 'Copy the last reply'], ['n', 'Attach to the subagent run'], ['f', 'Queue a follow-up'], ['h', 'Resume a session'], ['d', 'Take back the last queued message'],
+  ['w', 'Change directory'], ['a', 'Mode backward'], ['s', 'Settings'], ['m', 'Model next'], ['M', 'Model previous'], ['?', 'Show all keys'], ['t', 'Thinking level next'],
+  ['T', 'Thinking level previous'], ['/', 'Search the transcript'], ['b', 'Show or hide thinking blocks'], ['u', 'Focus the newest tool call'], ['o', 'Open or close all tool rows'],
+  ['y', 'Yank pop'], ['z', 'Redo'], ['enter', 'Newline']
+];
+/* /hotkeys, controls_100 golden (ctrl layer, Prompt group first) */
+var KEYS_PANE = [
+  ['Prompt', [
+    ['enter', 'Submit, or steer a running turn'], ['shift+enter', 'Insert newline'], ['esc', 'Interrupt the running turn, or close a popup'], ['shift+tab', 'Cycle agent mode forward'],
+    ['tab', 'Complete'], ['ctrl+c', 'Clear the prompt; interrupt when empty'], ['ctrl+d', 'Exit when the prompt is empty'], ['ctrl+r', 'Search prompt history'],
+    ['ctrl+x ?', 'Show keyboard shortcuts'], ['ctrl+x L', 'Cycle task panel view backward'], ['ctrl+x M', 'Cycle to previous model'], ['ctrl+x T', 'Cycle thinking level backward'],
+    ['ctrl+x a', 'Cycle agent mode backward'], ['ctrl+x b', 'Toggle thinking blocks'], ['ctrl+x c', "Copy the agent's last message to the clipboard"], ['ctrl+x d', 'Take back the last queued message'],
+    ['ctrl+x e', 'Open external editor'], ['ctrl+x enter', 'Insert newline'], ['ctrl+x f', 'Queue follow-up message'], ['ctrl+x h', 'Resume a session from history'],
+    ['ctrl+x l', 'Cycle task panel tab (Plan → Agents → Shell → Schedule → MCP)'], ['ctrl+x m', 'Cycle to next model'], ['ctrl+x n', 'Attach to the subagent run of the last Agent block (read-only)'],
+    ['ctrl+x r', 'Record voice and transcribe into the editor'], ['ctrl+x s', 'Open settings'], ['ctrl+x t', 'Cycle thinking level (off → … → high)'], ['ctrl+x w', 'Change working directory (move to another repo without quitting)']
+  ]],
+  ['Block focused (pinned, prompt empty)', [['ctrl+x /', 'Search the transcript'], ['ctrl+x o', 'Open all tool blocks, or close them all when one is open'], ['ctrl+x u', 'Focus the newest tool block and pin the view'],
+    ['{ }', 'Focus the previous or next block'], ['enter', 'Toggle the focused block'], ['y', 'Copy the raw output'], ['j k', 'One line down or up'], ['[ ]', 'Previous or next user message'], ['q', 'Clear the focus and go live']]],
+  ['Picker or pane, empty filter', [['j k', 'Move'], ['/', 'Open typing'], ['q', 'Close the list'], ['enter', 'Accept']]],
+  ['Blocking dialog, empty reply', [['y', 'Yes'], ['n', 'No'], ['a', 'Highlight always'], ['1–3', 'Pick']]],
+  ['Task panel focused', [['↑ ↓', 'Move the pick'], ['← →', 'Change tab'], ['enter', 'Open'], ['x x', 'Cancel'], ['esc', 'Give the keyboard back']]]
+];
+
+/* ================= hoocode v5: the TUI engine (state, scenarios, render) ================= */
+var LIVE_SEP = ' · ';
+function freshSession(){
+  return {
+    blocks:[], seq:0, turns:0,
+    prompt:'', cur:0, hist:[], hi:-1, escAt:0, ccAt:0,
+    mode:'build', model:0, think:'high', hideThinking:false, themeSet:'auto',
+    session:'amber-harbor', ctx:4, cost:0, tokens:0,
+    signedIn:true, ctxFull:false, overload:false,
+    work:null, last:null, notice:null, band:null, transient:null,
+    task:{ shown:true, tab:'plan', focus:false, pick:0, plan:[], agents:[], shell:[], mcp:[] },
+    dlg:null, menuSel:0, menuOff:false, leader:null, rs:null,
+    view:{ pinned:false, top:0, focus:null, search:null },
+    attach:null, queued:[], lastPrompt:'', setTab:'Interface',
+    st:{ autocompact:true, steering:'one-at-a-time', followup:'one-at-a-time', transport:'sse', dblEsc:'tree', treeFilter:'default', tips:true, quiet:false,
+      cursor:false, border:'box', padding:1, acmax:10, shrink:false, progress:false, light:false, gc:true }
+  };
+}
+var S = freshSession();
+var RUN = null, runSeq = 0, tick = null;
+var FLAGS = {};
+
+/* ---------- small helpers ---------- */
+function cur(){ return MODELS[S.model]; }
+function fmtK(n){ return n >= 1000 ? (n >= 10000 ? Math.round(n / 1000) + 'k' : (Math.round(n / 100) / 10) + 'k') : String(n); }
+function fmtDur(ms){ var s = ms / 1000; return s < 60 ? (s < 10 ? s.toFixed(1) : String(Math.round(s))) + 's' : Math.floor(s / 60) + 'm ' + Math.round(s % 60) + 's'; }
+function fmtSec(ms){ return Math.max(0, Math.floor(ms / 1000)) + 's'; }
+function price(m){ return (m.inp === 0 && m.out === 0) ? 'free' : '$' + m.inp.toFixed(2) + ' / $' + m.out.toFixed(2); }
+function ctxLabel(n){ return n >= 1000 ? Math.floor(n / 1000) + 'k' : String(n); }
+function pad(s, n){ s = String(s); return s.length >= n ? s : s + new Array(n - s.length + 1).join(' '); }
+function cut(s, n){ s = String(s); if (n <= 0) return ''; return s.length <= n ? s : (n <= 1 ? '…' : s.slice(0, n - 1) + '…'); }
+function cutWord(s, n, min){ if (s.length <= n) return s; var t = s.slice(0, Math.max(n - 1, 1)); var i = t.lastIndexOf(' '); if (i >= (min || 1)) t = t.slice(0, i); return t.replace(/\s+$/, '') + '…'; }
+function wrap(text, w){
+  var out = [];
+  String(text).split('\n').forEach(function(par){
+    if (!par){ out.push(''); return; }
+    var line = '';
+    par.split(' ').forEach(function(word){
+      while (word.length > w){ if (line){ out.push(line); line = ''; } out.push(word.slice(0, w)); word = word.slice(w); }
+      if (!line) line = word; else if (line.length + 1 + word.length <= w) line += ' ' + word; else { out.push(line); line = word; }
+    });
+    out.push(line);
+  });
+  return out;
+}
+function notice(text, kind, ms, key){ S.notice = { text:text, kind:kind || 'info', key:key || '', until:ms === 0 ? 0 : Date.now() + (ms || (kind === 'warn' ? 8000 : 3000)) }; }
+function band(lines, ms){ S.band = { lines:lines, until:Date.now() + (ms || 3000) }; }
+function addBlock(b){ b.id = ++S.seq; if (b.open == null) b.open = false; S.blocks.push(b); return b; }
+function blockById(id){ for (var i = 0; i < S.blocks.length; i++) if (S.blocks[i].id === id) return S.blocks[i]; return null; }
+function canOpen(b){
+  if (b.k === 'tool') return b.state !== 'stopped' && b.tool !== 'TodoWrite' && !!(b.body && b.body.length);
+  if (b.k === 'think') return !S.hideThinking && b.text.split('. ').length > 1;
+  if (b.k === 'res' || b.k === 'compact' || b.k === 'bang' || b.k === 'skill') return !!(b.body && b.body.length);
+  return false;
+}
+
+/* ---------- the turn runner ---------- */
+function working(){ return !!S.work; }
+function startTurn(text, opts){
+  S.turns++; S.last = null;
+  addBlock({ k:'user', text:text });
+  S.work = { t0:Date.now(), tokens:0, failed:0, text:text };
+  goLive();
+  if (!tick) tick = setInterval(function(){ if (S.work || S.notice || S.band || S.transient) emit(); }, 1000);
+}
+function play(steps){ RUN = { steps:steps, i:0, id:++runSeq, timer:null, wait:false }; nextStep(); }
+function nextStep(){
+  if (!RUN) return;
+  var r = RUN, s = r.steps[r.i++];
+  if (!s){ RUN = null; endTurn(S.work && S.work.failedTurn ? 'failed' : 'done'); emit(); return; }
+  r.timer = setTimeout(function(){
+    if (RUN !== r) return;
+    s.fn();
+    if (S.work) S.work.tokens += s.tok || 180;
+    emit();
+    if (s.wait){ r.wait = true; return; }
+    nextStep();
+  }, s.d == null ? 500 : s.d);
+}
+function resume(extra){ if (!RUN) return; if (extra && extra.length) Array.prototype.splice.apply(RUN.steps, [RUN.i, 0].concat(extra)); RUN.wait = false; nextStep(); }
+function endTurn(kind){
+  if (!S.work) return;
+  var w = S.work, dur = Date.now() - w.t0, tokens = w.tokens + 900;
+  S.tokens += tokens; S.cost += tokens * cur().out / 1e6 * 1.6; S.ctx = Math.min(S.ctxFull ? 93 : 88, S.ctx + 3 + Math.round(tokens / 2500));
+  S.last = { k:kind, dur:dur, tokens:tokens, failed:w.failed };
+  if (kind === 'failed') addBlock({ k:'end', state:'failed', dur:dur });
+  if (kind === 'stopped') addBlock({ k:'end', state:'stopped', dur:dur });
+  S.work = null; S.transient = null;
+  S.blocks.forEach(function(b){ if (b.k === 'tool' && b.state === 'running') b.state = 'stopped'; });
+  S.task.agents.forEach(function(a){ if (a.state === 'running' && kind === 'stopped') a.state = 'stopped'; });
+  if (S.task.plan.length && kind === 'stopped') S.task.plan.forEach(function(p){ if (p.s === 'run') p.s = 'stop'; });
+  if (S.dlg && S.dlg.blocking) S.dlg = null;
+  var q = S.queued.shift();
+  if (q && kind !== 'stopped'){ setTimeout(function(){ submit(q.text, true); emit(); }, 600); }
+  if (kind !== 'stopped') S.queued = [];
+}
+function interrupt(){
+  if (!S.work) return false;
+  if (RUN){ clearTimeout(RUN.timer); RUN = null; }
+  endTurn('stopped'); return true;
+}
+
+/* ---------- scenarios: what the mock model does for each prompt ---------- */
+function tool(o){ o.k = 'tool'; o.state = o.state || 'running'; o.t0 = Date.now(); return addBlock(o); }
+function settle(b, state, prim, sec, body, reason){
+  b.state = state; b.prim = prim || []; b.sec = sec || []; if (body) b.body = body; b.reason = reason || ''; b.dur = Date.now() - b.t0; b.tail = null;
+  if (state === 'failed' && S.work) S.work.failed++;
+}
+function prose(md){ return addBlock({ k:'prose', md:md }); }
+function think(t){ return addBlock({ k:'think', text:t }); }
+function planSet(items){ S.task.plan = items.map(function(t){ return { t:t, s:'todo' }; }); if (!S.task.focus) S.task.tab = 'plan'; }
+function planMark(i, s){ if (S.task.plan[i]) S.task.plan[i].s = s; }
+var WRAP_RS = ['pub fn wrap_text(text: &str, width: usize) -> Vec<String> {', '    let mut lines = Vec::new();', '    let mut line = String::new();', '    for word in text.split_whitespace() {', '        if !line.is_empty() && line.len() + 1 + word.len() > width {', '            lines.push(std::mem::take(&mut line));', '        }', '        if !line.is_empty() { line.push(\' \'); }', '        line.push_str(word);', '    }', '    if !line.is_empty() { lines.push(line); }', '    lines', '}'];
+function numbered(lines, from){ return lines.map(function(l, i){ return [pad(String(i + (from || 1)), 4) + ' ' + l, 'f-dim']; }); }
+function diffBody(){ return [['    12     let mut lines = Vec::new();', 'diff0'], ['   -13     for word in text.split_whitespace() {', 'diff-'], ['   +13     let width = width.max(1);', 'diff+'], ['   +14     for word in text.split_whitespace() {', 'diff+'], ['   +15         if word.len() > width { lines.extend(split_long(word, width)); continue; }', 'diff+'], ['   +16         if !line.is_empty() && line.len() + 1 + word.len() > width {', 'diff+'], ['    17             lines.push(std::mem::take(&mut line));', 'diff0'], ['    18         }', 'diff0']].map(function(x){ return [x[0].slice(3), x[1]]; }); }
+function testOut(fail){
+  var l = ['   Compiling wrap v0.4.2 (/home/sam/work/wrap)', '    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.41s', '     Running unittests src/lib.rs', '', 'running 9 tests'];
+  ['wraps_at_width', 'keeps_short_lines', 'empty_input', 'single_word', 'unicode_words', 'trailing_space', 'two_paragraphs', 'zero_width'].forEach(function(n, i){ l.push('test tests::' + n + ' ... ' + (fail && n === 'zero_width' ? 'FAILED' : 'ok')); });
+  l.push('test tests::long_word_splits ... ' + (fail ? 'FAILED' : 'ok'));
+  if (fail){ l.push('', 'failures:', '', '---- tests::long_word_splits stdout ----', "thread 'tests::long_word_splits' panicked at src/wrap.rs:88:9:", 'assertion `left == right` failed', '  left: ["abcdefghij"]', ' right: ["abcde", "fghij"]', '', 'test result: FAILED. 7 passed; 2 failed; 0 ignored; finished in 0.02s', '', 'error: test failed, to rerun pass `--lib`'); }
+  else l.push('', 'test result: ok. 9 passed; 0 failed; 0 ignored; finished in 0.01s');
+  return l.map(function(x){ return [x, 'f-dim']; });
+}
+var SCEN = {
+  explain: { chip:'Explain how wrap_text works', fn:function(){ return [
+    { d:700, fn:function(){ think('The user wants an overview of wrap_text. I should read src/wrap.rs first, then look for its callers so the answer covers how it is used.'); } },
+    { d:500, fn:function(){ this.r = tool({ tool:'Read', target:'src/wrap.rs' }); }, tok:400 },
+    { d:900, fn:function(){ var b = last('tool'); settle(b, 'done', [['96 lines', 'f-dim']], [], numbered(WRAP_RS)); } },
+    { d:500, fn:function(){ tool({ tool:'CodeSearch', target:'"wrap_text("' }); } },
+    { d:900, fn:function(){ settle(last('tool'), 'done', [['5 hits', 'f-dim']], [['3 files', 'f-dim']], [['src/wrap.rs:12  pub fn wrap_text(text: &str, width: usize) -> Vec<String> {', 'f-dim'], ['src/main.rs:31  for line in wrap::wrap_text(&input, cfg.width) {', 'f-dim'], ['src/main.rs:44  let lines = wrap::wrap_text(&footer, 40);', 'f-dim'], ['tests/wrap_tests.rs:8  assert_eq!(wrap_text("a b c", 3), vec!["a b", "c"]);', 'f-dim'], ['tests/wrap_tests.rs:21  let out = wrap_text(&long, 10);', 'f-dim']]); } },
+    { d:800, fn:function(){ prose('`wrap_text` splits the input on whitespace and fills each line up to `width`.\n\n- A word that does not fit starts a new line.\n- A single word longer than `width` stays on its own line, so it can **overflow**.\n- `main.rs` calls it twice: once for the body and once for the footer at 40 columns.\n\nThe tests in `tests/wrap_tests.rs` cover short lines but not a word longer than the width.'); }, tok:700 }
+  ]; } },
+  fix: { chip:'Fix the failing wrap test', fn:function(){ return [
+    { d:600, fn:function(){ think('Run the tests first to see which one fails. Then read the code, fix it and run the tests again.'); } },
+    { d:500, fn:function(){ tool({ tool:'TodoWrite', target:'' }); planSet(['Run the wrap tests', 'Find why long words do not split', 'Fix wrap_text', 'Run the tests again']); planMark(0, 'run'); } },
+    { d:400, fn:function(){ settle(last('tool'), 'done', [['4 items', 'f-dim']], [['0 done', 'f-dim']]); } },
+    { d:400, fn:function(){ var b = tool({ tool:'Shell', target:'cargo test -p wrap' }); b.tail = '   Compiling wrap v0.4.2 (/home/sam/work/wrap)'; } },
+    { d:900, fn:function(){ last('tool').tail = 'test tests::long_word_splits ... FAILED'; } },
+    { d:900, fn:function(){ settle(last('tool'), 'failed', [['exit 101', 'f-err']], [['28 lines', 'f-dim'], ['3.1s', 'f-dim']], testOut(true), 'test result: FAILED. 7 passed; 2 failed'); planMark(0, 'done'); planMark(1, 'run'); } },
+    { d:700, fn:function(){ tool({ tool:'Read', target:'src/wrap.rs', sub:'lines 1–40' }); } },
+    { d:700, fn:function(){ settle(last('tool'), 'done', [['lines 1–40', 'f-dim']], [], numbered(WRAP_RS)); planMark(1, 'done'); planMark(2, 'run'); } },
+    { d:700, fn:function(){ prose('A word longer than `width` is pushed whole, and a width of 0 never moves on. I will split long words and treat 0 as 1.'); } },
+    { d:500, fn:function(){ var b = tool({ tool:'Edit', target:'src/wrap.rs' }); b.body = diffBody(); b.peek = true; askPermission(b, { title:'Allow Edit?', cmd:'Edit src/wrap.rs', access:'access: writes src/wrap.rs', always:'yes, always for Edit in build', program:'Edit' }); }, wait:true },
+    { d:500, fn:function(){ settle(last('tool'), 'done', [['+4', 'f-ok'], ['−1', 'f-dim', 'tight']], [], diffBody()); planMark(2, 'done'); planMark(3, 'run'); } },
+    { d:500, fn:function(){ var b = tool({ tool:'Shell', target:'cargo test -p wrap' }); b.tail = '     Running unittests src/lib.rs'; } },
+    { d:1400, fn:function(){ settle(last('tool'), 'done', [['exit 0', 'f-dim']], [['18 lines', 'f-dim'], ['2.9s', 'f-dim']], testOut(false)); planMark(3, 'done'); } },
+    { d:600, fn:function(){ prose('Fixed. `wrap_text` now splits a word longer than `width`, and a width of 0 acts as 1. All 9 wrap tests pass.'); } }
+  ]; } },
+  notes: { chip:'Create notes.txt', fn:function(){ return [
+    { d:600, fn:function(){ prose('Creating the file.'); } },
+    { d:400, fn:function(){ var b = tool({ tool:'Shell', target:'touch notes.txt' }); askPermission(b, { title:'Allow Shell?', cmd:'touch notes.txt', access:'', always:'yes, always for touch this session', program:'touch', shell:true }); }, wait:true },
+    { d:600, fn:function(){ settle(last('tool'), 'done', [['exit 0', 'f-dim']], [['0.1s', 'f-dim']], []); } },
+    { d:500, fn:function(){ prose('Created `notes.txt` in the project folder.'); } }
+  ]; } },
+  retry: { chip:'Add retry logic to the client', fn:function(){ return [
+    { d:700, fn:function(){ think('There are two places retry logic could go. The user should choose.'); } },
+    { d:500, fn:function(){ askQuestion([
+      { q:'where should retry logic live?', detail:'the http client is shared by every provider adapter', opts:[['hoocode-ai', 'unified provider client'], ['agent-core', 'runtime wrap each tool call']] },
+      { q:'how many attempts?', detail:'each attempt waits twice as long as the last', opts:[['3', 'quick to give up'], ['6', 'the default for other retries'], ['10', 'for flaky networks']] }
+    ]); }, wait:true },
+    { d:700, fn:function(){ var a = S.work.answers || []; prose('I will put the retry loop in **' + (a[0] || 'hoocode-ai') + '** with **' + (a[1] || '6') + '** attempts and a doubling wait. Nothing is written yet: say go and I will make the change.'); } }
+  ]; } },
+  research: { chip:'Research how sessions are saved', fn:function(){ return [
+    { d:600, fn:function(){ prose('I will ask a subagent to look while I wait.'); } },
+    { d:400, fn:function(){ var b = tool({ tool:'Agent', target:'explore · Find how sessions are saved' }); b.kids = []; S.task.agents = [{ t:'explore · Find how sessions are saved', s:'run', id:b.id }]; S.task.tab = S.task.focus ? S.task.tab : 'agents'; kid(b, 'running', 'Read', 'src/session.rs'); } },
+    { d:1100, fn:function(){ var b = last('tool'); kidDone(b, '412 lines'); kid(b, 'running', 'CodeSearch', '"fn save"'); } },
+    { d:1100, fn:function(){ var b = last('tool'); kidDone(b, '6 hits'); kid(b, 'running', 'Read', 'src/store/jsonl.rs'); } },
+    { d:1100, fn:function(){ var b = last('tool'); kidDone(b, '188 lines'); kid(b, 'failed', 'Read', 'src/store/sqlite.rs', 'no such file'); } },
+    { d:1000, fn:function(){ var b = last('tool'); b.result = ['Sessions are saved as JSONL, one entry per line, in', '~/.hoocode/sessions/<folder>/<id>.jsonl. Each write appends;', 'nothing is rewritten. There is no SQLite store.']; settle(b, 'done', [[b.kids.length + ' calls', 'f-dim'], ['1 failed', 'f-dim']], [['9.4s', 'f-dim']], kidBody(b)); S.task.agents[0].s = 'done'; } },
+    { d:700, fn:function(){ prose('Sessions are **append-only JSONL files**, one per session, under `~/.hoocode/sessions/`. The subagent found no SQLite store. Press ctrl+x n to read its own log.'); } }
+  ]; } },
+  bg: { chip:'Run the benchmarks in the background', fn:function(){ return [
+    { d:500, fn:function(){ var b = tool({ tool:'Shell', target:'cargo bench -p wrap' }); var j = { t:'cargo bench -p wrap', id:'job-1', s:'run', t0:Date.now(), eta:40 }; S.task.shell.push(j); settle(b, 'done', [['background job-1', 'f-dim']], [], [['   Compiling wrap v0.4.2 (/home/sam/work/wrap)', 'f-dim']]); if (!S.task.focus) S.task.tab = 'shell';
+      setTimeout(function(){ if (j.s === 'run'){ j.s = 'done'; band(['job-1 finished · cargo bench -p wrap · exit 0'], 6000); emit(); } }, 40000); } },
+    { d:600, fn:function(){ prose('The benchmarks run as **job-1**. They take about 40 seconds. You can keep working; the Shell tab shows the job.'); } }
+  ]; } },
+  web: { chip:'Find the textwrap docs', fn:function(){ return [
+    { d:600, fn:function(){ tool({ tool:'WebSearch', label:'webtools', ext:true, target:'"textwrap crate fill width"' }); } },
+    { d:1000, fn:function(){ settle(last('tool'), 'done', [['~2.4k tokens', 'f-dim']], [['8 results', 'f-dim']], [['1. textwrap - Rust (docs.rs/textwrap)', 'f-dim'], ['2. fill in textwrap - Rust', 'f-dim'], ['3. Options in textwrap::Options', 'f-dim']]); } },
+    { d:500, fn:function(){ tool({ tool:'WebFetch', label:'webtools', ext:true, target:'https://docs.rs/textwrap/latest/textwrap/fn.fill.html' }); } },
+    { d:1100, fn:function(){ settle(last('tool'), 'done', [['~8.1k tokens', 'f-dim']], [['12 sections', 'f-dim']], [['Function fill', 'f-dim'], ['pub fn fill<\'a, Opt>(text: &str, width_or_options: Opt) -> String', 'f-dim'], ['Fill a line of text at a given width.', 'f-dim']]); } },
+    { d:500, fn:function(){ tool({ tool:'mcp__github__search_issues', label:'mcp:github', ext:true, target:'"long word" repo:mgeisler/textwrap' }); S.task.mcp = [{ t:'github · search_issues', s:'run' }]; } },
+    { d:900, fn:function(){ settle(last('tool'), 'done', [['14 lines', 'f-dim']], [], [['#211 Break long words when they exceed the width (closed)', 'f-dim'], ['#64 Option to not break words (closed)', 'f-dim']]); S.task.mcp[0].s = 'done'; } },
+    { d:600, fn:function(){ prose('textwrap calls this **break_words**. It is on by default: a word longer than the width is split across lines. That matches the fix we want for `wrap_text`.'); } }
+  ]; } },
+  fail: { chip:'Deploy to production', fn:function(){ return [
+    { d:600, fn:function(){ var b = tool({ tool:'Shell', target:'./scripts/deploy.sh --prod' }); b.tail = 'checking credentials…'; } },
+    { d:1200, fn:function(){ settle(last('tool'), 'failed', [['exit 1', 'f-err']], [['3 lines', 'f-dim'], ['1.2s', 'f-dim']], [['checking credentials…', 'f-dim'], ['error: DEPLOY_TOKEN is not set', 'f-dim'], ['deploy aborted', 'f-dim']], 'error: DEPLOY_TOKEN is not set'); S.work.failedTurn = true; } },
+    { d:600, fn:function(){ prose('The deploy script stopped: `DEPLOY_TOKEN` is not set in this shell. I did not change anything.'); } }
+  ]; } }
+};
+var CHIP_ORDER = ['explain', 'fix', 'notes', 'retry', 'research', 'bg', 'web', 'fail'];
+function last(k){ for (var i = S.blocks.length - 1; i >= 0; i--) if (S.blocks[i].k === k) return S.blocks[i]; return null; }
+function kid(b, state, t, target, reason){ b.kids.push({ state:state, tool:t, target:target, reason:reason || '', fact:'' }); b.tail = null; }
+function kidDone(b, fact){ var k = b.kids[b.kids.length - 1]; k.state = 'done'; k.fact = fact; }
+function kidBody(b){ var out = b.kids.map(function(k){ return { kid:k }; }); (b.result || []).forEach(function(l){ out.push([l, 'f-dim']); }); return out; }
+function generic(text){
+  return [
+    { d:700, fn:function(){ think('The user wrote: ' + cut(text, 60) + '. This is a mock model, so I answer with a short reply.'); } },
+    { d:900, fn:function(){ prose('This prototype has a mock model. It answers the prompts under the terminal in full; other text gets this short reply. Try `/` for commands or `@` for files.'); } }
+  ];
+}
+function scenFor(text){
+  var t = text.toLowerCase();
+  for (var i = 0; i < CHIP_ORDER.length; i++){ var s = SCEN[CHIP_ORDER[i]]; if (s.chip.toLowerCase() === t) return s.fn(); }
+  if (/wrap_?text|explain/.test(t)) return SCEN.explain.fn();
+  if (/fix|failing|test/.test(t)) return SCEN.fix.fn();
+  if (/notes\.txt|create|touch/.test(t)) return SCEN.notes.fn();
+  if (/retry/.test(t)) return SCEN.retry.fn();
+  if (/research|session|subagent/.test(t)) return SCEN.research.fn();
+  if (/bench|background/.test(t)) return SCEN.bg.fn();
+  if (/doc|web|search/.test(t)) return SCEN.web.fn();
+  if (/deploy|prod/.test(t)) return SCEN.fail.fn();
+  return generic(text);
+}
+function overloadSteps(){
+  var n = 1;
+  function att(){ return { d:900, fn:function(){ n++; S.transient = 'retrying · attempt ' + n + ' of 6 · 529 upstream overloaded'; } }; }
+  return [{ d:500, fn:function(){ S.transient = 'retrying · attempt 1 of 6 · 529 upstream overloaded'; } }, att(), att(), att(), att(), att(),
+    { d:700, fn:function(){ S.transient = null; addBlock({ k:'modelerr', text:'529 upstream overloaded', facts:'gave up · 6 attempts · 6.2s' }); S.work.failedTurn = true; S.work.gaveUp = true; } }];
+}
+
+/* ---------- submitting ---------- */
+function submit(text, fromQueue){
+  text = String(text);
+  if (!text.trim()){
+    if (S.last && S.last.gaveUp && S.lastPrompt){ text = S.lastPrompt; }
+    else return;
+  }
+  if (!fromQueue){ S.hist.push(text); S.hi = -1; }
+  S.prompt = ''; S.cur = 0; S.menuSel = 0; S.menuOff = false;
+  if (text.charAt(0) === '/') { slash(text); return; }
+  if (text.charAt(0) === '!' && text.length > 1){ bang(text.slice(1).trim()); return; }
+  if (!S.signedIn){ notice('⊗ not signed in', 'action', 0, '/login'); return; }
+  S.lastPrompt = text; FLAGS.prompt = 1;
+  if (S.ctxFull && S.st.autocompact){ compact(true); }
+  startTurn(text);
+  play(S.overload ? overloadSteps() : scenFor(text));
+}
+function steer(text, followUp){
+  S.queued.push({ text:text, when:followUp ? 'this turn' : 'this step' });
+  S.prompt = ''; S.cur = 0;
+}
+function bang(cmd){
+  var out = /^git status/.test(cmd) ? ['On branch main', "Your branch is up to date with 'origin/main'.", '', 'Changes not staged for commit:', '  modified:   src/wrap.rs', '', 'Untracked files:', '  notes.txt'] :
+    /^ls/.test(cmd) ? ['Cargo.toml', 'README.md', 'benches', 'docs', 'notes.txt', 'src', 'tests'] : /^cargo test/.test(cmd) ? testOut(false).map(function(x){ return x[0]; }) : ['sh: ' + cmd.split(' ')[0] + ': command not found'];
+  var fail = /command not found/.test(out[0]);
+  S.turns++;
+  addBlock({ k:'bang', cmd:cmd, state:fail ? 'failed' : 'done', code:fail ? 127 : 0, body:out.map(function(l){ return [l, 'f-dim']; }) });
+  goLive();
+}
+function slash(text){
+  var m = text.slice(1).split(/\s+/), name = m[0], arg = m.slice(1).join(' ');
+  var known = SLASH.some(function(s){ return s[0] === name; });
+  if (!known){ notice('Unknown command: /' + name, 'warn'); return; }
+  switch (name){
+    case 'model': openModels(false); break;
+    case 'scoped-models': S.dlg = { kind:'scoped', sel:0, filter:'', dirty:false }; break;
+    case 'settings': openSettings(); break;
+    case 'resume': S.dlg = { kind:'sessions', sel:0, filter:'' }; break;
+    case 'hotkeys': S.dlg = { kind:'keys', top:0, filter:'' }; break;
+    case 'login': S.dlg = { kind:'login', sel:0, filter:'' }; break;
+    case 'logout': S.dlg = { kind:'login', sel:0, filter:'', out:true }; break;
+    case 'fork': if (!userMsgs().length){ notice('No messages to fork from'); break; } S.dlg = { kind:'fork', sel:userMsgs().length - 1 }; break;
+    case 'agents': openAgents(); break;
+    case 'quit': openQuit(); break;
+    case 'new': var keep = { themeSet:S.themeSet, model:S.model, think:S.think, mode:S.mode }; S = freshSession(); for (var k in keep) S[k] = keep[k]; S.session = 'river-' + ['oak', 'fern', 'gate', 'pine'][Math.floor(Math.random() * 4)]; notice('New session started'); break;
+    case 'compact': compact(); break;
+    case 'session': sessionInfo(); break;
+    case 'copy': notice(lastProse() ? 'Copied the last reply as markdown + formatted text' : 'Nothing to copy yet'); break;
+    case 'name': if (arg){ S.session = arg; notice('Session name: ' + arg); } else notice('Usage: /name <name>', 'warn'); break;
+    case 'mode': if (MODES.indexOf(arg) >= 0) setMode(arg, true); else notice('Usage: /mode ask, plan, build or debug', 'warn'); break;
+    case 'plan': setMode('plan', true); break;
+    case 'approve': if (S.mode !== 'plan'){ notice('No plan to approve: you are in ' + S.mode + ' mode'); break; } setMode('build', true); break;
+    case 'changelog': textBlock(['v1.0.14', '- Ask once per task: a permission answered for a task is not asked again.', '- The packages map is up to date.', 'v1.0.13', '- ◌ marks a run that waits on you.', '- Scheduled jobs show in their own task panel tab.']); break;
+    case 'export': notice(arg ? 'Exported to ' + arg : 'Usage: /export <file.jsonl>', arg ? 'info' : 'warn'); break;
+    default: notice('/' + name + ' is not simulated in this prototype', 'info', 4000);
+  }
+  goLive();
+}
+function userMsgs(){ return S.blocks.filter(function(b){ return b.k === 'user'; }); }
+function lastProse(){ return last('prose'); }
+function textBlock(lines){ S.turns++; addBlock({ k:'text', lines:lines }); }
+function sessionInfo(){
+  var u = userMsgs().length, tools = S.blocks.filter(function(b){ return b.k === 'tool'; }).length;
+  textBlock(['Name:  ' + S.session, 'File:  ~/.hoocode/sessions/--home-sam-work-wrap--/2026-12-15T18-20-04_' + S.session + '.jsonl', 'ID:  7f3c2a91', 'User: ' + u, 'Assistant: ' + S.blocks.filter(function(b){ return b.k === 'prose'; }).length, 'Tool Calls: ' + tools, 'Tool Results: ' + tools, 'Total: ' + (u * 2 + tools * 2), 'Input: ' + fmtK(Math.round(S.tokens * 0.8)), 'Output: ' + fmtK(Math.round(S.tokens * 0.2)), 'Total: ' + fmtK(S.tokens)]);
+}
+function compact(auto){
+  var n = S.blocks.filter(function(b){ return b.k === 'user'; }).length;
+  if (!n){ notice('Nothing to compact yet'); return; }
+  S.turns++; FLAGS.compact = 1;
+  if (auto) notice('Context was 93% full: compacted before this turn');
+  addBlock({ k:'compact', text:'Compacted turns 1–' + n, prim:'saved 9,300', sec:'14,200 → 4,900 tokens', body:[['Summary of turns 1–' + n + ':', 'f-dim'], ['- The user works on the wrap crate in ~/work/wrap.', 'f-dim'], ['- wrap_text splits on whitespace; long words now split too.', 'f-dim'], ['- All 9 wrap tests pass.', 'f-dim']] });
+  S.ctx = Math.max(3, Math.round(S.ctx / 3)); S.ctxFull = false;
+}
+function setMode(m, quiet){ S.mode = m; notice('Mode: ' + m, 'info', 3000, quiet ? '' : 'ctrl+x a steps back'); }
+function cycleMode(dir){ var i = MODES.indexOf(S.mode); setMode(MODES[(i + dir + MODES.length) % MODES.length], dir < 0); }
+function scopedIdx(){ var a = []; MODELS.forEach(function(m, i){ if (m.scoped) a.push(i); }); return a; }
+function cycleModel(dir){ var a = scopedIdx(), i = a.indexOf(S.model); S.model = a[(i + dir + a.length) % a.length]; notice('Switched to ' + cur().name, 'info', 3000, dir > 0 ? 'ctrl+x M steps back' : ''); }
+function cycleThink(dir){ var lv = THINK_LEVELS.map(function(x){ return x[0]; }), i = lv.indexOf(S.think); S.think = lv[(i + dir + lv.length) % lv.length]; notice('Thinking level: ' + S.think, 'info', 3000, dir > 0 ? 'ctrl+x T steps back' : ''); }
+
+/* ---------- dialogs ---------- */
+function askPermission(b, o){ S.dlg = { kind:'perm', blocking:true, block:b.id, sel:0, reply:'', edit:false, o:o }; }
+function askQuestion(qs){ S.dlg = { kind:'question', blocking:true, qs:qs, qi:0, sel:0, reply:'', answers:[] }; }
+function openModels(scoped){ var i = 0; S.dlg = { kind:'models', sel:Math.max(0, modelRows(scoped, '').indexOf(S.model)), filter:'', scoped:scoped }; }
+function modelRows(scoped, f){ var out = []; MODELS.forEach(function(m, i){ if (scoped && !m.scoped) return; if (f && (m.id + ' ' + m.provider).toLowerCase().indexOf(f.toLowerCase()) < 0) return; out.push(i); }); return out; }
+function openSettings(){ FLAGS.settings = 1; S.dlg = { kind:'settings', sel:0, filter:'', sub:null }; }
+function openAgents(){
+  var runs = S.blocks.filter(function(b){ return b.tool === 'Agent'; });
+  if (!runs.length){ notice('No subagent runs in this session'); return; }
+  S.dlg = { kind:'agents', sel:runs.length - 1 };
+}
+function runningJobs(){ return S.task.shell.filter(function(j){ return j.s === 'run'; }); }
+function openQuit(){ FLAGS.quit = 1; S.dlg = { kind:'quit', jobs:runningJobs().length > 0 }; }
+function quitNow(stopJobs){
+  S.dlg = null;
+  if (stopJobs) S.task.shell.forEach(function(j){ if (j.s === 'run') j.s = 'stop'; });
+  S.quit = true;
+}
+function answerPerm(choice, reply){
+  var d = S.dlg; if (!d || d.kind !== 'perm') return;
+  var b = blockById(d.block); S.dlg = null; FLAGS.perm = 1;
+  if (choice === 'yes' || choice === 'always'){
+    if (choice === 'always') notice('Always for ' + d.o.program + ' this session');
+    if (d.edited && b) b.target = d.edited;
+    resume(); return;
+  }
+  /* no: the call is denied; the model is told why */
+  if (b){ settle(b, 'failed', [['denied', 'f-err']], [], [], reply ? 'you said: ' + reply : 'you said no'); }
+  if (RUN){ RUN.steps = RUN.steps.slice(0, RUN.i); }
+  resume([{ d:600, fn:function(){ prose(reply ? 'Understood: ' + reply.replace(/\.$/, '') + '. I did not run it.' : 'OK, I did not run it. Tell me what to do instead.'); } }]);
+}
+function answerQuestion(ans){
+  var d = S.dlg; if (!d) return;
+  d.answers.push(ans); d.qi++; d.sel = 0; d.reply = '';
+  if (d.qi >= d.qs.length){ S.work.answers = d.answers; S.dlg = null; resume(); }
+}
+function skipQuestion(){
+  var d = S.dlg; if (!d) return;
+  var def = d.qs[d.qi].opts[0][0];
+  band(['Skipped. The agent uses the default: ' + def], 4000);
+  answerQuestion(def);
+}
+
+/* ---------- the view: live, pinned, focus ---------- */
+function goLive(){ S.view.pinned = false; S.view.focus = null; S.view.search = null; }
+function toolBlocks(){ return S.blocks.filter(function(b){ return canOpen(b) || b.k === 'tool'; }); }
+function focusNewest(){ var t = S.blocks.filter(function(b){ return b.k === 'tool' || canOpen(b); }); if (!t.length){ notice('Nothing to focus yet'); return; } S.view.focus = t[t.length - 1].id; S.view.pinned = true; S.view.wantFocus = true; }
+function moveFocus(dir){ var t = S.blocks.filter(function(b){ return b.k === 'tool' || canOpen(b); }); var i = -1; t.forEach(function(b, j){ if (b.id === S.view.focus) i = j; }); var n = Math.max(0, Math.min(t.length - 1, i + dir)); if (t[n]){ S.view.focus = t[n].id; S.view.wantFocus = true; } }
+function toggleBlock(id){
+  var b = blockById(id); if (!b) return;
+  if (!canOpen(b)){ notice((b.tool || 'This block') + ': no output to show.'); return; }
+  b.open = !b.open; FLAGS.open = 1;
+}
+function toggleAll(){
+  var any = S.blocks.some(function(b){ return b.open && canOpen(b); });
+  S.blocks.forEach(function(b){ if (canOpen(b)) b.open = !any; });
+}
+
+/* ================= hoocode v5: drawing the screen as rows of cells ================= */
+/* A row is { bg:'b-…', s:[[text, cls, act, arg]] }. Every mark is one cell wide. */
+function row(bg){ return { bg:bg || '', s:[] }; }
+function put(r, t, c, act, arg){ if (t !== '' && t != null) r.s.push([String(t), c || '', act || '', arg == null ? '' : String(arg)]); return r; }
+function rlen(r){ var n = 0; r.s.forEach(function(x){ n += x[0].length; }); return n; }
+function rpad(r, w){ var n = rlen(r); if (n < w) put(r, new Array(w - n + 1).join(' '), ''); return r; }
+function rcut(r, w){ var n = 0, out = []; for (var i = 0; i < r.s.length; i++){ var x = r.s[i]; if (n + x[0].length <= w){ out.push(x); n += x[0].length; } else { if (w - n > 0) out.push([x[0].slice(0, Math.max(0, w - n - 1)) + '…', x[1], x[2], x[3]]); break; } } r.s = out; return r; }
+/* left and right parts on one row, right part right-aligned */
+function lr(bg, left, right, w){
+  var r = row(bg); left.forEach(function(x){ put(r, x[0], x[1], x[2], x[3]); });
+  var rl = 0; right.forEach(function(x){ rl += x[0].length; });
+  var ll = rlen(r);
+  if (ll + rl + 2 > w){ rcut(r, Math.max(4, w - rl - 2)); ll = rlen(r); }
+  put(r, new Array(Math.max(2, w - ll - rl) + 1).join(' '), '');
+  right.forEach(function(x){ put(r, x[0], x[1], x[2], x[3]); });
+  return rcut(r, w);
+}
+
+/* ---------- markdown prose: words with styles, filled to the width ---------- */
+function mdTokens(text){
+  var out = [], re = /(`[^`]+`|\*\*[^*]+\*\*)/g, last = 0, m;
+  while ((m = re.exec(text))){ if (m.index > last) out.push([text.slice(last, m.index), 'f-text']); var t = m[0]; out.push(t.charAt(0) === '`' ? [t.slice(1, -1), 'f-code'] : [t.slice(2, -2), 'f-text f-b']); last = re.lastIndex; }
+  if (last < text.length) out.push([text.slice(last), 'f-text']);
+  var words = [];
+  out.forEach(function(tok){ tok[0].split(/( )/).forEach(function(p){ if (p === ' ') words.push([' ', tok[1]]); else if (p) words.push([p, tok[1]]); }); });
+  return words;
+}
+function fill(words, first, rest, w, bg){
+  var rows = [], r = row(bg), n, empty = true, sp = false;
+  function fresh(lead){ r = row(bg); r.s = lead.map(function(x){ return x.slice(); }); n = lenOf(lead); empty = true; }
+  fresh(first);
+  words.forEach(function(wd){
+    if (wd[0] === ' '){ sp = true; return; }
+    var t = wd[0];
+    if (!empty && n + 1 + t.length > w){ rows.push(r); fresh(rest); sp = false; }
+    if (!empty && sp){ put(r, ' ', ''); n++; }
+    while (n + t.length > w){ var k = Math.max(1, w - n); put(r, t.slice(0, k), wd[1]); rows.push(r); fresh(rest); t = t.slice(k); }
+    if (t){ put(r, t, wd[1]); n += t.length; empty = false; }
+    sp = false;
+  });
+  rows.push(r);
+  return rows;
+}
+function lenOf(segs){ var n = 0; segs.forEach(function(x){ n += x[0].length; }); return n; }
+function mdRows(md, w){
+  var rows = [];
+  md.split('\n\n').forEach(function(par, pi){
+    if (pi) rows.push(row());
+    par.split('\n').forEach(function(line){
+      if (/^- /.test(line)) rows = rows.concat(fill(mdTokens(line.slice(2)), [[' ', ''], ['-', 'f-bul'], [' ', '']], [['   ', '']], w));
+      else rows = rows.concat(fill(mdTokens(line), [[' ', '']], [[' ', '']], w));
+    });
+  });
+  return rows;
+}
+
+/* ---------- a tool row and its cut order ---------- */
+function markOf(state){ return state === 'done' ? ['●', 'f-ok'] : state === 'running' ? ['◉', 'f-accent f-pulse'] : state === 'waiting' ? ['◌', 'f-dim'] : state === 'failed' ? ['⊗', 'f-err'] : state === 'stopped' ? ['⊗', 'f-dim'] : ['○', 'f-dim']; }
+function shortPath(t, n){ var p = t.split('/'); while (p.length > 1 && ('…/' + p.slice(1).join('/')).length > n) p.shift(); var s = p.length < t.split('/').length ? '…/' + p.join('/') : t; return s.length > n ? cut(s, n) : s; }
+function shortCmd(t, n){ if (t.length <= n) return t; var ws = t.split(' '), s = ''; for (var i = 0; i < ws.length; i++){ var nx = s ? s + ' ' + ws[i] : ws[i]; if (nx.length + 1 > n && s.length >= 12) break; s = nx; if (s.length >= n - 1) break; } if (s.length + 1 > n) s = s.slice(0, Math.max(12, n - 1)); return s + '…'; }
+function toolHead(b, w, gutter){
+  var mk = b.state === 'running' && dlgFor(b) ? ['◌', 'f-dim'] : markOf(b.state);
+  var name = b.tool === 'Agent' ? 'Agent' : b.tool, nameCls = b.ext ? 'f-ext' : 'f-tt';
+  var label = b.label || '', target = b.target || '', isPath = /^[\w.~\/-]+\.[a-z]+$|\//.test(target) && !/ /.test(target), isCmd = b.tool === 'Shell';
+  var prim = (b.prim || []).slice(), sec = (b.sec || []).slice(), reason = b.reason || '';
+  if (b.state === 'running') prim = [[fmtSec(Date.now() - b.t0), 'f-dim']];
+  if (b.tool === 'TodoWrite' && b.state !== 'running') target = '';
+  var tog = canOpen(b) ? (b.open ? '▾' : '▸') : '';
+  function build(){
+    var r = row(); put(r, gutter || ' ', ''); put(r, mk[0], mk[1]); put(r, ' ', ''); put(r, name, nameCls + ' f-b');
+    if (label) put(r, ' ' + label, 'f-dim');
+    if (target) put(r, ' ' + target, b.tool === 'Agent' ? 'f-text' : 'f-text');
+    var facts = prim.concat(sec);
+    if (facts.length){ put(r, '  ', ''); facts.forEach(function(f, i){ if (i) put(r, f[2] === 'tight' ? ' ' : ' · ', 'f-dim'); put(r, f[0], f[1]); }); }
+    if (reason){ put(r, (facts.length ? ' · ' : '  '), 'f-dim'); put(r, reason, 'f-dim'); }
+    if (tog) put(r, ' ' + tog, 'f-dim');
+    return r;
+  }
+  var r = build();
+  if (rlen(r) > w){ label = ''; r = build(); }
+  while (rlen(r) > w && sec.length){ sec.pop(); r = build(); }
+  if (rlen(r) > w && target){ var over = rlen(r) - w; var n = Math.max(8, target.length - over); target = isCmd ? shortCmd(target, n) : isPath ? shortPath(target, n) : cut(target, n); r = build(); }
+  if (rlen(r) > w && reason){ var over2 = rlen(r) - w, n2 = reason.length - over2; reason = n2 >= 12 ? cutWord(reason, n2, 12) : ''; r = build(); }
+  if (rlen(r) > w) rcut(r, w);
+  return r;
+}
+function dlgFor(b){ return S.dlg && S.dlg.kind === 'perm' && S.dlg.block === b.id; }
+function bodyRows(lines, w, max){
+  var out = [];
+  lines.forEach(function(l){
+    if (l.kid) return;
+    var cls = l[1] === 'diff+' ? 'f-dadd' : l[1] === 'diff-' ? 'f-ddel' : l[1] === 'diff0' ? 'f-dctx' : 'f-dim';
+    var txt = '    ' + l[0];
+    if (txt.length <= w) out.push(put(row(), txt, cls));
+    else { var first = true; while (txt.length){ out.push(put(row(), txt.slice(0, w), cls)); txt = '    ' + txt.slice(w); if (txt.trim() === '') break; } }
+  });
+  if (max && out.length > max){ var more = out.length - max; out = out.slice(0, max); out.push(put(row(), '    … ' + more + ' more line' + (more === 1 ? '' : 's'), 'f-dim')); }
+  return out;
+}
+function kidRow(k, w){ var mk = markOf(k.state); var r = row(); put(r, '   ', ''); put(r, mk[0], mk[1]); put(r, ' ' + k.tool + ' ', 'f-tt'); put(r, k.target, 'f-text'); if (k.fact) put(r, '  ' + k.fact, 'f-dim'); if (k.reason) put(r, '  ' + k.reason, 'f-dim'); return rcut(r, w); }
+
+/* ---------- transcript blocks to rows ---------- */
+function blockRows(b, w){
+  var out = [], r;
+  var tag = function(rows){ rows.forEach(function(x){ x.blk = b.id; }); return rows; };
+  switch (b.k){
+    case 'res':
+      r = row(); put(r, ' Resources ' + (b.open ? '▾' : '▸'), 'f-dim'); out.push(r);
+      if (b.open) out = out.concat(bodyRows(b.body, w));
+      return tag(out);
+    case 'user':
+      fill(mdTokens(b.text).map(function(x){ return [x[0], 'f-text']; }), [[' ', ''], ['›', 'f-accent'], [' ', '']], [['   ', '']], w, 'b-surface').forEach(function(x){ out.push(x); });
+      return tag(out);
+    case 'think':
+      if (S.hideThinking){ out.push(put(row(), ' Thinking…', 'f-think f-i')); return tag(out); }
+      if (!b.open && canOpen(b)){ r = row(); put(r, ' ', ''); put(r, cut(b.text.split('. ')[0] + '.', w - 4), 'f-think f-i'); put(r, ' ▸', 'f-dim'); out.push(r); return tag(out); }
+      out = fill(mdTokens(b.text).map(function(x){ return [x[0], 'f-think f-i']; }), [[' ', '']], [[' ', '']], w - 2);
+      if (canOpen(b)) put(out[out.length - 1], ' ▾', 'f-dim');
+      return tag(out);
+    case 'prose': return tag(mdRows(b.md, w));
+    case 'text': b.lines.forEach(function(l){ out.push(put(row(), ' ' + cut(l, w - 1), 'f-text')); }); return tag(out);
+    case 'tool':
+      out.push(toolHead(b, w));
+      if (b.tool === 'Agent'){
+        var kids = b.kids || [];
+        if (b.state === 'running') kids.slice(-5).forEach(function(k){ out.push(kidRow(k, w)); });
+        else if (b.open){ kids.forEach(function(k){ out.push(kidRow(k, w)); }); (b.result || []).forEach(function(l){ out.push(put(row(), '    ' + cut(l, w - 4), 'f-dim')); }); }
+        return tag(out);
+      }
+      if (b.state === 'running' && b.tail) out.push(put(row(), '    ' + cut(b.tail, w - 4), 'f-dim'));
+      else if (b.open) out = out.concat(bodyRows(b.body || [], w, 14));
+      else if (b.peek || (b.tool === 'Edit' && b.body)) out = out.concat(bodyRows(b.body || [], w, 5));
+      return tag(out);
+    case 'bang':
+      r = row(); put(r, ' ', ''); put(r, b.state === 'failed' ? '⊗' : '●', b.state === 'failed' ? 'f-err' : 'f-ok'); put(r, ' !', 'f-bash f-b'); put(r, b.cmd, 'f-bash'); put(r, '  ', ''); put(r, 'exit ' + b.code, b.code ? 'f-err' : 'f-dim'); put(r, ' · ' + b.body.length + ' lines ' + (b.open ? '▾' : '▸'), 'f-dim'); out.push(rcut(r, w));
+      out = out.concat(bodyRows(b.open ? b.body : b.body.slice(-2), w));
+      return tag(out);
+    case 'compact':
+      r = row(); put(r, ' ', ''); put(r, '●', 'f-ok'); put(r, ' ' + b.text, 'f-tt f-b'); put(r, '  ' + b.prim, 'f-dim'); put(r, ' · ' + b.sec + ' ' + (b.open ? '▾' : '▸'), 'f-dim'); out.push(rcut(r, w));
+      if (b.open) out = out.concat(bodyRows(b.body, w));
+      return tag(out);
+    case 'end':
+      out.push(row());
+      r = row(); put(r, ' ', ''); if (b.state === 'failed'){ put(r, '⊗', 'f-err'); put(r, ' failed · ' + fmtDur(b.dur), 'f-dim'); } else put(r, '⊗ stopped · ' + fmtDur(b.dur), 'f-dim'); out.push(r);
+      return tag(out);
+    case 'modelerr':
+      r = row(); put(r, ' ', ''); put(r, '⊗', 'f-err'); put(r, ' Model', 'f-tt f-b'); put(r, '  ' + b.text, 'f-dim'); out.push(rcut(r, w));
+      r = row(); put(r, '   ' + b.facts, 'f-dim'); if (b === lastOf('modelerr') && !working()) put(r, '  enter send again', 'f-dim'); out.push(rcut(r, w));
+      return tag(out);
+  }
+  return out;
+}
+function lastOf(k){ return last(k); }
+function transcriptRows(w){
+  var rows = [], blocks = S.attach ? attachBlocks() : S.blocks;
+  if (!S.attach && S.turns > 0 && !S.res) S.res = { k:'res', id:-1, open:false, body:[['AGENTS.md', 'f-dim'], ['12 skills: rust-test, commit, review, …', 'f-dim'], ['4 agents: explore, general-purpose, plan, review', 'f-dim']] };
+  if (!S.attach && S.res && S.turns > 0){ rows = rows.concat(blockRows(S.res, w)); }
+  blocks.forEach(function(b, i){
+    var br = blockRows(b, w);
+    var prev = blocks[i - 1];
+    var tight = prev && prev.k === 'tool' && b.k === 'tool' && !prev.open && !(prev.peek || (prev.tool === 'Edit' && prev.body)) && !(prev.state === 'running' && prev.tail) && prev.tool !== 'Agent';
+    if (rows.length && b.k !== 'end' && !tight) rows.push(row());
+    rows = rows.concat(br);
+  });
+  return rows;
+}
+/* the attached view: the subagent's own log */
+function attachBlocks(){
+  var b = blockById(S.attach); if (!b) return [];
+  var out = [{ k:'user', id:-10, text:'Task: ' + b.target.split(' · ').slice(1).join(' · ') + '. Report where and how.' }];
+  (b.kids || []).forEach(function(k, i){ out.push({ k:'tool', id:-20 - i, tool:k.tool, target:k.target, state:k.state, prim:k.fact ? [[k.fact, 'f-dim']] : [], sec:[], reason:k.reason, t0:Date.now() }); });
+  if (b.state !== 'running' && b.result) out.push({ k:'prose', id:-9, md:b.result.join(' ') });
+  return out;
+}
+
+/* ---------- chrome below the transcript ---------- */
+function taskRows(w){
+  var t = S.task; if (!t.shown || S.attach) return [];
+  var tabs = ['plan', 'agents', 'shell', 'mcp'].filter(function(k){ return t[k].length; });
+  if (!tabs.length) return [];
+  if (tabs.indexOf(t.tab) < 0) t.tab = tabs[0];
+  var out = [], bg = 'b-pane';
+  function tabLbl(k){ var l = t[k], d = l.filter(function(x){ return x.s === 'done'; }).length; return k + ' ' + d + '/' + l.length; }
+  if (t.focus){
+    var r = row(bg); put(r, ' ', ''); put(r, ' Tasks ', 'b-chip f-chip f-b'); put(r, '  /tasks · ctrl+x g  ', 'f-dim');
+    tabs.forEach(function(k, i){ if (i) put(r, ' · ', 'f-dim'); put(r, tabLbl(k), k === t.tab ? 'f-text f-b' : 'f-dim', 'ptab', k); });
+    out.push(rcut(r, w));
+  } else if (tabs.length > 1){
+    var left = [['   ', '']]; tabs.forEach(function(k, i){ if (i) left.push([' · ', 'f-dim']); left.push([tabLbl(k), k === t.tab ? 'f-text' : 'f-dim', 'ptab', k]); });
+    var hint = w >= 64 ? [['ctrl+x l next tab · ctrl+x g hide', 'f-dim']] : [];
+    out.push(lr(bg, left, hint, w));
+  }
+  var items = t[t.tab].slice(-6);
+  if (t.pick >= items.length) t.pick = Math.max(0, items.length - 1);
+  items.forEach(function(it, i){
+    var sel = t.focus && i === t.pick, r2 = row(sel ? 'b-sel' : bg);
+    put(r2, sel ? ' › ' : '   ', sel ? 'f-accent' : '');
+    var mk = it.s === 'done' ? ['●', 'f-dim'] : it.s === 'run' ? ['◉', 'f-accent f-pulse'] : it.s === 'stop' ? ['⊗', 'f-dim'] : it.s === 'fail' ? ['⊗', 'f-err'] : ['○', 'f-dim'];
+    put(r2, mk[0], mk[1]); put(r2, ' ', '');
+    if (t.tab === 'agents'){ var p = it.t.split(' · '); put(r2, p[0], 'f-text'); put(r2, '  ' + p.slice(1).join(' · '), 'f-text'); put(r2, it.s === 'run' ? '  ' + fmtSec(Date.now() - (blockById(it.id) || { t0:Date.now() }).t0) + ' · ' + cur().id : '  ' + '3.1k tokens', 'f-dim'); }
+    else if (t.tab === 'shell'){ put(r2, it.id + '  ', 'f-text'); put(r2, it.t, 'f-text'); put(r2, it.s === 'run' ? '  ' + fmtSec(Date.now() - it.t0) + ' of ~' + it.eta + 's' : it.s === 'done' ? '  exit 0' : '  stopped', 'f-dim'); }
+    else put(r2, it.t, it.s === 'done' ? 'f-dim' : 'f-text');
+    out.push(rcut(r2, w));
+  });
+  if (t.focus) out.push(put(row(bg), ' ↑↓ move · ←→ tab · esc back', 'f-dim'));
+  return out.map(function(x){ x.act = 'panel'; return x; });
+}
+function noticeRows(w, panel){
+  var out = [];
+  if (S.band && S.band.until > Date.now()) S.band.lines.slice(0, 3).forEach(function(l, i){ out.push(put(row(panel ? 'b-pane' : ''), (panel ? '   ' : ' ') + cut(l, w - 3), 'f-dim')); });
+  return out;
+}
+function menuItems(){
+  if (S.menuOff || S.dlg || S.rs || S.view.search) return null;
+  var p = S.prompt.slice(0, S.cur);
+  var m;
+  if ((m = p.match(/^\/mode (\w*)$/))){ return { kind:'arg', start:6, items:MODES.filter(function(x){ return x.indexOf(m[1]) === 0; }).map(function(x){ return [x, '']; }) }; }
+  if ((m = p.match(/^\/([\w-]*)$/))){ var q = m[1]; return { kind:'slash', start:0, items:SLASH.filter(function(s){ return subseq(q, s[0]); }).sort(function(a, b){ return rank(q, a[0]) - rank(q, b[0]); }).slice(0, S.st.acmax) }; }
+  if ((m = p.match(/(^|\s)@([\w.\/-]*)$/))){ var f = m[2]; return { kind:'file', start:p.length - f.length - 1, items:FILES.filter(function(x){ return subseq(f, x); }).slice(0, S.st.acmax).map(function(x){ return [x.split('/').pop(), x]; }) }; }
+  return null;
+}
+function subseq(q, s){ q = q.toLowerCase(); s = s.toLowerCase(); var j = 0; for (var i = 0; i < s.length && j < q.length; i++) if (s[i] === q[j]) j++; return j === q.length; }
+function rank(q, s){ return s.indexOf(q) === 0 ? 0 : s.indexOf(q) > 0 ? 1 : 2; }
+function menuRows(w){
+  var mi = menuItems(); if (!mi || !mi.items.length) return [];
+  if (S.menuSel >= mi.items.length) S.menuSel = 0;
+  var nw = 0; mi.items.forEach(function(x){ nw = Math.max(nw, x[0].length); });
+  var left = Math.min(mi.start + 1, Math.max(0, w - 30));
+  var width = 0;
+  var rows = mi.items.map(function(x, i){
+    var sel = i === S.menuSel, r = row();
+    put(r, new Array(left + 1).join(' '), '');
+    var cell = row(sel ? 'b-sel' : 'b-pane');
+    put(cell, sel ? ' › ' : '   ', sel ? 'f-accent' : ''); put(cell, pad(x[0], nw), sel ? 'f-text f-b' : 'f-text'); if (x[1]) put(cell, '  ' + x[1] + ' ', 'f-dim'); else put(cell, ' ', '');
+    width = Math.max(width, rlen(cell));
+    r.cell = cell; r.i = i; return r;
+  });
+  return rows.map(function(r){
+    var cell = rcut(rpad(r.cell, width), w - left);
+    cell.s.forEach(function(x){ x[1] = (x[1] || '') + ' ' + cell.bg; x[2] = 'menu'; x[3] = String(r.i); });
+    r.s = r.s.concat(cell.s); return r;
+  });
+}
+function transientRows(w){
+  var out = [];
+  if (S.leader && S.leader.shown){
+    var cols = Math.max(1, Math.floor((w - 2) / 26)), items = LEADER;
+    var perCol = Math.ceil(items.length / cols);
+    out.push(put(row('b-pane'), ' Ctrl+X …', 'f-accent f-b'));
+    for (var i = 0; i < perCol; i++){
+      var r = row('b-pane'); put(r, ' ', '');
+      for (var c = 0; c < cols; c++){ var it = items[c * perCol + i]; if (!it) continue; put(r, pad(it[0], 6), 'f-accent', 'lead', it[0]); put(r, pad(cut(it[1], 19), 20), 'f-dim', 'lead', it[0]); }
+      out.push(rcut(r, w));
+    }
+  } else if (S.leader) out.push(put(row(), ' Ctrl+X …', 'f-dim'));
+  if (S.transient) out.push(put(row(), ' ' + cut(S.transient, w - 2), 'f-dim'));
+  return out;
+}
+function queuedRows(w){ return S.queued.map(function(q){ var r = row(); put(r, ' ', ''); put(r, '○', 'f-dim'); put(r, ' ' + q.text + ' · sends after ' + q.when, 'f-dim'); return rcut(r, w); }); }
+function promptRows(w){
+  if (S.quit) return [];
+  if (S.attach){ return [put(row(), cut('▸ READ-ONLY · this agent\'s own log · Escape back to the session', w), 'f-dim')]; }
+  var txt = S.rs ? (S.rs.match || '') : S.prompt, cpos = S.rs ? txt.length : S.cur;
+  var lines = txt.split('\n'), out = [], pos = 0, inner = w - 3;
+  lines.forEach(function(line, li){
+    var chunks = []; if (!line.length) chunks.push(''); for (var k = 0; k < line.length; k += inner) chunks.push(line.slice(k, k + inner));
+    chunks.forEach(function(ch, ci){
+      var r = row('b-surface'); put(r, li === 0 && ci === 0 ? ' › ' : '   ', 'f-accent', 'focus');
+      var start = pos, end = pos + ch.length;
+      if (cpos >= start && cpos <= end && (cpos < end || ci === chunks.length - 1) && !(S.dlg) && !S.view.search){
+        var a = cpos - start; put(r, ch.slice(0, a), 'f-text', 'focus'); put(r, ch.charAt(a) || ' ', 'cur', 'focus'); put(r, ch.slice(a + 1), 'f-text', 'focus');
+      } else put(r, ch, 'f-text', 'focus');
+      rpad(r, w); r.s.forEach(function(x){ x[2] = 'focus'; }); out.push(r); pos = end;
+    });
+    pos += 1;
+  });
+  return out.slice(-6);
+}
+function statusRow(w){
+  var left = [], right = [], m = cur();
+  var thk = m.think ? ' ' + S.think : '';
+  var pct = S.ctx + '%', ctx = pct + ' context', cost = '$' + S.cost.toFixed(2);
+  if (S.rs){ left = [['history  ', 'f-accent'], [S.rs.q || '', 'f-text'], ['  ' + (S.rs.match ? '1 match' : 'no match') + '  enter use · esc close', 'f-dim']]; }
+  else if (S.view.search){ var n = searchHits().length; left = [['search  ', 'f-accent'], [S.view.search.q || '', 'f-text'], ['  ' + n + ' match' + (n === 1 ? '' : 'es') + '  ' + (S.view.search.found ? 'enter next' : 'enter find') + ' · esc close', 'f-dim']]; }
+  else if (S.view.pinned && S.view.vis){
+    var v = S.view.vis;
+    left = S.view.focus ? [['scrolled ' + v.a + '–' + v.b + ' of ' + v.n + '  enter open · y copy · { } move · esc clear', 'f-dim']] : [['scrolled ' + v.a + '–' + v.b + ' of ' + v.n + (v.fresh ? ' · ↓ ' + v.fresh + ' new' : '') + '  ctrl+x u focus · esc live', 'f-dim']];
+  }
+  else if (S.dlg && (S.dlg.kind === 'perm' || S.dlg.kind === 'question')) left = [];
+  else if (S.work){ left = [['◉', 'f-accent f-pulse'], [' working · ' + fmtSec(Date.now() - S.work.t0) + ' · esc stop', 'f-dim']]; }
+  else if (S.notice && (S.notice.until === 0 || S.notice.until > Date.now())){ var nt = S.notice; left = nt.kind === 'action' ? [['⊗', 'f-err'], [nt.text.slice(1), 'f-dim'], ['  ' + nt.key, 'f-text']] : [[nt.text, nt.kind === 'warn' ? 'f-warn' : 'f-text'], nt.key ? ['  ' + nt.key, 'f-dim'] : ['', '']]; }
+  else if (!S.signedIn){ left = [['⊗', 'f-err'], [' not signed in', 'f-dim'], ['  /login', 'f-text']]; }
+  else if (S.last){ var L = S.last; if (L.k === 'failed') left = [['⊗', 'f-err'], [' failed · ' + fmtDur(L.dur) + ' · ' + fmtK(L.tokens) + ' tokens', 'f-dim']]; else if (L.k === 'stopped') left = [['⊗ stopped · ' + fmtDur(L.dur), 'f-dim']]; else left = [['●', 'f-ok'], [' done · ' + fmtDur(L.dur) + ' · ' + fmtK(L.tokens) + ' tokens' + (L.failed ? ' · ' + L.failed + ' failed call' + (L.failed > 1 ? 's' : '') : ''), 'f-dim']]; }
+  if (S.quit) left = [];
+  /* right side: drop cost, session name, the word context, effort */
+  var parts = [S.mode !== 'build' ? S.mode : null, S.session, m.id + thk, ctx, S.signedIn ? cost : null];
+  if (!S.signedIn) parts = [S.mode !== 'build' ? S.mode : null, S.session, m.id];
+  var ll = lenOf(left) + 1;
+  function rs(){ return parts.filter(function(x){ return x; }).join(' · '); }
+  var steps = [function(){ parts[4] = null; }, function(){ parts[1] = null; }, function(){ if (parts[3]) parts[3] = pct; }, function(){ parts[2] = m.id; }];
+  var si = 0; while (ll + rs().length + 3 > w && si < steps.length) steps[si++]();
+  right = [[rs(), 'f-dim']];
+  if (ll + rs().length + 3 > w) right = [];
+  return lr('', [[' ', '']].concat(left), right.concat([[' ', '']]), w);
+}
+
+/* ---------- panes and dialogs (they take the prompt's row) ---------- */
+function chipRow(title, warn, facts, w){ var r = row('b-pane'); put(r, ' ', ''); put(r, ' ' + title + ' ', (warn ? 'b-chipw' : 'b-chip') + ' f-chip f-b'); if (facts) put(r, '  ' + facts, 'f-dim'); return rcut(rpad(r, w), w); }
+function hintRow(t, w, warn){ return rcut(put(row('b-pane'), ' ' + t, warn ? 'f-warn' : 'f-dim'), w); }
+function inputRow(val, ph, w){ var r = row('b-input'); put(r, ' ', ''); put(r, '▏', 'f-accent'); put(r, ' ', ''); if (val) { put(r, val, 'f-text'); put(r, ' ', 'cur'); } else put(r, ph, 'f-dim'); return rcut(rpad(r, w), w); }
+function listPane(o, w, maxH){
+  /* o: title, facts, rows [{name, cells:[], desc:[], mark}], sel, filter, hint, warn */
+  var out = [chipRow(o.title, o.warn, o.facts, w)];
+  if (o.before) o.before.forEach(function(r){ out.push(r); });
+  var split = w >= 100 && o.detail !== false, listW = split ? Math.floor(w * (o.frac || 0.52)) : w;
+  var nameW = 0; o.rows.forEach(function(x){ nameW = Math.max(nameW, x.name.length); }); nameW = Math.min(nameW, Math.max(12, listW - 20));
+  var room = Math.max(3, maxH - out.length - 2 - (o.filter != null ? 1 : 0) - (split ? 0 : 3));
+  var top = Math.max(0, Math.min(o.sel - Math.floor(room / 2), o.rows.length - room)); if (o.rows.length <= room) top = 0;
+  var listRows = [];
+  o.rows.slice(top, top + room).forEach(function(x, j){
+    var i = top + j, sel = i === o.sel, r = row(sel ? 'b-sel' : 'b-pane');
+    if (x.head){ put(r, ' ' + x.name, 'f-accent f-b'); listRows.push(rcut(rpad(r, listW), listW)); return; }
+    put(r, sel ? ' › ' : '   ', sel ? 'f-accent' : '', 'pick', i);
+    if (x.mark) put(r, x.mark[0] + ' ', x.mark[1], 'pick', i);
+    put(r, pad(cut(x.name, nameW), nameW), (sel ? 'f-text f-b' : 'f-text'), 'pick', i);
+    (x.cells || []).forEach(function(c, ci){ put(r, (ci ? ' · ' : '  '), 'f-dim', 'pick', i); put(r, c, ci === 0 && x.cell0 ? x.cell0 : 'f-dim', 'pick', i); });
+    listRows.push(rcut(rpad(r, listW), listW));
+  });
+  var sx = o.rows[o.sel] || {}, det = (sx.desc || []);
+  if (split){
+    var dw = w - listW - 1;
+    var drows = [];
+    det.forEach(function(d){ (typeof d === 'string' ? wrap(d, dw - 2) : [d]).forEach(function(l){ drows.push(l); }); });
+    var n = Math.max(listRows.length, Math.min(drows.length, room));
+    for (var k = 0; k < n; k++){
+      var r = listRows[k] || rpad(row('b-pane'), listW);
+      var gut = put(row(), ' ', 'b-pane');
+      var d = drows[k], dr = row('b-detail');
+      if (d != null){ if (typeof d === 'string') put(dr, ' ' + d, 'f-text b-detail'); else { put(dr, ' ' + pad(d[0], 10), 'f-dim b-detail'); put(dr, d[1], 'f-text b-detail'); } }
+      rpad(dr, dw); dr.s.forEach(function(x){ if (x[1].indexOf('b-detail') < 0) x[1] += ' b-detail'; });
+      var joined = row(r.bg); joined.s = r.s.map(function(x){ return [x[0], x[1] + ' ' + (r.bg || ''), x[2], x[3]]; }).concat([[' ', 'b-pane']]).concat(rcut(dr, dw).s);
+      joined.bg = ''; out.push(joined);
+    }
+  } else {
+    out = out.concat(listRows);
+    var st = []; det.slice(0, 6).forEach(function(d){ (typeof d === 'string' ? wrap(d, w - 4) : [d[0] + '  ' + d[1]]).forEach(function(l){ st.push(l); }); });
+    if (st.length > 3){ st = st.slice(0, 3); st[2] = cut(st[2], w - 5) + (st[2].length < w - 5 ? '…' : ''); }
+    st.forEach(function(l){ out.push(rcut(rpad(put(row('b-detail'), '   ' + l, 'f-dim'), w), w)); });
+  }
+  if (o.filter != null) out.push(inputRow(o.filter, 'filter', w));
+  out.push(hintRow(o.hint, w, o.warn));
+  return out;
+}
+function dialogRows(w, maxH){
+  var d = S.dlg; if (!d) return null;
+  var m;
+  switch (d.kind){
+    case 'perm':
+      var o = d.o, out = [chipRow(o.title, true, '', w)];
+      var cr = row('b-pane'); put(cr, '   ', ''); put(cr, o.shell ? '$ ' : '', 'f-dim'); put(cr, d.edit ? d.reply : (d.edited || o.cmd), 'f-text'); if (d.edit) put(cr, ' ', 'cur'); out.push(rcut(rpad(cr, w), w));
+      if (o.access) out.push(rcut(rpad(put(row('b-pane'), '   ' + o.access, 'f-dim'), w), w));
+      [['yes', 'yes'], [o.always, 'always'], ['no, tell it why', 'no']].forEach(function(x, i){ var sel = d.sel === i, r = row(sel ? 'b-sel' : 'b-pane'); put(r, sel ? ' › ' : '   ', 'f-accent', 'perm', x[1]); put(r, (i + 1) + '  ', 'f-dim', 'perm', x[1]); put(r, x[0], sel ? 'f-text f-b' : 'f-text', 'perm', x[1]); out.push(rcut(rpad(r, w), w)); });
+      out.push(d.edit ? inputRow(d.reply, '', w) : inputRow(d.reply, 'or type a reply', w));
+      out.push(hintRow(d.edit ? 'enter run edited · esc cancel edit' : '1–3 pick · e edit first · or type a reply', w, true));
+      return out;
+    case 'question':
+      var q = d.qs[d.qi], out2 = [chipRow(q.q, true, d.qs.length > 1 ? (d.qi + 1) + ' of ' + d.qs.length : '', w)];
+      out2.push(rcut(rpad(put(row('b-pane'), '   ' + q.detail, 'f-dim'), w), w));
+      q.opts.forEach(function(x, i){ var sel = d.sel === i, r = row(sel ? 'b-sel' : 'b-pane'); put(r, sel ? ' › ' : '   ', 'f-accent', 'qopt', i); put(r, (i + 1) + '  ', 'f-dim', 'qopt', i); put(r, x[0], sel ? 'f-text f-b' : 'f-text', 'qopt', i); put(r, '  ' + x[1], 'f-dim', 'qopt', i); out2.push(rcut(rpad(r, w), w)); });
+      out2.push(inputRow(d.reply, 'or type your own answer', w));
+      out2.push(hintRow('1–' + q.opts.length + ' pick · tab next question · esc skip', w, true));
+      return out2;
+    case 'quit':
+      if (!d.jobs){ var c = S.blocks.filter(function(b){ return b.k === 'tool'; }).length; return [chipRow('Quit?', false, userMsgs().length + ' messages · ' + c + ' tool calls · ↑' + fmtK(Math.round(S.tokens * .8)) + ' ↓' + fmtK(Math.round(S.tokens * .2)) + ' · $' + S.cost.toFixed(3), w), hintRow('enter quit · esc stay', w)]; }
+      var jobs = runningJobs(), out3 = [chipRow('Quit?', true, jobs.length + ' background job' + (jobs.length > 1 ? 's' : '') + ' running', w)];
+      jobs.forEach(function(j){ var r = row('b-pane'); put(r, '   ', ''); put(r, '◉', 'f-accent f-pulse'); put(r, ' ' + j.id + '  ' + j.t + '    ' + fmtSec(Date.now() - j.t0) + ' of ~' + j.eta + 's', 'f-text'); out3.push(rcut(rpad(r, w), w)); });
+      out3.push(hintRow('k stop jobs and quit · l leave them running · esc stay', w, true));
+      return out3;
+    case 'models':
+    case 'scoped':
+      var sc = d.kind === 'scoped', idx = sc ? MODELS.map(function(x, i){ return i; }).filter(function(i){ return !d.filter || (MODELS[i].id + MODELS[i].provider).indexOf(d.filter) >= 0; }) : modelRows(false, d.filter);
+      d.list = idx; if (d.sel >= idx.length) d.sel = Math.max(0, idx.length - 1);
+      return listPane({ title:sc ? 'Scoped models' : 'Models', facts:(sc ? '/scoped-models  ' + scopedIdx().length + ' on · ctrl+x m cycles these' : '/model  showing all · ' + idx.length + ' models'), sel:d.sel, filter:d.filter,
+        rows:idx.map(function(i){ var x = MODELS[i]; return { name:x.id, mark:sc ? null : (i === S.model ? ['●', 'f-ok'] : [' ', '']), cells:sc ? [x.provider, x.scoped ? 'on' : 'off'] : [x.provider, price(x), ctxLabel(x.ctx)], desc:[x.name, ['provider', x.provider], ['context', ctxLabel(x.ctx) + ' tokens'], ['price', price(x) + ' per 1M'], ['thinking', x.think ? 'yes' : 'no'], i === S.model ? 'In use now.' : 'Enter switches to it.'] }; }),
+        hint:sc ? '↑↓ move · space toggle · enter done · esc back' : '↑↓ move · enter use · esc close', frac:0.62 }, w, maxH);
+    case 'settings': return settingsPane(d, w, maxH);
+    case 'thinking':
+      return listPane({ title:'Thinking level', facts:'/settings  6 levels', sel:d.sel, rows:THINK_LEVELS.map(function(x){ var on = x[0] === S.think; return { name:x[0] + (on ? '  in use' : ''), mark:on ? ['●', 'f-accent'] : ['○', 'f-dim'], desc:[x[0], x[1]] }; }), hint:'↑↓ move · enter set · esc back' }, w, maxH);
+    case 'theme':
+      var th = THEME_NAMES, prev = th[d.sel];
+      return listPane({ title:'Theme', facts:'/theme  ' + (th.length) + ' themes', sel:d.sel, rows:th.map(function(x){ var on = x === S.themeSet; return { name:x, mark:on ? ['●', 'f-accent'] : ['○', 'f-dim'], desc:[x, x === 'auto' ? 'Follows the terminal: dark or light.' : (THEMES[x] && THEMES[x].desc) || '', 'Preview: ● done  ◉ working  ⊗ failed'] }; }), hint:'↑↓ preview · enter keep · esc back' }, w, maxH);
+    case 'sessions':
+      var ss = SESSIONS.filter(function(s){ return !d.filter || subseq(d.filter, s.name); });
+      return listPane({ title:'Sessions', facts:'/resume  ' + ss.length + ' sessions · this folder', sel:Math.min(d.sel, ss.length - 1), filter:d.filter, rows:ss.map(function(s){ return { name:s.name, cells:[s.msgs + ' messages', s.age], desc:[s.name, ['first', s.first], ['branch', s.branch], ['id', s.slug]] }; }), hint:'↑↓ move · enter resume · esc close' }, w, maxH);
+    case 'login':
+      return listPane({ title:d.out ? 'Log out' : 'Log in', facts:d.out ? '/logout' : '/login', sel:d.sel, filter:d.filter, rows:PROVIDERS.map(function(p, i){ var conf = p[1] === 'configured' && (i > 0 || S.signedIn); return { name:p[0], mark:conf ? ['●', 'f-ok'] : ['○', 'f-dim'], cells:[conf ? 'configured' + (p[2] ? ' · ' + p[2] : '') : 'not configured'], desc:[p[0], conf ? 'Signed in.' : 'Enter signs in.'] }; }), hint:'↑↓ move · enter ' + (d.out ? 'log out' : 'log in') + ' · esc close' }, w, maxH);
+    case 'fork':
+      var um = userMsgs();
+      return listPane({ title:'Fork', facts:'/fork  message ' + (d.sel + 1) + ' of ' + um.length, sel:d.sel, detail:false, rows:um.map(function(b){ return { name:cut(b.text, w - 8) }; }), hint:'↑↓ move · enter fork here · esc close' }, w, maxH);
+    case 'agents':
+      var runs = S.blocks.filter(function(b){ return b.tool === 'Agent'; });
+      return listPane({ title:'Subagent runs', facts:'', sel:d.sel, detail:false, rows:runs.map(function(b){ var p = b.target.split(' · '); return { name:p[0] + ' · ' + (b.state === 'running' ? 'running' : b.state === 'done' ? 'complete' : 'interrupted') + ' · ' + p.slice(1).join(' · ') + ' · dispatch-7f3c…' }; }), hint:'↑↓ move · enter open · esc close' }, w, maxH);
+    case 'keys': return keysPane(d, w, maxH);
+  }
+  return null;
+}
+var SET_MAIN = [['Tools', '1 on', 'Enable or disable tools and tool groups (web, semantic search), each priced by what its schema costs per turn. Changes persist across sessions.'], ['Tool output', '200 lines · 8 KB', 'How much tool output the model sees.'], ['Models', 'all models', 'Which models ctrl+x m cycles through. Opens Scoped models.'], ['Context', '3 settings', 'Auto-compact and what goes into the context.'], ['Behavior', '6 settings', 'Thinking level, steering, follow-ups and double escape.'], ['Interface', '8 settings', 'Theme, thinking blocks, cursor, editor border and padding.'], ['Plugins', '3 settings', 'Plugin trust and updates.'], ['Images', '2 settings', 'Image paste and size.'], ['Learning', '5 settings', 'What hoocode learns from your sessions.'], ['Advanced', '6 settings', 'Transport, retries and logs.']];
+function setRows(tab){
+  var st = S.st;
+  if (tab === 'Interface') return [['Theme', S.themeSet, 'theme'], ['Hide thinking', String(S.hideThinking), 'hide'], ['Show hardware cursor', String(st.cursor), 'cursor'], ['Editor border', st.border, 'border'], ['Editor padding', String(st.padding), 'padding'], ['Autocomplete max items', String(st.acmax), 'acmax'], ['Clear on shrink', String(st.shrink), 'shrink'], ['Terminal progress', String(st.progress), 'progress']];
+  if (tab === 'Behavior') return [['Thinking level', S.think, 'think'], ['Steering mode', st.steering, 'steering'], ['Follow-up mode', st.followup, 'followup'], ['Double escape', st.dblEsc, 'dblEsc'], ['Show tips', String(st.tips), 'tips'], ['Quiet startup', String(st.quiet), 'quiet']];
+  if (tab === 'Context') return [['Auto-compact', String(st.autocompact), 'autocompact'], ['Tree filter', st.treeFilter, 'treeFilter'], ['Transport', st.transport, 'transport']];
+  return [];
+}
+function settingsPane(d, w, maxH){
+  if (d.sub){
+    var rs = setRows(d.sub);
+    return listPane({ title:d.sub, facts:'/settings  ' + rs.length + ' settings', sel:d.sel, rows:rs.map(function(x){ return { name:x[0], cells:[x[1]], cell0:'f-text', desc:[x[0], ['current', x[1]], /true|false/.test(x[1]) ? 'Enter switches it.' : 'Enter changes it.'] }; }), hint:'↑↓ move · enter change · esc back' }, w, maxH);
+  }
+  var rows = SET_MAIN.filter(function(x){ return !d.filter || subseq(d.filter, x[0]); });
+  return listPane({ title:'Settings', facts:'/settings  4,140 tokens per turn · prompt 1,430 · tools 2,710', sel:Math.min(d.sel, rows.length - 1), filter:d.filter, rows:rows.map(function(x){ return { name:x[0], cells:[x[1]], desc:[x[0], ['current', x[1]], x[2]] }; }), hint:'↑↓ move · space toggle · enter open · esc close' }, w, maxH);
+}
+function keysPane(d, w, maxH){
+  var lay = d.layer || 'ctrl', rows = [];
+  if (lay === 'leader') LEADER.forEach(function(x){ rows.push({ name:'ctrl+x ' + x[0], cells:[x[1]], cell0:'f-text' }); });
+  else KEYS_PANE.forEach(function(g){ rows.push({ head:true, name:g[0] }); g[1].forEach(function(k){ rows.push({ name:k[0], cells:[k[1]], cell0:'f-text' }); }); });
+  if (d.filter) rows = rows.filter(function(x){ return !x.head && (x.name + ' ' + x.cells[0]).toLowerCase().indexOf(d.filter.toLowerCase()) >= 0; });
+  var tabs = row('b-pane'); put(tabs, '   ', ''); ['plain', 'ctrl', 'leader', 'alt'].forEach(function(t){ put(tabs, ' ' + t + ' ', t === lay ? 'b-sel f-text f-b' : 'f-dim', 'klayer', t); put(tabs, ' ', ''); });
+  if (d.sel >= rows.length) d.sel = rows.length - 1; if (d.sel < 0) d.sel = 0;
+  return listPane({ title:'Keys', facts:'?   137 bindings · ' + rows.filter(function(x){ return !x.head; }).length + ' shown', before:[rcut(rpad(tabs, w), w)], sel:d.sel, filter:d.filter, detail:false, rows:rows, hint:'↑↓ move · ←→ layer · esc close' }, w, maxH);
+}
+
+/* ---------- the whole screen ---------- */
+function screen(W, H){
+  var top = [], bottom = [];
+  if (S.quit){
+    var rows = [put(row(), '', '')];
+    rows.push(put(row(), ' sam@studio wrap % hoocode', 'f-text'));
+    rows.push(put(row(), ' Resume this session with: hoocode --resume ' + S.session, 'f-dim'));
+    rows.push(put(row(), ' sam@studio wrap % ', 'f-text'));
+    while (rows.length < H) rows.push(row());
+    return rows;
+  }
+  if (S.attach){ var ab = blockById(S.attach), r = row(); put(r, ' ', ''); put(r, '›', 'f-accent'); put(r, ' ' + ab.target + ' · ' + (ab.state === 'running' ? 'running' : 'done') + ' · esc back', 'f-dim'); top.push(rcut(r, W)); }
+  else if (!S.blocks.length) { top.push(put(row(), ' hoocode v' + VERSION, 'f-text f-b')); top.push(put(row(), ' ' + CWD + ' · 12 skills · 4 agents', 'f-dim')); }
+  else top.push(row());
+  var maxDlg = Math.max(6, Math.floor(H * 0.62));
+  var dlg = dialogRows(W, maxDlg);
+  var tr = taskRows(W), nr = noticeRows(W, tr.length > 0);
+  var panel = tr.concat(nr);
+  if (dlg && dlg.length > maxDlg) dlg = dlg.slice(0, maxDlg - 1).concat([dlg[dlg.length - 1]]);
+  var mr = menuRows(W), trr = transientRows(W), qr = queuedRows(W), pr = dlg ? dlg : promptRows(W);
+  function pin(list, id){ if (list.length) list[0].pin = id; }
+  pin(top, S.attach ? 'AT' : 'H1'); pin(tr, 'TP'); pin(mr, 'M1'); pin(trr, S.leader ? 'LD' : 'RT'); pin(qr, 'Q1'); pin(pr, dlg ? 'D1' : (S.attach ? 'AT' : 'P1'));
+  bottom = bottom.concat(panel).concat(mr).concat(trr).concat(qr).concat(pr);
+  bottom.push(null); /* status line goes here after the body is known */
+  var bodyH = Math.max(3, H - top.length - bottom.length);
+  /* the transcript, with the scrollbar column kept */
+  var tw = W - 1, all = transcriptRows(tw), n = all.length;
+  var v = S.view, start;
+  if (!v.pinned){ start = Math.max(0, n - bodyH); v.top = start; v.n0 = n; }
+  else {
+    if (v.wantFocus && v.focus != null){ var fi = -1; all.forEach(function(x, i){ if (fi < 0 && x.blk === v.focus) fi = i; }); if (fi >= 0 && (fi < v.top || fi >= v.top + bodyH)) v.top = Math.max(0, fi - 2); v.wantFocus = false; }
+    if (v.search && v.search.jump != null){ v.top = Math.max(0, v.search.jump - Math.floor(bodyH / 2)); v.search.jump = null; }
+    v.top = Math.max(0, Math.min(v.top, Math.max(0, n - bodyH))); start = v.top;
+  }
+  var vis = all.slice(start, start + bodyH);
+  var hits = v.search ? searchHits(all) : [];
+  var body = [];
+  var pad0 = bodyH - vis.length;
+  for (var i = 0; i < pad0; i++) body.push(rpad(row(), W));
+  var thumbA = -1, thumbB = -1, tpinned = false;
+  if (v.pinned && n > bodyH){ var th = Math.max(1, Math.round(bodyH * bodyH / n)); thumbA = Math.round(start / n * bodyH); thumbB = thumbA + th; }
+  vis.forEach(function(x, j){
+    var r = row(x.bg); r.s = x.s.slice(); r.blk = x.blk;
+    if (!tpinned && x.blk != null){ var bb = blockById(x.blk); if (bb && bb.k === 'tool' && r.s.length > 2 && /[●◉◌⊗]/.test((r.s[1] || [''])[0])){ r.pin = 'TR'; tpinned = true; } }
+    if (v.focus != null && x.blk === v.focus) r.bg = 'b-sel';
+    if (hits.indexOf(start + j) >= 0) r.bg = 'b-hit';
+    rpad(r, tw); rcut(r, tw);
+    var sb = v.pinned && n > bodyH ? (j + pad0 >= thumbA && j + pad0 < thumbB ? ['┃', 'f-accent'] : ['░', 'f-faint']) : [' ', ''];
+    if (x.blk != null) r.s.forEach(function(s){ if (!s[2]) { s[2] = 'blk'; s[3] = String(x.blk); } });
+    r.s.push([sb[0], sb[1] + ' b-base', 'sb', '']);
+    body.push(r);
+  });
+  v.vis = { a:start + 1, b:Math.min(n, start + bodyH), n:n, fresh:v.pinned && v.n0 != null && n > v.n0 ? n - v.n0 : 0 };
+  bottom[bottom.length - 1] = statusRow(W); bottom[bottom.length - 1].pin = 'S1';
+  var outRows = top.concat(body).concat(bottom);
+  return outRows.map(function(r){ var p = r.pin; r = rcut(rpad(r, W), W); r.pin = p; return r; });
+}
+function searchHits(all){
+  var s = S.view.search; if (!s || !s.q) return [];
+  all = all || transcriptRows(80);
+  var q = s.q.toLowerCase(), out = [];
+  all.forEach(function(r, i){ var t = r.s.map(function(x){ return x[0]; }).join('').toLowerCase(); if (t.indexOf(q) >= 0) out.push(i); });
+  return out;
+}
+function screenText(W, H){ return screen(W, H).map(function(r){ return r.s.map(function(x){ return x[0]; }).join(''); }).join('\n'); }
+
+/* ================= hoocode v5: keys, as the keymap and "Where a key acts" say ================= */
+/* key names: 'enter', 'esc', 'tab', 'shift+tab', 'up', 'down', 'left', 'right', 'backspace', 'delete', 'home', 'end',
+   'pgup', 'pgdn', 'shift+enter', 'ctrl+x', 'ctrl+c', 'ctrl+d', 'ctrl+r', 'ctrl+a', 'ctrl+e', 'ctrl+u', 'ctrl+k', 'ctrl+w', or one printable character */
+var leaderTimer = null, whichTimer = null;
+function field(){
+  /* the text field that typed characters go to now */
+  var d = S.dlg;
+  if (S.rs) return { get:function(){ return S.rs.q; }, set:function(v){ S.rs.q = v; rsFind(); } };
+  if (S.view.search) return { get:function(){ return S.view.search.q; }, set:function(v){ S.view.search.q = v; S.view.search.found = false; } };
+  if (d && (d.kind === 'perm' || d.kind === 'question')) return { get:function(){ return d.reply; }, set:function(v){ d.reply = v; } };
+  if (d && d.filter != null && d.typing) return { get:function(){ return d.filter; }, set:function(v){ d.filter = v; d.sel = 0; } };
+  if (d) return null;
+  if (S.attach || S.quit) return null;
+  return { get:function(){ return S.prompt; }, set:function(v, c){ S.prompt = v; S.cur = c == null ? v.length : c; S.menuSel = 0; S.menuOff = false; }, prompt:true };
+}
+function typeText(t){
+  var f = field(); if (!f) return;
+  if (f.prompt){ S.prompt = S.prompt.slice(0, S.cur) + t + S.prompt.slice(S.cur); S.cur += t.length; S.menuSel = 0; S.menuOff = false; if (S.task.focus) S.task.focus = false; if (S.view.pinned && !S.view.focus) goLive(); }
+  else f.set(f.get() + t);
+}
+function leaderStart(sticky){
+  S.leader = { t0:Date.now(), shown:!!sticky, sticky:!!sticky };
+  clearTimeout(leaderTimer); clearTimeout(whichTimer);
+  if (!sticky){
+    whichTimer = setTimeout(function(){ if (S.leader){ S.leader.shown = true; emit(); } }, 400);
+    leaderTimer = setTimeout(function(){ if (S.leader){ S.leader = null; emit(); } }, 1500);
+  }
+}
+function leaderRun(k){
+  FLAGS.leader = 1; S.leader = null; clearTimeout(leaderTimer); clearTimeout(whichTimer);
+  switch (k){
+    case 'g': if (!['plan', 'agents', 'shell', 'mcp'].some(function(t){ return S.task[t].length; })){ notice('No tasks to show.'); break; } S.task.shown = !S.task.shown; S.task.focus = false; break;
+    case 'l': case 'L': cycleTab(k === 'l' ? 1 : -1); break;
+    case 'c': notice(lastProse() ? 'Copied the last reply as markdown + formatted text' : 'Nothing to copy yet'); break;
+    case 'n': attachNewest(); break;
+    case 'f': if (S.prompt.trim()){ if (working()) steer(S.prompt, true); else submit(S.prompt); } else notice('Type a message first'); break;
+    case 'd': if (S.queued.length){ var q = S.queued.pop(); S.prompt = q.text; S.cur = q.text.length; } else notice('Nothing queued'); break;
+    case 'h': S.dlg = { kind:'sessions', sel:0, filter:'' }; break;
+    case 'a': cycleMode(-1); break;
+    case 's': openSettings(); break;
+    case 'm': cycleModel(1); break;
+    case 'M': cycleModel(-1); break;
+    case 't': cycleThink(1); break;
+    case 'T': cycleThink(-1); break;
+    case '?': S.dlg = { kind:'keys', sel:0, filter:'', layer:'ctrl' }; break;
+    case '/': S.view.pinned = true; S.view.search = { q:'', found:false }; break;
+    case 'b': S.hideThinking = !S.hideThinking; notice(S.hideThinking ? 'Thinking blocks hidden' : 'Thinking blocks shown'); break;
+    case 'u': focusNewest(); break;
+    case 'o': toggleAll(); break;
+    case 'enter': typeText('\n'); break;
+    case 'e': case 'r': case 'w': case 'y': case 'z': case 'k': case 'v':
+      notice('ctrl+x ' + k + ' is not simulated in this prototype'); break;
+    default: notice('no binding', 'info', 1500);
+  }
+}
+function cycleTab(dir){
+  var tabs = ['plan', 'agents', 'shell', 'mcp'].filter(function(t){ return S.task[t].length; });
+  if (!tabs.length){ notice('No tasks to show.'); return; }
+  S.task.shown = true;
+  var i = tabs.indexOf(S.task.tab); S.task.tab = tabs[(i + dir + tabs.length) % tabs.length]; S.task.pick = 0;
+  notice('Task panel: ' + S.task.tab);
+}
+function attachNewest(){
+  var a = S.blocks.filter(function(b){ return b.tool === 'Agent'; }).pop();
+  if (!a){ notice('No Agent block to attach to'); return; }
+  FLAGS.attach = 1; S.attach = a.id; S.view = { pinned:false, top:0, focus:null, search:null };
+}
+function rsFind(){ var q = S.rs.q.toLowerCase(), h = S.hist.slice().reverse(); S.rs.match = ''; for (var i = 0; i < h.length; i++) if (!q || h[i].toLowerCase().indexOf(q) >= 0){ S.rs.match = h[i]; break; } }
+function scrollBy(n){ FLAGS.scroll = 1; var v = S.view; if (!v.pinned){ v.pinned = true; v.n0 = (v.vis && v.vis.n) || 0; } v.top = Math.max(0, (v.top || 0) + n); if (v.vis && v.top + (v.vis.b - v.vis.a + 1) >= v.vis.n && n > 0 && !v.focus && !v.search){ goLive(); } }
+
+function key(k){
+  if (S.quit) return false;
+  if (S.leader){ if (k === 'esc' || k === 'ctrl+x'){ S.leader = null; return true; } leaderRun(k); return true; }
+  var d = S.dlg, f = field();
+  var empty = f ? !f.get() : true;
+  /* reverse history search */
+  if (S.rs){
+    if (k === 'esc' || k === 'ctrl+c'){ S.rs = null; return true; }
+    if (k === 'enter'){ S.prompt = S.rs.match || S.prompt; S.cur = S.prompt.length; S.rs = null; return true; }
+    if (k === 'ctrl+r'){ return true; }
+    if (k === 'backspace'){ S.rs.q = S.rs.q.slice(0, -1); rsFind(); return true; }
+    if (k.length === 1){ S.rs.q += k; rsFind(); return true; }
+    return true;
+  }
+  /* transcript search */
+  if (S.view.search){
+    var sv = S.view.search;
+    if (k === 'esc'){ S.view.search = null; return true; }
+    if (k === 'enter'){ var hs = searchHits(); if (hs.length){ sv.idx = sv.found ? ((sv.idx || 0) + 1) % hs.length : hs.length - 1; sv.jump = hs[sv.idx]; sv.found = true; } return true; }
+    if (k === 'backspace'){ sv.q = sv.q.slice(0, -1); sv.found = false; return true; }
+    if (k.length === 1){ sv.q += k; sv.found = false; return true; }
+    return true;
+  }
+  /* attached view: read-only */
+  if (S.attach){ if (k === 'esc' || k === 'ctrl+c' || k === 'ctrl+d'){ S.attach = null; notice('Back to the session'); return true; } if (k === 'pgup') scrollBy(-10); if (k === 'pgdn') scrollBy(10); return true; }
+  if (d) return dialogKey(d, k, empty);
+  /* task panel focused */
+  if (S.task.focus){
+    var t = S.task, items = t[t.tab];
+    if (k === 'up'){ t.pick = Math.max(0, t.pick - 1); return true; }
+    if (k === 'down'){ t.pick = Math.min(items.length - 1, t.pick + 1); return true; }
+    if (k === 'left' || k === 'shift+tab' || k === 'right' || k === 'tab'){ var tabs = ['plan', 'agents', 'shell', 'mcp'].filter(function(x){ return t[x].length; }); t.tab = tabs[(tabs.indexOf(t.tab) + (k === 'left' || k === 'shift+tab' ? -1 : 1) + tabs.length) % tabs.length]; t.pick = 0; return true; }
+    if (k === 'esc'){ t.focus = false; return true; }
+    if (k === 'enter'){ var it = items[t.pick]; if (t.tab === 'agents' && it){ t.focus = false; S.attach = it.id; FLAGS.attach = 1; } else if (t.tab === 'shell' && it) notice(it.id + ': ' + it.t + (it.s === 'run' ? ' · running' : ' · finished')); return true; }
+    if (k === 'x'){ var it2 = items[t.pick]; if (t.xAt && Date.now() - t.xAt < 1500 && it2 && it2.s === 'run'){ it2.s = 'stop'; notice('Cancelled ' + (it2.id || it2.t)); t.xAt = 0; } else { t.xAt = Date.now(); notice('Press x again to cancel'); } return true; }
+    if (k.length === 1){ t.focus = false; typeText(k); return true; }
+    return true;
+  }
+  /* a block focused (pinned, prompt empty) */
+  if (S.view.focus != null && !S.prompt){
+    if (k === 'enter'){ toggleBlock(S.view.focus); return true; }
+    if (k === '{'){ moveFocus(-1); return true; }
+    if (k === '}'){ moveFocus(1); return true; }
+    if (k === 'y'){ notice('Copied the raw output'); return true; }
+    if (k === 'j' || k === 'down'){ S.view.top++; return true; }
+    if (k === 'k' || k === 'up'){ S.view.top = Math.max(0, S.view.top - 1); return true; }
+    if (k === '[' || k === ']'){ var us = S.blocks.filter(function(b){ return b.k === 'user'; }); if (us.length){ var cur0 = S.view.focus, ix = 0; us.forEach(function(b, i){ if (b.id <= cur0) ix = i; }); var nb = us[Math.max(0, Math.min(us.length - 1, ix + (k === ']' ? 1 : -1)))]; S.view.focus = nb.id; S.view.wantFocus = true; } return true; }
+    if (k === 'q' || k === 'esc'){ if (k === 'esc' && S.view.focus != null){ S.view.focus = null; } else goLive(); if (k === 'q') goLive(); return true; }
+  }
+  /* completion menu */
+  var mi = menuItems();
+  if (mi && mi.items.length){
+    if (k === 'up'){ S.menuSel = (S.menuSel - 1 + mi.items.length) % mi.items.length; return true; }
+    if (k === 'down'){ S.menuSel = (S.menuSel + 1) % mi.items.length; return true; }
+    if (k === 'esc'){ S.menuOff = true; return true; }
+    if (k === 'tab' || (k === 'enter' && mi.kind !== 'slash') || (k === 'enter' && mi.kind === 'slash' && S.prompt.slice(1) !== mi.items[S.menuSel][0])){ pickMenu(mi, S.menuSel, k === 'enter' && mi.kind === 'slash'); return true; }
+  }
+  switch (k){
+    case 'enter':
+      if (working()){ if (S.prompt.trim()){ steer(S.prompt, false); } return true; }
+      submit(S.prompt); return true;
+    case 'shift+enter': typeText('\n'); return true;
+    case 'esc':
+      if (working()){ interrupt(); return true; }
+      if (S.view.pinned){ goLive(); return true; }
+      if (S.notice){ S.notice = null; return true; }
+      return true;
+    case 'shift+tab': cycleMode(1); return true;
+    case 'tab': return true;
+    case 'ctrl+c': if (S.prompt){ S.prompt = ''; S.cur = 0; } else if (working()) interrupt(); else notice('ctrl+d quits'); return true;
+    case 'ctrl+d': if (!S.prompt) openQuit(); else { S.prompt = S.prompt.slice(0, S.cur) + S.prompt.slice(S.cur + 1); } return true;
+    case 'ctrl+r': if (!S.hist.length){ notice('No prompt history yet'); return true; } S.rs = { q:'', match:'' }; rsFind(); return true;
+    case 'ctrl+x': leaderStart(false); return true;
+    case 'ctrl+a': case 'home': S.cur = S.prompt.lastIndexOf('\n', S.cur - 1) + 1; return true;
+    case 'ctrl+e': case 'end': var e = S.prompt.indexOf('\n', S.cur); S.cur = e < 0 ? S.prompt.length : e; return true;
+    case 'ctrl+u': S.prompt = S.prompt.slice(S.cur); S.cur = 0; return true;
+    case 'ctrl+k': S.prompt = S.prompt.slice(0, S.cur); return true;
+    case 'ctrl+w': var b = S.prompt.slice(0, S.cur).replace(/\S+\s*$/, ''); S.prompt = b + S.prompt.slice(S.cur); S.cur = b.length; return true;
+    case 'backspace': if (S.cur > 0){ S.prompt = S.prompt.slice(0, S.cur - 1) + S.prompt.slice(S.cur); S.cur--; S.menuOff = false; } return true;
+    case 'delete': S.prompt = S.prompt.slice(0, S.cur) + S.prompt.slice(S.cur + 1); return true;
+    case 'left': S.cur = Math.max(0, S.cur - 1); return true;
+    case 'right': S.cur = Math.min(S.prompt.length, S.cur + 1); return true;
+    case 'up':
+      if (!S.prompt && S.queued.length){ var q = S.queued.pop(); S.prompt = q.text; S.cur = q.text.length; return true; }
+      if (S.prompt.slice(0, S.cur).indexOf('\n') >= 0){ S.cur = S.prompt.lastIndexOf('\n', S.cur - 1); return true; }
+      var hasRows = S.task.shown && ['plan', 'agents', 'shell', 'mcp'].some(function(t){ return S.task[t].length; });
+      if (hasRows && !S.view.pinned && !S.prompt){ S.task.focus = true; S.task.pick = Math.max(0, S.task[S.task.tab].length - 1); return true; }
+      if (!S.hist.length) return true;
+      S.hi = S.hi < 0 ? S.hist.length - 1 : Math.max(0, S.hi - 1); S.prompt = S.hist[S.hi]; S.cur = S.prompt.length; return true;
+    case 'down':
+      if (S.hi < 0) return true;
+      S.hi++; if (S.hi >= S.hist.length){ S.hi = -1; S.prompt = ''; } else S.prompt = S.hist[S.hi]; S.cur = S.prompt.length; return true;
+    case 'pgup': scrollBy(-10); return true;
+    case 'pgdn': scrollBy(10); return true;
+  }
+  if (k.length === 1){ typeText(k); return true; }
+  return false;
+}
+function pickMenu(mi, i, run){
+  var it = mi.items[i]; if (!it) return; FLAGS.slash = 1;
+  if (mi.kind === 'slash'){ S.prompt = '/' + it[0] + (it[0] === 'mode' ? ' ' : ''); S.cur = S.prompt.length; if (run && it[0] !== 'mode') submit(S.prompt); }
+  else if (mi.kind === 'file'){ var before = S.prompt.slice(0, mi.start); S.prompt = before + '@' + it[1] + ' ' + S.prompt.slice(S.cur); S.cur = before.length + it[1].length + 2; }
+  else { S.prompt = '/mode ' + it[0]; S.cur = S.prompt.length; submit(S.prompt); }
+  S.menuSel = 0;
+}
+function paneLen(d){
+  if (d.kind === 'models' || d.kind === 'scoped') return (d.list || []).length;
+  if (d.kind === 'settings') return d.sub ? setRows(d.sub).length : SET_MAIN.length;
+  if (d.kind === 'thinking') return THINK_LEVELS.length;
+  if (d.kind === 'theme') return THEME_NAMES.length;
+  if (d.kind === 'sessions') return SESSIONS.length;
+  if (d.kind === 'login') return PROVIDERS.length;
+  if (d.kind === 'fork') return userMsgs().length;
+  if (d.kind === 'agents') return S.blocks.filter(function(b){ return b.tool === 'Agent'; }).length;
+  if (d.kind === 'keys') return 999;
+  return 0;
+}
+function dialogKey(d, k, empty){
+  if (d.kind === 'perm'){
+    if (d.edit){
+      if (k === 'esc'){ d.edit = false; d.reply = ''; return true; }
+      if (k === 'enter'){ d.edited = d.reply; d.edit = false; d.reply = ''; answerPerm('yes'); return true; }
+      if (k === 'backspace'){ d.reply = d.reply.slice(0, -1); return true; }
+      if (k.length === 1){ d.reply += k; return true; }
+      return true;
+    }
+    if (empty){
+      if (k === 'y' || k === '1'){ answerPerm('yes'); return true; }
+      if (k === '2'){ answerPerm('always'); return true; }
+      if (k === 'a'){ d.sel = 1; return true; }
+      if (k === 'n' || k === '3'){ d.sel = 2; d.typingNo = true; if (k === 'n'){ answerPerm('no'); } return true; }
+      if (k === 'e'){ d.edit = true; d.reply = d.o.cmd.replace(/^Edit /, ''); return true; }
+    }
+    if (k === 'up'){ d.sel = Math.max(0, d.sel - 1); return true; }
+    if (k === 'down'){ d.sel = Math.min(2, d.sel + 1); return true; }
+    if (k === 'enter'){ if (d.reply){ answerPerm('no', d.reply); return true; } answerPerm(['yes', 'always', 'no'][d.sel]); return true; }
+    if (k === 'esc'){ if (d.reply){ d.reply = ''; return true; } answerPerm('no'); return true; }
+    if (k === 'backspace'){ d.reply = d.reply.slice(0, -1); return true; }
+    if (k.length === 1){ d.reply += k; return true; }
+    return true;
+  }
+  if (d.kind === 'question'){
+    var q = d.qs[d.qi];
+    if (empty && /^[1-9]$/.test(k) && +k <= q.opts.length){ answerQuestion(q.opts[+k - 1][0]); return true; }
+    if (k === 'up'){ d.sel = Math.max(0, d.sel - 1); return true; }
+    if (k === 'down'){ d.sel = Math.min(q.opts.length - 1, d.sel + 1); return true; }
+    if (k === 'enter'){ answerQuestion(d.reply || q.opts[d.sel][0]); return true; }
+    if (k === 'tab'){ answerQuestion(q.opts[d.sel][0]); return true; }
+    if (k === 'esc'){ skipQuestion(); return true; }
+    if (k === 'backspace'){ d.reply = d.reply.slice(0, -1); return true; }
+    if (k.length === 1){ d.reply += k; return true; }
+    return true;
+  }
+  if (d.kind === 'quit'){
+    if (k === 'esc'){ S.dlg = null; return true; }
+    if (!d.jobs && k === 'enter'){ quitNow(false); return true; }
+    if (d.jobs && k === 'k'){ quitNow(true); return true; }
+    if (d.jobs && k === 'l'){ quitNow(false); notice('job-1 keeps running'); return true; }
+    return true;
+  }
+  /* panes */
+  if (d.typing){
+    if (k === 'esc'){ if (d.filter){ d.filter = ''; } else d.typing = false; return true; }
+    if (k === 'backspace'){ d.filter = d.filter.slice(0, -1); d.sel = 0; return true; }
+    if (k.length === 1){ d.filter += k; d.sel = 0; return true; }
+  }
+  var n = paneLen(d);
+  if (k === 'up' || (empty && !d.typing && k === 'k')){ d.sel = Math.max(0, d.sel - 1); if (d.kind === 'keys') skipHead(d, -1); if (d.kind === 'theme') previewTheme(d); return true; }
+  if (k === 'down' || (empty && !d.typing && k === 'j')){ d.sel = Math.min(n - 1, d.sel + 1); if (d.kind === 'keys') skipHead(d, 1); if (d.kind === 'theme') previewTheme(d); return true; }
+  if (d.kind === 'keys' && (k === 'left' || k === 'right')){ var ls = ['plain', 'ctrl', 'leader', 'alt'], i = ls.indexOf(d.layer || 'ctrl'); var nl = ls[(i + (k === 'right' ? 1 : -1) + 4) % 4]; if (nl === 'plain' || nl === 'alt'){ notice('The ' + nl + ' layer is not simulated: ctrl and leader are'); nl = k === 'right' ? (nl === 'alt' ? 'ctrl' : 'ctrl') : 'leader'; } d.layer = nl; d.sel = 0; return true; }
+  if (k === 'esc' || (empty && !d.typing && k === 'q')){
+    if (d.kind === 'thinking' || d.kind === 'theme'){ if (d.kind === 'theme') S.themeSet = d.orig; S.dlg = { kind:'settings', sel:d.back || 0, filter:'', sub:d.kind === 'thinking' ? 'Behavior' : 'Interface' }; return true; }
+    if (d.kind === 'settings' && d.sub){ S.dlg = { kind:'settings', sel:SET_MAIN.map(function(x){ return x[0]; }).indexOf(d.sub), filter:'' }; return true; }
+    if (d.kind === 'scoped' && d.fromSettings){ S.dlg = { kind:'settings', sel:2, filter:'' }; return true; }
+    S.dlg = null; return true;
+  }
+  if (k === '/' && d.filter != null && empty){ d.typing = true; return true; }
+  if (k === ' ' && d.kind === 'scoped'){ var m = MODELS[d.list[d.sel]]; if (m){ if (m.scoped && scopedIdx().length === 1){ notice('Keep at least one model'); return true; } m.scoped = !m.scoped; } return true; }
+  if (k === 'enter') return paneEnter(d);
+  if (k.length === 1 && d.filter != null){ d.typing = true; d.filter += k; d.sel = 0; return true; }
+  return true;
+}
+function skipHead(d, dir){ var rows = []; if ((d.layer || 'ctrl') === 'ctrl' && !d.filter){ KEYS_PANE.forEach(function(g){ rows.push(1); g[1].forEach(function(){ rows.push(0); }); }); if (rows[d.sel]) d.sel = Math.max(1, Math.min(rows.length - 1, d.sel + dir)); } }
+function previewTheme(d){ S.themeSet = THEME_NAMES[d.sel]; }
+function paneEnter(d){
+  switch (d.kind){
+    case 'models': var mi = d.list[d.sel]; if (mi != null){ S.model = mi; notice('Switched to ' + MODELS[mi].name); } S.dlg = null; return true;
+    case 'scoped': S.dlg = d.fromSettings ? { kind:'settings', sel:2, filter:'' } : null; notice(scopedIdx().length + ' models in the cycle'); return true;
+    case 'thinking': S.think = THINK_LEVELS[d.sel][0]; notice('Thinking level: ' + S.think); S.dlg = { kind:'settings', sel:0, filter:'', sub:'Behavior' }; return true;
+    case 'theme': S.themeSet = THEME_NAMES[d.sel]; FLAGS.theme = 1; notice('Theme: ' + S.themeSet); S.dlg = { kind:'settings', sel:0, filter:'', sub:'Interface' }; return true;
+    case 'sessions': var s = SESSIONS[d.sel]; S.dlg = null; resumeSession(s); return true;
+    case 'login':
+      var p = PROVIDERS[d.sel]; S.dlg = null;
+      if (d.out){ if (d.sel === 0){ S.signedIn = false; notice('Logged out of Anthropic'); } else notice('Logged out of ' + p[0]); return true; }
+      if (d.sel === 0){ if (S.signedIn) notice('Anthropic is already signed in'); else { S.signedIn = true; S.notice = null; notice('Signed in to Anthropic'); } }
+      else if (p[1] === 'configured') notice(p[0] + ' is already signed in'); else notice('Signing in to ' + p[0] + ' is not simulated in this prototype');
+      return true;
+    case 'fork':
+      var um = userMsgs()[d.sel]; S.dlg = null; if (!um) return true;
+      var keepTo = S.blocks.indexOf(um); var blocks = S.blocks.slice(0, keepTo);
+      S.blocks = blocks; S.prompt = um.text; S.cur = um.text.length; S.session = S.session.split('-')[0] + '-fork'; S.task.plan = []; S.last = null;
+      notice('Forked at message ' + (d.sel + 1) + ': edit and send'); goLive(); return true;
+    case 'agents': var runs = S.blocks.filter(function(b){ return b.tool === 'Agent'; }); S.dlg = null; if (runs[d.sel]){ S.attach = runs[d.sel].id; FLAGS.attach = 1; } return true;
+    case 'keys': return true;
+    case 'settings':
+      if (!d.sub){
+        var rows = SET_MAIN.filter(function(x){ return !d.filter || subseq(d.filter, x[0]); }), name = (rows[d.sel] || [])[0];
+        if (name === 'Interface' || name === 'Behavior' || name === 'Context'){ S.dlg = { kind:'settings', sel:0, filter:null, sub:name }; return true; }
+        if (name === 'Models'){ S.dlg = { kind:'scoped', sel:0, filter:'', fromSettings:true }; return true; }
+        notice(name + ' is not simulated in this prototype'); return true;
+      }
+      var r = setRows(d.sub)[d.sel], key2 = r[2], st = S.st;
+      if (key2 === 'theme'){ S.dlg = { kind:'theme', sel:THEME_NAMES.indexOf(S.themeSet), orig:S.themeSet, back:d.sel }; return true; }
+      if (key2 === 'think'){ S.dlg = { kind:'thinking', sel:THINK_LEVELS.map(function(x){ return x[0]; }).indexOf(S.think), back:d.sel }; return true; }
+      if (key2 === 'hide'){ S.hideThinking = !S.hideThinking; return true; }
+      var cyc = { border:['box', 'top', 'none'], padding:[0, 1, 2], acmax:[5, 10, 15], steering:['one-at-a-time', 'all'], followup:['one-at-a-time', 'all'], dblEsc:['tree', 'fork', 'none'], treeFilter:['default', 'no-tools', 'user-only'], transport:['sse', 'websocket'] };
+      if (cyc[key2]){ var arr = cyc[key2], ci = arr.indexOf(st[key2]); st[key2] = arr[(ci + 1) % arr.length]; }
+      else st[key2] = !st[key2];
+      return true;
+  }
+  return true;
+}
+function resumeSession(s){
+  var keep = { themeSet:S.themeSet, model:S.model, think:S.think, mode:S.mode, signedIn:S.signedIn, st:S.st };
+  S = freshSession(); for (var k in keep) S[k] = keep[k];
+  S.session = s.slug; S.turns = 1;
+  addBlock({ k:'user', text:s.first });
+  addBlock({ k:'prose', md:'(Resumed session **' + s.name + '**, ' + s.msgs + ' messages. Earlier turns are folded in this prototype.)' });
+  notice('Resumed ' + s.name);
+}
+/* clicks on the screen */
+function clickCell(act, arg){
+  switch (act){
+    case 'blk': var b = blockById(+arg) || (+arg === -1 ? S.res : null); if (!b) return; if (+arg === -1){ S.res.open = !S.res.open; return; } if (S.view.pinned){ S.view.focus = b.id; } toggleBlock(b.id); return;
+    case 'menu': var mi = menuItems(); if (mi){ S.menuSel = +arg; pickMenu(mi, +arg, true); } return;
+    case 'perm': answerPerm(arg); return;
+    case 'qopt': answerQuestion(S.dlg.qs[S.dlg.qi].opts[+arg][0]); return;
+    case 'pick': if (S.dlg){ if (S.dlg.sel === +arg) paneEnter(S.dlg); else { S.dlg.sel = +arg; if (S.dlg.kind === 'theme') previewTheme(S.dlg); } } return;
+    case 'lead': leaderRun(arg); return;
+    case 'ptab': S.task.tab = arg; S.task.pick = 0; return;
+    case 'klayer': if (arg === 'plain' || arg === 'alt'){ notice('The ' + arg + ' layer is not simulated: ctrl and leader are'); return; } S.dlg.layer = arg; S.dlg.sel = 0; return;
+  }
+}
+
+/* ================= hoocode v5 shell: the page around the terminal ================= */
+var TRY = [
+  ['prompt', 'Run a prompt from the pink panel, for example <b>Fix the failing wrap test</b>.'],
+  ['perm', 'Answer the <b>Allow Edit?</b> or <b>Allow Shell?</b> dialog: press 1, 2 or 3, or tap a row.'],
+  ['open', 'Open a tool row: click it, or press <code>ctrl+x u</code> then <code>enter</code>.'],
+  ['slash', 'Type <code>/</code> in the terminal and pick a command from the menu.'],
+  ['settings', 'Open <code>/settings</code>, go to Interface, and change the Theme.'],
+  ['leader', 'Press <code>ctrl+x</code> (the pink key bar has it) and then a key, for example <code>m</code>.'],
+  ['scroll', 'Scroll the transcript up with PgUp or the mouse wheel; esc goes back to live.'],
+  ['attach', 'After <b>Research how sessions are saved</b>, press <code>ctrl+x n</code> to read the subagent\'s own log.'],
+  ['quit', 'Start the benchmarks in the background, then quit with <code>/quit</code> or <code>ctrl+d</code>.'],
+  ['phone', 'Switch Layout to Phone, or open the page on your phone.']
+];
+var PROMPT_KEYS = CHIP_ORDER;
+var CMD_CHIPS = ['/model', '/settings', '/resume', '/hotkeys', '/login', '/fork', '/agents', '/session', '/compact', '/new', '/quit', '@', '!git status'];
+var VKEYS = [['esc', 'esc'], ['tab', 'tab'], ['shift+tab', '⇧tab'], ['up', '↑'], ['down', '↓'], ['left', '←'], ['right', '→'], ['enter', 'enter'], ['ctrl+x', 'ctrl+x'], ['ctrl+c', 'ctrl+c'], ['ctrl+r', 'ctrl+r'], ['ctrl+d', 'ctrl+d'], ['pgup', 'PgUp'], ['pgdn', 'PgDn'], ['{', '{'], ['}', '}']];
+var WIDTHS = ['auto', '120', '100', '80', '60', '40'];
+function freshUI(){ return { layout:'auto', themePick:'System', theme:'dark', width:'auto', labels:false, notes:false, notesTab:0, tryOpen:false, done:{}, focused:false, typing:false }; }
+var UI = freshUI();
+try { var sv = JSON.parse(localStorage.getItem('hoocodeProto5') || 'null'); if (sv){ ['layout', 'themePick', 'width'].forEach(function(k){ if (sv[k] != null) UI[k] = sv[k]; }); if (sv.done) UI.done = sv.done; } } catch (x) {}
+function save(){ try { localStorage.setItem('hoocodeProto5', JSON.stringify({ layout:UI.layout, themePick:UI.themePick, width:UI.width, done:UI.done })); } catch (x) {} }
+if (['auto', 'desktop', 'phone'].indexOf(UI.layout) < 0) UI.layout = 'auto';
+if (['System', 'Light', 'Dark'].indexOf(UI.themePick) < 0) UI.themePick = 'System';
+if (WIDTHS.indexOf(UI.width) < 0) UI.width = 'auto';
+function resolveTheme(){
+  var dark = UI.themePick === 'Dark';
+  if (UI.themePick === 'System'){ try { dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); } catch (x) {} }
+  UI.theme = dark ? 'dark' : 'light';
+}
+function curLayout(){ if (UI.layout !== 'auto') return UI.layout; return (window.innerWidth || 1200) < 700 ? 'phone' : 'desktop'; }
+function phone(){ return curLayout() === 'phone'; }
+function termTheme(){ return S.themeSet === 'auto' ? UI.theme : S.themeSet; }
+function mark(k){ if (!UI.done[k]){ UI.done[k] = true; save(); if (UI.tryOpen) renderTry(); } }
+
+/* ---------- measuring: how many columns and rows fit ---------- */
+var cw = 0, lh = 0, FONT = 13.5;
+function measure(px){
+  var m = document.createElement('span'); m.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font-size:' + px + 'px'; m.className = 'scr'; m.textContent = new Array(101).join('M');
+  var host = $('scr'); host.appendChild(m); var w = m.getBoundingClientRect().width / 100; host.removeChild(m); return w || px * 0.6;
+}
+var GRID = { W:100, H:30 };
+function grid(){
+  var vw = Math.max(320, Math.min(window.innerWidth || 1200, document.documentElement.clientWidth || 9999));
+  var avail = (UI.notes && vw > 760 ? vw - 440 : vw) - (phone() ? 12 : 34) - 14;
+  var ph = phone();
+  FONT = ph ? 13 : 13.5;
+  cw = measure(FONT);
+  var fit = Math.floor(avail / cw), W;
+  if (UI.width === 'auto') W = Math.min(ph ? 64 : 120, fit);
+  else { W = +UI.width; if (W > fit){ FONT = Math.max(8, Math.floor(FONT * fit / W * 10) / 10); cw = measure(FONT); } }
+  W = Math.max(36, W);
+  lh = Math.round(FONT * 1.36);
+  var vh = window.innerHeight || 900;
+  var H = ph ? Math.max(20, Math.min(30, Math.floor((vh * 0.62) / lh))) : Math.max(22, Math.min(32, Math.floor((vh - 40 - 30 - 250) / lh)));
+  GRID = { W:W, H:H };
+  return GRID;
+}
+
+/* ---------- drawing ---------- */
+var GLYPH = /[^\x00-\x7e]/;
+function cellHtml(t){
+  var h = '', run = '';
+  for (var i = 0; i < t.length; i++){ var c = t.charAt(i); if (GLYPH.test(c)){ if (run){ h += esc(run); run = ''; } h += '<i class="g">' + esc(c) + '</i>'; } else run += c; }
+  return h + esc(run);
+}
+function rowsHtml(rows){
+  return rows.map(function(r){
+    var segs = [], lastKey = null;
+    r.s.forEach(function(x){ var k = x[1] + '|' + x[2] + '|' + x[3]; if (k === lastKey) segs[segs.length - 1][0] += x[0]; else { segs.push([x[0], x[1], x[2], x[3]]); lastKey = k; } });
+    return '<div class="tr ' + (r.bg || '') + '"' + (r.pin ? ' data-pin="' + r.pin + '"' : '') + '>' + segs.map(function(x){ return '<span' + (x[1] ? ' class="' + x[1] + '"' : '') + (x[2] ? ' data-a="' + x[2] + '" data-g="' + esc(x[3]) + '"' : '') + '>' + cellHtml(x[0]) + '</span>'; }).join('') + '</div>';
+  }).join('');
+}
+function setPressed(id, val){ Array.prototype.forEach.call($(id).querySelectorAll('button'), function(b){ b.setAttribute('aria-pressed', String(b.dataset.v === val)); }); }
+var lastCtrl = '';
+function emit(){
+  resolveTheme();
+  document.documentElement.setAttribute('data-theme', UI.theme);
+  setPressed('pLayout', UI.layout); setPressed('pTheme', UI.themePick); $('pTry').setAttribute('aria-pressed', String(UI.tryOpen));
+  document.body.classList.toggle('phone', phone());
+  var g = grid(), scr = $('scr');
+  scr.setAttribute('data-tt', termTheme());
+  scr.style.fontSize = FONT + 'px'; scr.style.setProperty('--lh', lh + 'px'); $('term').style.setProperty('--lh', lh + 'px');
+  scr.style.width = Math.ceil(g.W * cw + 12) + 'px';
+  scr.innerHTML = rowsHtml(screen(g.W, g.H));
+  scr.classList.toggle('foc', UI.focused);
+  $('tapme').textContent = phone() ? 'tap to type' : 'click to type';
+  $('ttitle').textContent = 'hoocode — ' + CWD + ' — ' + g.W + '×' + g.H;
+  $('flabel').innerHTML = '<b>Terminal</b> · ' + g.W + ' columns × ' + g.H + ' rows · theme ' + esc(termTheme()) + (S.themeSet === 'auto' ? ' (auto follows the page)' : '') + (phone() ? '' : ' · click the terminal and type, or use the pink panel');
+  var ch = ctrlHtml(); if (ch !== lastCtrl){ $('ctrl').innerHTML = ch; lastCtrl = ch; }
+  $('cstat').innerHTML = statusHelp();
+  Object.keys(FLAGS).forEach(function(k){ mark(k); });
+  if (phone()) mark('phone');
+  syncKin();
+  save();
+}
+function statusHelp(){
+  var d = S.dlg;
+  if (S.quit) return 'hoocode has quit. <b>Start again</b> runs it again in this terminal.';
+  if (S.attach) return 'Read-only: the subagent\'s own log. Press <b>esc</b> to go back.';
+  if (S.leader) return 'Leader pending: press a key, for example <b>m</b> (model), <b>s</b> (settings), <b>g</b> (task panel), <b>n</b> (attach). <b>esc</b> cancels.';
+  if (d && d.kind === 'perm') return 'The agent asks first: press <b>1</b> yes, <b>2</b> always, <b>3</b> no, or <b>e</b> to edit. Typing a reply and enter says no with a reason.';
+  if (d && d.kind === 'question') return 'The agent asks you: press a number, or type your own answer and press enter. <b>esc</b> skips and the agent uses the default.';
+  if (d && d.kind === 'quit') return d.jobs ? 'A job is running: <b>k</b> stops it and quits, <b>l</b> leaves it running, <b>esc</b> stays.' : '<b>enter</b> quits, <b>esc</b> stays.';
+  if (d) return 'A pane: ↑ ↓ (or j k) move, <b>enter</b> opens or sets, typing filters, <b>esc</b> goes back. Tap a row to select it, tap again to open it.';
+  if (S.rs) return 'Prompt history: type to search, <b>enter</b> uses the match.';
+  if (S.view.search) return 'Transcript search: type, then <b>enter</b> finds the next match. <b>esc</b> closes.';
+  if (S.view.focus != null) return 'A block is focused: <b>enter</b> opens or closes it, <b>{ }</b> move, <b>esc</b> clears.';
+  if (S.view.pinned) return 'Scrolled up: the view holds still. <b>ctrl+x u</b> focuses the newest tool row, <b>esc</b> goes back to live.';
+  if (S.work) return 'The mock model is working. Type and press enter to steer it, or press <b>esc</b> to stop.';
+  if (S.task.focus) return 'The task panel has the keyboard: ↑ ↓ move, ← → change tab, <b>esc</b> gives it back.';
+  if (menuItems() && menuItems().items.length) return '↑ ↓ pick, <b>tab</b> completes, <b>enter</b> runs. <b>esc</b> closes the menu.';
+  return 'Run a prompt, type <code>/</code> for commands, <code>@</code> for files or <code>!</code> for a shell command. Tool rows open when you click them.';
+}
+function ctrlHtml(){
+  var busy = !!S.work || !!S.dlg || S.quit || !!S.attach;
+  var h = '<div class="crow" data-pin="PR"><span class="lab">Prompts</span>' + PROMPT_KEYS.map(function(k){ return '<button class="pchip" data-run="' + k + '"' + (busy && !S.work ? ' disabled' : '') + '>' + esc(SCEN[k].chip) + '</button>'; }).join('') + '</div>';
+  h += '<div class="crow" data-pin="CM"><span class="lab">Commands</span>' + CMD_CHIPS.map(function(c){ return '<button class="cchip" data-type="' + esc(c) + '">' + esc(c) + '</button>'; }).join('') + '</div>';
+  h += '<div class="crow keys" data-pin="KB"><span class="lab">Keys</span>' + VKEYS.map(function(k){ return '<button class="kc' + (k[1].length > 3 ? ' wide' : '') + '" data-key="' + k[0] + '"' + (k[0] === 'ctrl+x' ? ' aria-pressed="' + !!S.leader + '"' : '') + '>' + esc(k[1]) + '</button>'; }).join('') + '</div>';
+  h += '<div class="crow" data-pin="SI"><span class="lab">Situations</span>' +
+    '<button class="chip" data-sit="signin" aria-pressed="' + !S.signedIn + '">Not signed in</button>' +
+    '<button class="chip" data-sit="ctx" aria-pressed="' + S.ctxFull + '">Context almost full</button>' +
+    '<button class="chip" data-sit="over" aria-pressed="' + S.overload + '">Model overloaded</button>' +
+    (S.quit ? '<button class="chip" data-sit="restart" aria-pressed="true">Start again</button>' : '') +
+    '<span class="lab" style="margin-left:10px" data-pin="WD">Width</span>' + WIDTHS.map(function(w){ return '<button class="chip" data-w="' + w + '" aria-pressed="' + (UI.width === w) + '">' + (w === 'auto' ? 'Auto' : w) + '</button>'; }).join('') + '</div>';
+  h += '<div class="cstat" id="cstat"></div>';
+  return h;
+}
+function toast(t){ var el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(function(){ el.classList.remove('on'); }, 1900); }
+function renderTry(){
+  var p = $('trypan'); p.hidden = !UI.tryOpen; if (!UI.tryOpen){ p.innerHTML = ''; return; }
+  var n = 0;
+  var items = TRY.map(function(t){ var d = !!UI.done[t[0]]; if (d) n++; return '<li class="' + (d ? 'done' : '') + '"><i>' + (d ? '✓' : '') + '</i><span>' + t[1] + '</span></li>'; }).join('');
+  p.innerHTML = '<h4><span>What to try · ' + n + ' of ' + TRY.length + '</span><button class="pbtn" id="tryReset">Clear ticks</button><button class="pbtn" id="tryClose">✕</button></h4><ol>' + items + '</ol><div class="tp">Ticks follow what you do in the terminal. Nothing leaves this page.</div>';
+}
+
+/* ---------- input: the hidden text field takes typing, also from a phone keyboard ---------- */
+var kin = $('kin'), SENT = '​';
+function syncKin(){ if (kin.value !== SENT){ kin.value = SENT; } try { kin.setSelectionRange(1, 1); } catch (x) {} }
+function focusTerm(){ UI.focused = true; $('scr').classList.add('foc'); try { kin.focus({ preventScroll:true }); } catch (x) { kin.focus(); } syncKin(); }
+kin.addEventListener('focus', function(){ UI.focused = true; $('scr').classList.add('foc'); });
+kin.addEventListener('blur', function(){ UI.focused = false; $('scr').classList.remove('foc'); });
+function press(k){ if (key(k)) emit(); }
+kin.addEventListener('input', function(){
+  var v = kin.value;
+  if (v.indexOf(SENT) < 0 && v.length === 0){ press('backspace'); syncKin(); return; }
+  var t = v.replace(SENT, '');
+  if (!t){ syncKin(); return; }
+  syncKin();
+  for (var i = 0; i < t.length; i++){ var c = t.charAt(i); if (c === '\n') key('enter'); else key(c); }
+  emit();
+});
+var CTRL = { x:'ctrl+x', c:'ctrl+c', d:'ctrl+d', r:'ctrl+r', a:'ctrl+a', e:'ctrl+e', u:'ctrl+u', k:'ctrl+k' };
+var NAMED = { Enter:'enter', Escape:'esc', Tab:'tab', ArrowUp:'up', ArrowDown:'down', ArrowLeft:'left', ArrowRight:'right', Backspace:'backspace', Delete:'delete', Home:'home', End:'end', PageUp:'pgup', PageDown:'pgdn' };
+document.addEventListener('keydown', function(e){
+  var t = e.target;
+  if (t && t !== kin && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  if (t && t.closest && t.closest('.notes')) return;
+  if (!UI.focused && t !== kin) return;
+  if (e.isComposing || e.keyCode === 229) return;
+  var k = null;
+  if (e.metaKey || e.altKey) return;
+  if (e.ctrlKey){ k = CTRL[e.key.toLowerCase()] || null; if (!k) return; }
+  else if (NAMED[e.key]){ k = NAMED[e.key]; if (k === 'tab' && e.shiftKey) k = 'shift+tab'; if (k === 'enter' && e.shiftKey) k = 'shift+enter'; }
+  else if (e.key && e.key.length === 1) k = e.key;
+  if (!k) return;
+  e.preventDefault();
+  press(k);
+});
+
+/* ---------- clicks and taps ---------- */
+var pinPop = null;
+function popClose(){ if (pinPop){ pinPop.remove(); pinPop = null; } }
+var typing = null;
+function typeIn(text, submitAfter){
+  if (typing) return;
+  if (S.quit){ toast('hoocode has quit: tap Start again'); return; }
+  if (S.dlg || S.attach){ toast('Close the open dialog first (esc)'); return; }
+  goLive(); S.task.focus = false;
+  S.prompt = ''; S.cur = 0; var i = 0;
+  typing = setInterval(function(){
+    if (i < text.length){ typeText(text.charAt(i++)); emit(); return; }
+    clearInterval(typing); typing = null;
+    if (submitAfter) key('enter');
+    emit();
+  }, text.length > 20 ? 14 : 28);
+}
+document.addEventListener('pointerdown', function(e){
+  /* keep the keyboard up when a pink key is tapped */
+  if (e.target.closest && e.target.closest('[data-key]')) e.preventDefault();
+});
+document.addEventListener('click', function(e){
+  var t = e.target;
+  if (UI.labels){
+    if (t.closest && t.closest('.pin-pop')) return;
+    var el = t.closest && t.closest('[data-pin]');
+    popClose(); if (!el) return; e.preventDefault(); e.stopPropagation();
+    var p = POINTS[el.dataset.pin]; if (!p) return;
+    pinPop = document.createElement('div'); pinPop.className = 'pin-pop';
+    pinPop.innerHTML = '<h4>' + esc(el.dataset.pin) + ' · ' + esc(p[0]) + '</h4><div>' + esc(p[1]) + '</div><div class="ref">' + esc(p[2]) + '</div>';
+    document.body.appendChild(pinPop);
+    var r = el.getBoundingClientRect(), x = Math.min(Math.max(8, r.left), (window.innerWidth || 800) - 310), y = r.bottom + 6;
+    if (y + 170 > (window.innerHeight || 800)) y = Math.max(48, r.top - 170);
+    pinPop.style.left = x + 'px'; pinPop.style.top = y + 'px';
+    return;
+  }
+  if (t.closest('#tryClose')){ UI.tryOpen = false; emit(); renderTry(); return; }
+  if (t.closest('#tryReset')){ UI.done = {}; FLAGS = {}; save(); renderTry(); return; }
+  var b;
+  if ((b = t.closest('#scr'))){
+    var a = t.closest('[data-a]');
+    if (a && a.dataset.a !== 'focus' && a.dataset.a !== 'sb'){ clickCell(a.dataset.a, a.dataset.g); emit(); }
+    focusTerm(); return;
+  }
+  if ((b = t.closest('[data-run]'))){ focusTerm(); var sc = SCEN[b.dataset.run]; typeIn(sc.chip, true); return; }
+  if ((b = t.closest('[data-type]'))){ focusTerm(); var c = b.dataset.type; if (c === '@'){ if (S.dlg || S.quit) return; typeText((S.prompt && !/\s$/.test(S.prompt) ? ' ' : '') + '@'); emit(); return; } typeIn(c, !/^\/(mode)$/.test(c)); return; }
+  if ((b = t.closest('[data-key]'))){ var k = b.dataset.key; if (k === 'ctrl+x'){ if (S.leader){ S.leader = null; } else if (!S.dlg && !S.quit && !S.attach) leaderStart(true); emit(); } else press(k); if (UI.focused) focusTerm(); return; }
+  if ((b = t.closest('[data-sit]'))){
+    var s = b.dataset.sit;
+    if (s === 'signin'){ S.signedIn = !S.signedIn; S.notice = null; toast(S.signedIn ? 'Signed in again' : 'Signed out: try sending a prompt, then /login'); }
+    if (s === 'ctx'){ S.ctxFull = !S.ctxFull; S.ctx = S.ctxFull ? 93 : Math.min(S.ctx, 40); toast(S.ctxFull ? 'Context at 93%: the next prompt compacts first (auto-compact on)' : 'Context back to normal'); }
+    if (s === 'over'){ S.overload = !S.overload; toast(S.overload ? 'The next prompt gets 529 overloaded and retries' : 'The model answers again'); }
+    if (s === 'restart'){ var keep = { themeSet:S.themeSet, model:S.model, think:S.think }; S = freshSession(); for (var kk in keep) S[kk] = keep[kk]; }
+    emit(); return;
+  }
+  if ((b = t.closest('[data-w]'))){ UI.width = b.dataset.w; emit(); return; }
+}, true);
+/* the wheel and a finger drag scroll the transcript */
+$('scr').addEventListener('wheel', function(e){ if (S.dlg) return; e.preventDefault(); var n = Math.round(e.deltaY / 40) || (e.deltaY > 0 ? 1 : -1); scrollBy(n); emit(); }, { passive:false });
+var ty = null;
+$('scr').addEventListener('touchstart', function(e){ ty = e.touches[0].clientY; }, { passive:true });
+$('scr').addEventListener('touchmove', function(e){ if (ty == null || S.dlg) return; var dy = e.touches[0].clientY - ty; var n = Math.trunc(-dy / lh); if (n){ ty += -n * lh; var canPin = S.view.pinned || (S.view.vis && S.view.vis.n > GRID.H - 4); if (!canPin) return; e.preventDefault(); scrollBy(n); emit(); } }, { passive:false });
+$('scr').addEventListener('touchend', function(){ ty = null; });
+
+function segClick(id, fn){ $(id).addEventListener('click', function(e){ var b = e.target.closest('button'); if (!b || UI.labels) return; fn(b.dataset.v); emit(); }); }
+segClick('pLayout', function(v){ UI.layout = v; });
+segClick('pTheme', function(v){ UI.themePick = v; });
+$('pTry').addEventListener('click', function(){ if (UI.labels) return; UI.tryOpen = !UI.tryOpen; emit(); renderTry(); });
+$('pLabels').addEventListener('click', function(){ UI.labels = !UI.labels; document.body.classList.toggle('labels', UI.labels); this.setAttribute('aria-pressed', String(UI.labels)); popClose(); if (UI.labels) toast('Click a pink mark to see its source'); });
+$('pNotes').addEventListener('click', function(){ UI.notes = !UI.notes; notesShow(); });
+$('nClose').addEventListener('click', function(){ UI.notes = false; notesShow(); });
+$('pReset').addEventListener('click', function(){
+  if (RUN){ clearTimeout(RUN.timer); RUN = null; } if (typing){ clearInterval(typing); typing = null; }
+  S = freshSession(); FLAGS = {}; emit(); toast('Back to the start');
+});
+
+/* ---------- spec ---------- */
+function inline(s){ return esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>'); }
+function mdRender(md){
+  var lines = md.split('\n'), h = '', i = 0, para = [];
+  function flush(){ if (para.length){ h += '<p>' + inline(para.join(' ')) + '</p>'; para = []; } }
+  while (i < lines.length){
+    var l = lines[i];
+    if (/^```/.test(l)){ flush(); var code = []; i++; while (i < lines.length && !/^```/.test(lines[i])){ code.push(lines[i]); i++; } i++; h += '<pre>' + esc(code.join('\n')) + '</pre>'; }
+    else if (/^### /.test(l)){ flush(); h += '<h3>' + inline(l.slice(4)) + '</h3>'; i++; }
+    else if (/^#### /.test(l)){ flush(); h += '<h4>' + inline(l.slice(5)) + '</h4>'; i++; }
+    else if (/^\|/.test(l)){ flush(); var rows = []; while (i < lines.length && /^\|/.test(lines[i])){ rows.push(lines[i]); i++; }
+      h += '<table>'; rows.forEach(function(r, ri){ if (/^\|[-| :]+\|$/.test(r)) return; var cells = r.replace(/^\||\|$/g, '').split(' | '); h += '<tr>' + cells.map(function(c){ return (ri === 0 ? '<th>' : '<td>') + inline(c.trim().replace(/^\|\s*|\s*\|$/g, '')) + (ri === 0 ? '</th>' : '</td>'); }).join('') + '</tr>'; }); h += '</table>'; }
+    else if (/^- /.test(l)){ flush(); h += '<ul>'; while (i < lines.length && /^- /.test(lines[i])){ h += '<li>' + inline(lines[i].slice(2)) + '</li>'; i++; } h += '</ul>'; }
+    else if (/^\d+\. /.test(l)){ flush(); h += '<ol>'; while (i < lines.length && /^\d+\. /.test(lines[i])){ h += '<li>' + inline(lines[i].replace(/^\d+\. /, '')) + '</li>'; i++; } h += '</ol>'; }
+    else if (!l.trim()){ flush(); i++; }
+    else { para.push(l); i++; }
+  }
+  flush(); return h;
+}
+function specSections(){ return SPEC_MD.split(/\n(?=### )/).map(function(p){ var m = p.match(/^### (.*)/); return { title:m ? m[1] : 'About', md:p }; }); }
+function notesShow(){
+  $('notes').hidden = !UI.notes; document.body.classList.toggle('notes-open', UI.notes); $('pNotes').setAttribute('aria-pressed', String(UI.notes));
+  if (UI.notes){
+    var secs = specSections(); if (UI.notesTab >= secs.length) UI.notesTab = 0;
+    $('notesTabs').innerHTML = secs.map(function(s, i){ return '<button data-i="' + i + '" aria-pressed="' + (UI.notesTab === i) + '">' + esc(s.title) + '</button>'; }).join('');
+    $('notesB').innerHTML = '<div class="md">' + mdRender(secs[UI.notesTab].md) + '</div>';
+  }
+  emit();
+}
+$('notesTabs').addEventListener('click', function(e){ var b = e.target.closest('button'); if (!b) return; UI.notesTab = +b.dataset.i; notesShow(); });
+$('nCopyMd').addEventListener('click', function(){ try { navigator.clipboard.writeText(SPEC_MD); toast('Spec copied as Markdown'); } catch (x) { toast('Copy is not available here'); } });
+var rt = null;
+window.addEventListener('resize', function(){ clearTimeout(rt); rt = setTimeout(emit, 120); });
+try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function(){ if (UI.themePick === 'System') emit(); }); } catch (x) {}
+function applyHash(){
+  var hs = location.hash || '', m;
+  if ((m = hs.match(/layout=(auto|desktop|phone)/))) UI.layout = m[1];
+  if ((m = hs.match(/theme=(system|light|dark)/i))) UI.themePick = m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase();
+  if ((m = hs.match(/width=(auto|120|100|80|60|40)/))) UI.width = m[1];
+  if ((m = hs.match(/tui=(auto|dark|light|dusk|high-contrast|paper)/))) S.themeSet = m[1];
+  emit();
+  if ((m = hs.match(/run=(\w+)/)) && SCEN[m[1]]) typeIn(SCEN[m[1]].chip, true);
+  if (/[#&]try\b/.test(hs)){ UI.tryOpen = true; emit(); renderTry(); }
+  if (/[#&]spec\b/.test(hs) && !UI.notes){ UI.notes = true; var mn = hs.match(/stab=(\d+)/); if (mn) UI.notesTab = +mn[1]; notesShow(); }
+  if (/[#&]labels\b/.test(hs) && !UI.labels) $('pLabels').click();
+}
+applyHash();
+window.addEventListener('hashchange', applyHash);
+window.hoocodeProto = { s:function(){ return S; }, ui:function(){ return UI; }, key:function(k){ press(k); }, type:function(t){ for (var i = 0; i < t.length; i++) key(t.charAt(i)); emit(); }, run:function(k){ typeIn(SCEN[k].chip, true); },
+  text:function(){ return screenText(GRID.W, GRID.H); }, grid:function(){ return GRID; }, emit:emit, points:POINTS, spec:SPEC_MD, specSections:specSections, flags:function(){ return FLAGS; } };
+
+})();
+</script>
+</body>
+</html>
