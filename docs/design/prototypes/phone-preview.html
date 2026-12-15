@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phone preview (review only)</title>
+<style>html,body{margin:0;background:#202024;height:100%}body{display:flex;align-items:flex-start;justify-content:center;padding:12px 0}
+iframe{border:0;border-radius:18px;background:#fff;box-shadow:0 10px 40px rgba(0,0,0,.5)}</style></head>
+<body><iframe id="f"></iframe>
+<script>
+var q = new URLSearchParams(location.search), f = document.getElementById('f');
+f.width = q.get('w') || 390; f.height = q.get('h') || 844;
+f.src = (q.get('f') || 'hoocode-prototype.html') + (location.hash || '');
+</script></body></html>
