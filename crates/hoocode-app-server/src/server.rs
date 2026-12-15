@@ -218,6 +218,8 @@ struct ThreadState {
     pending: HashMap<RequestId, PendingRequest>,
     /// Tools approved with `acceptForSession`.
     session_grants: HashSet<String>,
+    /// The person accepted a request in this thread: `on-first-request` asks no more.
+    accepted_once: bool,
     /// `approvalPolicy` and `sandbox` from `thread/start` or `thread/resume`.
     policy: ThreadPolicy,
     created: i64,
@@ -1214,6 +1216,14 @@ struct ServerGate {
 }
 
 impl ServerGate {
+    /// A built-in Write or Edit of hoocode's own project config, which a person always decides.
+    fn is_config_write(&self, call: &AgentToolCall) -> bool {
+        let path = mutation_path(&call.arguments).unwrap_or_default();
+        call.origin == ToolOrigin::BuiltIn
+            && (call.name == "Write" || call.name == "Edit")
+            && is_project_config_file(&self.cwd, &path)
+    }
+
     /// The thread's sandbox rule for `call`: `Some(reason)` blocks it. Only file tools are
     /// limited; shell commands are not sandboxed.
     fn sandbox_block(&self, sandbox: proto::SandboxMode, call: &AgentToolCall) -> Option<String> {
@@ -1278,11 +1288,7 @@ impl PermissionGate for ServerGate {
             // `never`: nobody is asked. A change to hoocode's own project config still needs a
             // person, so it is blocked; anything else the mode would ask about runs.
             (proto::ApprovalPolicy::Never, Verdict::Prompt) => {
-                let path = mutation_path(&call.arguments).unwrap_or_default();
-                let config_write = call.origin == ToolOrigin::BuiltIn
-                    && (call.name == "Write" || call.name == "Edit")
-                    && is_project_config_file(&self.cwd, &path);
-                if config_write {
+                if self.is_config_write(call) {
                     Verdict::Block(format!(
                         "Tool \"{}\" may not change hoocode's project config: this thread's approval policy is never, so nobody can approve it.",
                         call.name
@@ -1303,15 +1309,31 @@ impl PermissionGate for ServerGate {
                     return deny();
                 };
                 let grant = grant_key(call);
-                if lock(&thread.state).session_grants.contains(&grant) {
-                    return PermissionDecision::Grant;
+                let once = policy.approval == proto::ApprovalPolicy::OnFirstRequest;
+                {
+                    let state = lock(&thread.state);
+                    if state.session_grants.contains(&grant) {
+                        return PermissionDecision::Grant;
+                    }
+                    // `on-first-request`: after one yes, the thread runs what the mode would ask
+                    // about, except a change to hoocode's own project config.
+                    if once && state.accepted_once && !self.is_config_write(call) {
+                        return PermissionDecision::Grant;
+                    }
                 }
                 match thread.ask(call) {
                     ApprovalDecision::Accept | ApprovalDecision::AcceptWithAmendment => {
+                        if once {
+                            lock(&thread.state).accepted_once = true;
+                        }
                         PermissionDecision::Grant
                     }
                     ApprovalDecision::AcceptForSession => {
-                        lock(&thread.state).session_grants.insert(grant);
+                        let mut state = lock(&thread.state);
+                        state.session_grants.insert(grant);
+                        if once {
+                            state.accepted_once = true;
+                        }
                         PermissionDecision::Grant
                     }
                     ApprovalDecision::Decline => {

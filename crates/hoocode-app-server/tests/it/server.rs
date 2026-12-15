@@ -471,6 +471,8 @@ struct Setup {
     faux: Arc<FauxProvider>,
     _registration: FauxProviderRegistration,
     _temp: tempfile::TempDir,
+    /// The workspace (the thread's cwd).
+    dir: std::path::PathBuf,
 }
 
 /// A server in a temp workspace. `ask_bash`: the workspace's mode asks
@@ -526,6 +528,7 @@ fn setup_with(ask_bash: bool, scope: Option<Vec<ScopeEntry>>) -> Setup {
         faux,
         _registration: registration,
         _temp: temp,
+        dir,
     }
 }
 
@@ -2036,6 +2039,102 @@ async fn untrusted_asks_even_where_the_mode_lets_it_run() {
         .await;
     let completed = c.notification("turn/completed").await;
     assert_eq!(completed["turn"]["status"], json!("completed"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn on_first_request_asks_once_then_runs() {
+    // The asking mode, where bash asks: the first command asks, the second runs after the yes.
+    let s = setup(true);
+    s.faux.set_responses(vec![
+        bash_call("make"),
+        bash_call("make test"),
+        reply("built and tested"),
+    ]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) =
+        start_thread_with(&mut c, json!({"approvalPolicy": "on-first-request"})).await;
+    start_turn(&mut c, &thread, "build").await;
+    let request = c
+        .server_request("item/commandExecution/requestApproval")
+        .await;
+    assert_eq!(request["params"]["command"], json!("make"));
+    c.send(json!({"id": request["id"], "result": {"decision": "accept"}}))
+        .await;
+    let completed = c.notification("turn/completed").await;
+    let ran: Vec<_> = completed["turn"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["type"] == "commandExecution")
+        .map(|i| i["status"].clone())
+        .collect();
+    assert_eq!(ran, vec![json!("completed"), json!("completed")]);
+    assert!(
+        !c.drain_backlog()
+            .iter()
+            .any(|v| v["method"] == "item/commandExecution/requestApproval"),
+        "the second command does not ask"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn on_first_request_asks_again_after_a_decline() {
+    let s = setup(true);
+    s.faux.set_responses(vec![
+        bash_call("make"),
+        bash_call("make test"),
+        reply("stopped"),
+    ]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) =
+        start_thread_with(&mut c, json!({"approvalPolicy": "on-first-request"})).await;
+    start_turn(&mut c, &thread, "build").await;
+    let first = c
+        .server_request("item/commandExecution/requestApproval")
+        .await;
+    c.send(json!({"id": first["id"], "result": {"decision": "decline"}}))
+        .await;
+    let second = c
+        .server_request("item/commandExecution/requestApproval")
+        .await;
+    assert_eq!(second["params"]["command"], json!("make test"));
+    c.send(json!({"id": second["id"], "result": {"decision": "decline"}}))
+        .await;
+    let completed = c.notification("turn/completed").await;
+    assert_eq!(completed["turn"]["status"], json!("completed"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn on_first_request_still_asks_for_the_project_config() {
+    let s = setup(true);
+    // `build` asks for Shell and for Write; `ask` denies Write outright.
+    std::fs::write(
+        s.dir.join(".hoocode/hoo-config.json"),
+        json!({"active_mode": "build", "safe_shell": false}).to_string(),
+    )
+    .unwrap();
+    s.faux.set_responses(vec![
+        bash_call("make"),
+        write_call(".hoocode/hoo-config.json"),
+        reply("done"),
+    ]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) =
+        start_thread_with(&mut c, json!({"approvalPolicy": "on-first-request"})).await;
+    start_turn(&mut c, &thread, "x").await;
+    let first = c
+        .server_request("item/commandExecution/requestApproval")
+        .await;
+    c.send(json!({"id": first["id"], "result": {"decision": "accept"}}))
+        .await;
+    let config = c.server_request("item/fileChange/requestApproval").await;
+    c.send(json!({"id": config["id"], "result": {"decision": "decline"}}))
+        .await;
+    let completed = c.notification("turn/completed").await;
+    assert_ne!(file_change(&completed)["status"], json!("completed"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

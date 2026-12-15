@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: "ask once" approval policy for app-server threads (2026-12-15)
+- **`approvalPolicy: "on-first-request"`.** A thread asks as `on-request` does until the person accepts one request; after that it runs what the workspace's mode would ask about without asking again. A change to hoocode's own project config still asks, a decline does not count, and a reloaded thread starts asking again. hoomate uses it for "Ask once per task".
+
 ### Added: app-server threads take an approval policy and a sandbox (2026-12-13)
 - **`approvalPolicy` and `sandbox` on `thread/start` and `thread/resume`.** `untrusted` asks before every tool that can act, even a read-only shell command; `never` asks nothing (a change to hoocode's own project config is still blocked); `on-request`, the default, keeps the workspace's mode. `read-only` blocks file writes and `workspace-write` keeps them inside the thread's folder; shell commands are not sandboxed. The thread's response reports the values it runs with, instead of fixed ones.
 
