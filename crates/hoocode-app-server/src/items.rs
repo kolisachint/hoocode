@@ -251,7 +251,7 @@ pub fn turns_from_messages(messages: &[AgentMessage], cwd: &str) -> Vec<Turn> {
                     let files = result_file_items(&turn.id, &std::mem::take(&mut written));
                     turn.items.extend(files);
                 }
-                let turn_id = format!("turn-{index}");
+                let turn_id = rebuilt_turn_id(index);
                 turns.push(Turn {
                     id: turn_id.clone(),
                     items: vec![user_message_item(&format!("{turn_id}-user"), &user.content)],
@@ -359,6 +359,68 @@ pub fn turns_from_messages(messages: &[AgentMessage], cwd: &str) -> Vec<Turn> {
         turn.items.extend(files);
     }
     turns
+}
+
+/// The id [`turns_from_messages`] gives the turn that starts at the user message at `index`.
+fn rebuilt_turn_id(index: usize) -> String {
+    format!("turn-{index}")
+}
+
+/// The id of the last turn [`turns_from_messages`] rebuilds (`None`: no turn yet).
+pub fn last_turn_id(messages: &[AgentMessage]) -> Option<String> {
+    messages
+        .iter()
+        .rposition(|m| matches!(m, AgentMessage::User(_)))
+        .map(rebuilt_turn_id)
+}
+
+/// How many turns' plans a `thread/resume` replays: the most recent ones.
+pub const KEPT_PLANS: usize = 20;
+
+/// Each turn's last plan, rebuilt from a saved session: one entry per turn with a successful
+/// `TodoWrite`, oldest first, keyed by the turn id [`turns_from_messages`] gives. A later
+/// `TodoWrite` in the same turn replaces that turn's plan. The saved session keeps no tool
+/// origin, so every saved `TodoWrite` counts as the built-in one, as in the rebuilt items.
+pub fn plans_from_messages(messages: &[AgentMessage]) -> Vec<(String, Vec<TurnPlanStep>)> {
+    let mut plans: Vec<(String, Vec<TurnPlanStep>)> = Vec::new();
+    let mut turn_id: Option<String> = None;
+    // TodoWrite call id → its arguments, for its result.
+    let mut calls: Vec<(String, Value)> = Vec::new();
+    for (index, message) in messages.iter().enumerate() {
+        match message {
+            AgentMessage::User(_) => {
+                turn_id = Some(rebuilt_turn_id(index));
+                calls.clear();
+            }
+            AgentMessage::Assistant(assistant) if turn_id.is_some() => {
+                for block in &assistant.content {
+                    if let Content::ToolCall(call) = block {
+                        if call.name == TODO_WRITE_TOOL_NAME {
+                            calls.push((call.id.clone(), call.arguments.clone()));
+                        }
+                    }
+                }
+            }
+            AgentMessage::ToolResult(result) if !result.is_error => {
+                let (Some(turn), Some(pos)) = (
+                    turn_id.as_ref(),
+                    calls.iter().position(|(id, _)| *id == result.tool_call_id),
+                ) else {
+                    continue;
+                };
+                let (_, args) = calls.remove(pos);
+                let Some(plan) = plan_of(TODO_WRITE_TOOL_NAME, None, &args) else {
+                    continue;
+                };
+                match plans.last_mut() {
+                    Some((id, last)) if id == turn => *last = plan,
+                    _ => plans.push((turn.clone(), plan)),
+                }
+            }
+            _ => {}
+        }
+    }
+    plans
 }
 
 /// The last turn's status, read from the end of a saved session (`None`: no turn yet). A turn
@@ -883,6 +945,65 @@ mod tests {
         let bad = json!({"todos": [{"content": "x", "status": "later"}]});
         assert!(plan_of("TodoWrite", None, &bad).is_none());
         assert_eq!(plan_of("TodoWrite", None, &json!({})), Some(vec![]));
+    }
+
+    #[test]
+    fn plans_are_rebuilt_per_turn_and_the_last_in_a_turn_wins() {
+        let todo = |id: &str, step: &str, status: &str| {
+            AgentMessage::Assistant(AssistantMessage {
+                content: vec![Content::ToolCall(ToolCallContent {
+                    id: id.into(),
+                    name: "TodoWrite".into(),
+                    arguments: json!({"todos": [{"content": step, "status": status}]}),
+                    thought_signature: None,
+                })],
+                stop_reason: hoocode_ai_types::StopReason::ToolUse,
+                ..Default::default()
+            })
+        };
+        let result = |id: &str, is_error: bool| {
+            AgentMessage::ToolResult(ToolResultMessage {
+                duration_ms: None,
+                tool_call_id: id.into(),
+                tool_name: "TodoWrite".into(),
+                content: vec![],
+                details: None,
+                is_error,
+                timestamp: 0,
+            })
+        };
+        let messages = vec![
+            user("one"),
+            todo("a", "Plan A", "in_progress"),
+            result("a", false),
+            todo("b", "Plan A", "completed"),
+            result("b", false),
+            user("two"),
+            // A failed call sets no plan.
+            todo("c", "Failed", "pending"),
+            result("c", true),
+            user("three"),
+            todo("d", "Plan C", "pending"),
+            result("d", false),
+        ];
+        let plans = plans_from_messages(&messages);
+        let summary: Vec<(&str, &str, TurnPlanStepStatus)> = plans
+            .iter()
+            .map(|(id, plan)| (id.as_str(), plan[0].step.as_str(), plan[0].status))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("turn-0", "Plan A", TurnPlanStepStatus::Completed),
+                ("turn-8", "Plan C", TurnPlanStepStatus::Pending)
+            ]
+        );
+        // The ids are the rebuilt turns' ids.
+        let turns = turns_from_messages(&messages, "/w");
+        assert_eq!(turns[0].id, "turn-0");
+        assert_eq!(turns[2].id, "turn-8");
+        assert_eq!(last_turn_id(&messages).as_deref(), Some("turn-8"));
+        assert_eq!(last_turn_id(&[]), None);
     }
 
     #[test]
