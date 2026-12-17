@@ -601,6 +601,11 @@ impl LoadedThread {
                 let last = items::last_turn_id(&messages);
                 plans.retain(|(id, _)| Some(id) != last.as_ref());
                 if let Some(plan) = &turn.plan {
+                    // A steer splits the running turn in the saved session: the plan written
+                    // before it is the running turn's own, so it is not sent twice.
+                    if plans.last().is_some_and(|(_, p)| p == plan) {
+                        plans.pop();
+                    }
                     plans.push((turn.id.clone(), plan.clone()));
                 }
             }
