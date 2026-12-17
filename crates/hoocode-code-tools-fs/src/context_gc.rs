@@ -6,6 +6,14 @@
 //! ranges coexist, and at-call dedup pointers neither supersede nor get
 //! stubbed. Under token-budget pressure (>= 0.6) bash output is elided too,
 //! except for commands that look side-effecting.
+//!
+//! Cache rule: providers cache the context as a prefix. Rewriting an early
+//! message makes the provider write the whole rest of the context to the cache
+//! again (1.25x price), so [`ContextGc`] stubs in batches. A stub lands only
+//! when pressure crosses 0.6 or 0.8, or drops after a compaction resets the
+//! latch; the stub text is frozen at that moment (a bash stub's `%` is the
+//! value at commit time). Between those points the outgoing messages are the
+//! previous call's, plus new messages at the end, so the prefix stays valid.
 
 use hoocode_tui_util::js_math::js_round;
 use std::collections::HashMap;
@@ -62,12 +70,13 @@ fn stub(message: &ToolResultMessage, text: String) -> AgentMessage {
     })
 }
 
-/// `evictSupersededReads`. `None` when nothing changed (hoocode returns the
-/// same array).
-pub fn evict_superseded_reads(
+/// Stub text for every candidate in `messages`, keyed by tool call id: each
+/// superseded read, and at pressure >= 0.6 each bash output that is elided at
+/// this pressure.
+fn candidate_stubs(
     messages: &[AgentMessage],
     options: &ContextGcOptions,
-) -> Option<Vec<AgentMessage>> {
+) -> HashMap<String, String> {
     let cwd: &Path = &options.cwd;
     let mut path_by_call: HashMap<&str, PathBuf> = HashMap::new();
     let mut display_by_path: HashMap<PathBuf, String> = HashMap::new();
@@ -141,81 +150,152 @@ pub fn evict_superseded_reads(
     }
 
     let pressure = options.budget_pressure;
+    let mut stubs = HashMap::new();
+    for (i, message) in messages.iter().enumerate() {
+        let AgentMessage::ToolResult(result) = message else {
+            continue;
+        };
+        if result.is_error {
+            continue;
+        }
+        if result.tool_name == "Read" {
+            let Some(path) = path_by_call.get(result.tool_call_id.as_str()) else {
+                continue;
+            };
+            if is_dedup_pointer_text(&result_text(result)) {
+                continue;
+            }
+            let range = range_by_call
+                .get(result.tool_call_id.as_str())
+                .copied()
+                .unwrap_or(WHOLE_FILE_RANGE);
+            let later_mutate = last_mutate.get(path).is_some_and(|&m| m > i);
+            let later_read = reads_by_path.get(path).is_some_and(|reads| {
+                reads
+                    .iter()
+                    .any(|&(j, r)| j > i && ranges_overlap(r, range))
+            });
+            if !later_read && !later_mutate {
+                continue;
+            }
+            let display = display_by_path
+                .get(path)
+                .cloned()
+                .unwrap_or_else(|| path.to_string_lossy().into_owned());
+            let reason = if later_mutate {
+                "the file was modified after this read"
+            } else {
+                "the file was read again later"
+            };
+            stubs.insert(
+                result.tool_call_id.clone(),
+                format!("[Superseded read of {display} elided to save context — {reason}. Re-read the file if you need its current contents.]"),
+            );
+            continue;
+        }
+        if pressure >= 0.6 && result.tool_name == "Shell" {
+            let cmd = bash_command_by_call
+                .get(result.tool_call_id.as_str())
+                .copied()
+                .unwrap_or("");
+            if BASH_SIDE_EFFECT.is_match(cmd) {
+                continue;
+            }
+            let text_len: usize = result
+                .content
+                .iter()
+                .filter_map(|c| match c {
+                    Content::Text(t) => Some(t.text.encode_utf16().count()),
+                    _ => None,
+                })
+                .sum();
+            if pressure >= 0.8 || text_len > BASH_EVICTION_CHAR_THRESHOLD {
+                stubs.insert(
+                    result.tool_call_id.clone(),
+                    format!(
+                        "[Bash output elided at {}% token budget — re-run if needed.]",
+                        js_round(pressure * 100.0) as i64
+                    ),
+                );
+            }
+        }
+    }
+    stubs
+}
+
+/// Replaces each tool result whose call id has a stub. `None` when no
+/// result is stubbed (hoocode returns the same array).
+fn render(messages: &[AgentMessage], stubs: &HashMap<String, String>) -> Option<Vec<AgentMessage>> {
     let mut changed = false;
     let out: Vec<AgentMessage> = messages
         .iter()
-        .enumerate()
-        .map(|(i, message)| {
+        .map(|message| {
             let AgentMessage::ToolResult(result) = message else {
                 return message.clone();
             };
-            if result.is_error {
+            let Some(text) = stubs.get(&result.tool_call_id) else {
                 return message.clone();
-            }
-            if result.tool_name == "Read" {
-                let Some(path) = path_by_call.get(result.tool_call_id.as_str()) else {
-                    return message.clone();
-                };
-                if is_dedup_pointer_text(&result_text(result)) {
-                    return message.clone();
-                }
-                let range = range_by_call
-                    .get(result.tool_call_id.as_str())
-                    .copied()
-                    .unwrap_or(WHOLE_FILE_RANGE);
-                let later_mutate = last_mutate.get(path).is_some_and(|&m| m > i);
-                let later_read = reads_by_path
-                    .get(path)
-                    .is_some_and(|reads| reads.iter().any(|&(j, r)| j > i && ranges_overlap(r, range)));
-                if !later_read && !later_mutate {
-                    return message.clone();
-                }
-                changed = true;
-                let display = display_by_path
-                    .get(path)
-                    .cloned()
-                    .unwrap_or_else(|| path.to_string_lossy().into_owned());
-                let reason = if later_mutate {
-                    "the file was modified after this read"
-                } else {
-                    "the file was read again later"
-                };
-                return stub(
-                    result,
-                    format!("[Superseded read of {display} elided to save context — {reason}. Re-read the file if you need its current contents.]"),
-                );
-            }
-            if pressure >= 0.6 && result.tool_name == "Shell" {
-                let cmd = bash_command_by_call
-                    .get(result.tool_call_id.as_str())
-                    .copied()
-                    .unwrap_or("");
-                if BASH_SIDE_EFFECT.is_match(cmd) {
-                    return message.clone();
-                }
-                let text_len: usize = result
-                    .content
-                    .iter()
-                    .filter_map(|c| match c {
-                        Content::Text(t) => Some(t.text.encode_utf16().count()),
-                        _ => None,
-                    })
-                    .sum();
-                if pressure >= 0.8 || text_len > BASH_EVICTION_CHAR_THRESHOLD {
-                    changed = true;
-                    return stub(
-                        result,
-                        format!(
-                            "[Bash output elided at {}% token budget — re-run if needed.]",
-                            js_round(pressure * 100.0) as i64
-                        ),
-                    );
-                }
-            }
-            message.clone()
+            };
+            changed = true;
+            stub(result, text.clone())
         })
         .collect();
     changed.then_some(out)
+}
+
+/// `evictSupersededReads`, stateless: stubs every candidate at once. The
+/// session uses [`ContextGc`], which commits stubs in batches.
+/// `None` when nothing changed.
+pub fn evict_superseded_reads(
+    messages: &[AgentMessage],
+    options: &ContextGcOptions,
+) -> Option<Vec<AgentMessage>> {
+    render(messages, &candidate_stubs(messages, options))
+}
+
+/// Budget-pressure band: 0 below 0.6, 1 from 0.6 to below 0.8, 2 from 0.8.
+fn pressure_tier(pressure: f64) -> u8 {
+    if pressure >= 0.8 {
+        2
+    } else if pressure >= 0.6 {
+        1
+    } else {
+        0
+    }
+}
+
+/// The per-session context GC. It remembers committed stubs (tool call id ->
+/// frozen text). When the pressure band changes, every current candidate is
+/// committed; otherwise only committed stubs are applied, so no new message
+/// is rewritten between band changes. Starts at tier 0 with nothing committed.
+#[derive(Debug, Default)]
+pub struct ContextGc {
+    committed: HashMap<String, String>,
+    committed_tier: u8,
+}
+
+impl ContextGc {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The outgoing messages with stubs applied (`None` when nothing is
+    /// stubbed). Commits the current candidates first if the pressure band
+    /// changed (up at 0.6/0.8, or down after a latch reset).
+    pub fn apply(
+        &mut self,
+        messages: &[AgentMessage],
+        options: &ContextGcOptions,
+    ) -> Option<Vec<AgentMessage>> {
+        let tier = pressure_tier(options.budget_pressure);
+        if tier != self.committed_tier {
+            for (id, text) in candidate_stubs(messages, options) {
+                self.committed.entry(id).or_insert(text);
+            }
+            self.committed_tier = tier;
+        }
+        render(messages, &self.committed)
+    }
 }
 
 /// The budget-pressure gauge with its high-water latch (sdk.ts

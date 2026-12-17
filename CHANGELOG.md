@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: context GC keeps the prompt cache (2026-12-17)
+- **Context GC no longer rewrites earlier tool results on every call.** Stubs land in batches when context pressure crosses 60% or 80%, or drops after a compaction, and their text is fixed from then on. Between those points the earlier messages are sent unchanged, so the provider's prompt cache stays valid. Subagents were hitting their token limit through cache rewrites.
+
 ### Changed: app-server keeps each turn's plan (2026-12-17)
 - **`thread/resume` replays the plans of earlier turns.** A client that resumes a thread gets one `turn/plan/updated` for each of the last 20 turns that set a plan with `TodoWrite`, oldest first, each with its own `turnId` (the id the turn has in `thread.turns`); a running turn's latest plan comes last. Before, only a running turn's plan was replayed, so an idle thread showed none. A later `TodoWrite` in the same turn still replaces that turn's plan. Plans are rebuilt from the saved session, so they survive a restart. The TUI is unchanged.
 

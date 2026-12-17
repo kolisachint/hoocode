@@ -232,6 +232,173 @@ fn pressure_latch_tracks_rises_and_resets_after_a_collapse() {
     assert_eq!(latch.update(5, 0), 0.0);
 }
 
+// --- ContextGc: stubs are committed in batches at pressure bands ---
+
+fn budget(pressure: f64) -> ContextGcOptions {
+    ContextGcOptions {
+        cwd: PathBuf::from("/project"),
+        budget_pressure: pressure,
+    }
+}
+
+/// `ContextGc::apply` with the unchanged array when nothing is stubbed.
+fn stateful(state: &mut ContextGc, messages: &[AgentMessage], pressure: f64) -> Vec<AgentMessage> {
+    state
+        .apply(messages, &budget(pressure))
+        .unwrap_or_else(|| messages.to_vec())
+}
+
+/// A bash call and a 3000-char output (over the 2000-unit threshold).
+fn big_bash(id: &str, command: &str) -> [AgentMessage; 2] {
+    [
+        bash_call(id, command),
+        result(id, "Shell", &"x".repeat(3000), false),
+    ]
+}
+
+#[test]
+fn tier_zero_never_stubs_superseded_reads() {
+    let msgs = vec![
+        assistant_call("r1", "Read", "src/a.ts"),
+        result("r1", "Read", "old contents", false),
+        assistant_call("e1", "Edit", "src/a.ts"),
+        result("e1", "Edit", "ok", false),
+    ];
+    let mut state = ContextGc::new();
+    assert!(state.apply(&msgs, &budget(0.0)).is_none());
+    assert!(state.apply(&msgs, &budget(0.0)).is_none());
+    assert!(state.apply(&msgs, &budget(0.59)).is_none());
+    assert_eq!(text_of(&msgs[1]), "old contents");
+}
+
+#[test]
+fn crossing_sixty_percent_stubs_then_later_candidates_wait() {
+    let mut msgs = vec![
+        assistant_call("r1", "Read", "src/a.ts"),
+        result("r1", "Read", "old contents", false),
+        assistant_call("e1", "Edit", "src/a.ts"),
+        result("e1", "Edit", "ok", false),
+    ];
+    msgs.extend(big_bash("b1", "cat big.log"));
+    let mut state = ContextGc::new();
+    let first = stateful(&mut state, &msgs, 0.6);
+    assert!(text_of(&first[1]).starts_with("[Superseded read of src/a.ts elided"));
+    assert_eq!(
+        text_of(&first[5]),
+        "[Bash output elided at 60% token budget — re-run if needed.]"
+    );
+
+    // New candidates after the band was crossed: a superseded read and a
+    // long bash output. Neither may be stubbed while the band stays at 1.
+    msgs.push(assistant_call("r2", "Read", "src/d.ts"));
+    msgs.push(result("r2", "Read", "d1", false));
+    msgs.push(assistant_call("r3", "Read", "src/d.ts"));
+    msgs.push(result("r3", "Read", "d2", false));
+    msgs.extend(big_bash("b2", "cat other.log"));
+    for pressure in [0.65, 0.7] {
+        let out = stateful(&mut state, &msgs, pressure);
+        assert_eq!(text_of(&out[1]), text_of(&first[1]));
+        assert_eq!(text_of(&out[5]), text_of(&first[5]));
+        assert_eq!(text_of(&out[7]), "d1");
+        assert_eq!(text_of(&out[9]), "d2");
+        assert_eq!(text_of(&out[11]), "x".repeat(3000));
+    }
+}
+
+#[test]
+fn crossing_eighty_percent_commits_new_candidates_in_one_batch() {
+    let mut msgs = vec![
+        assistant_call("r1", "Read", "src/a.ts"),
+        result("r1", "Read", "old", false),
+        assistant_call("e1", "Edit", "src/a.ts"),
+        result("e1", "Edit", "ok", false),
+    ];
+    let mut state = ContextGc::new();
+    assert!(state.apply(&msgs, &budget(0.5)).is_none());
+    let crossed = stateful(&mut state, &msgs, 0.65);
+    assert!(text_of(&crossed[1]).starts_with("[Superseded read of src/a.ts elided"));
+
+    // Band 1 again: a new superseded read and a short bash output stay as
+    // they are.
+    msgs.push(assistant_call("r2", "Read", "src/b.ts"));
+    msgs.push(result("r2", "Read", "b1", false));
+    msgs.push(assistant_call("r3", "Read", "src/b.ts"));
+    msgs.push(result("r3", "Read", "b2", false));
+    msgs.push(bash_call("b2", "ls"));
+    msgs.push(result("b2", "Shell", "small", false));
+    let out = stateful(&mut state, &msgs, 0.7);
+    assert!(text_of(&out[1]).starts_with("[Superseded read of src/a.ts elided"));
+    assert_eq!(text_of(&out[5]), "b1");
+    assert_eq!(text_of(&out[9]), "small");
+
+    // Band 2: the new superseded read and the short bash output are committed
+    // in this call; a side-effect command is not stubbed.
+    msgs.push(bash_call("b3", "rm -rf build"));
+    msgs.push(result("b3", "Shell", "removed", false));
+    msgs.extend(big_bash("b4", "cat big.log"));
+    let out = stateful(&mut state, &msgs, 0.8);
+    assert!(text_of(&out[5]).starts_with("[Superseded read of src/b.ts elided"));
+    assert_eq!(
+        text_of(&out[9]),
+        "[Bash output elided at 80% token budget — re-run if needed.]"
+    );
+    assert_eq!(text_of(&out[11]), "removed");
+    assert_eq!(
+        text_of(&out[13]),
+        "[Bash output elided at 80% token budget — re-run if needed.]"
+    );
+
+    // Same band again: a new short bash output is not stubbed.
+    msgs.push(bash_call("b5", "ls"));
+    msgs.push(result("b5", "Shell", "small2", false));
+    let out = stateful(&mut state, &msgs, 0.85);
+    assert_eq!(text_of(&out[15]), "small2");
+}
+
+#[test]
+fn pressure_drop_after_a_reset_recommits() {
+    let mut state = ContextGc::new();
+    let mut first_msgs = vec![
+        assistant_call("r1", "Read", "src/a.ts"),
+        result("r1", "Read", "old", false),
+        assistant_call("e1", "Edit", "src/a.ts"),
+        result("e1", "Edit", "ok", false),
+    ];
+    first_msgs.extend(big_bash("b1", "cat big.log"));
+    let first = stateful(&mut state, &first_msgs, 0.9);
+    assert!(text_of(&first[1]).starts_with("[Superseded read"));
+    assert_eq!(
+        text_of(&first[5]),
+        "[Bash output elided at 90% token budget — re-run if needed.]"
+    );
+
+    // Compaction resets the latch and pressure falls to tier 0: the batch is
+    // recommitted (the superseded read is stubbed), and nothing else changes.
+    let mut second_msgs = vec![
+        assistant_call("r2", "Read", "src/c.ts"),
+        result("r2", "Read", "c1", false),
+        assistant_call("e2", "Edit", "src/c.ts"),
+        result("e2", "Edit", "ok", false),
+    ];
+    second_msgs.extend(big_bash("b2", "cat other.log"));
+    let out = stateful(&mut state, &second_msgs, 0.3);
+    assert!(text_of(&out[1]).starts_with("[Superseded read of src/c.ts elided"));
+    assert_eq!(text_of(&out[5]), "x".repeat(3000));
+
+    // Pressure climbs back into band 1: bash outputs are committed with the
+    // stub text at 70%.
+    second_msgs.extend(big_bash("b3", "cat third.log"));
+    let out = stateful(&mut state, &second_msgs, 0.7);
+    assert_eq!(
+        text_of(&out[5]),
+        "[Bash output elided at 70% token budget — re-run if needed.]"
+    );
+    assert_eq!(
+        text_of(&out[7]),
+        "[Bash output elided at 70% token budget — re-run if needed.]"
+    );
+}
+
 // --- read-dedup.test.ts: context GC x dedup pointers ---
 
 #[test]
