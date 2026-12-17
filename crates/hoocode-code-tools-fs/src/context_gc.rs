@@ -14,9 +14,14 @@
 //! latch; the stub text is frozen at that moment (a bash stub's `%` is the
 //! value at commit time). Between those points the outgoing messages are the
 //! previous call's, plus new messages at the end, so the prefix stays valid.
+//! A commit skips results after the last assistant message: the model has not
+//! seen them yet, and they sit at the tail, so stubbing them saves no cache.
+//! A stub is keyed by call id and a fingerprint of the result it replaces, so
+//! a provider that reuses ids (`call_0`) cannot get an old stub on a new result.
 
 use hoocode_tui_util::js_math::js_round;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -59,6 +64,21 @@ fn result_text(message: &ToolResultMessage) -> String {
         .collect()
 }
 
+/// A stub's key: the call id, and a fingerprint of the result it replaces
+/// (tool name and text). Only that exact result takes the stub.
+type StubKey = (String, u64);
+
+fn stub_key(message: &ToolResultMessage) -> StubKey {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    message.tool_name.hash(&mut hasher);
+    for block in &message.content {
+        if let Content::Text(text) = block {
+            text.text.hash(&mut hasher);
+        }
+    }
+    (message.tool_call_id.clone(), hasher.finish())
+}
+
 fn stub(message: &ToolResultMessage, text: String) -> AgentMessage {
     AgentMessage::ToolResult(ToolResultMessage {
         duration_ms: None,
@@ -70,13 +90,14 @@ fn stub(message: &ToolResultMessage, text: String) -> AgentMessage {
     })
 }
 
-/// Stub text for every candidate in `messages`, keyed by tool call id: each
-/// superseded read, and at pressure >= 0.6 each bash output that is elided at
-/// this pressure.
+/// Stub text for every candidate in `messages` among the first `before`
+/// messages, keyed by [`stub_key`]: each superseded read, and at pressure >=
+/// 0.6 each bash output that is elided at this pressure.
 fn candidate_stubs(
     messages: &[AgentMessage],
     options: &ContextGcOptions,
-) -> HashMap<String, String> {
+    before: usize,
+) -> HashMap<StubKey, String> {
     let cwd: &Path = &options.cwd;
     let mut path_by_call: HashMap<&str, PathBuf> = HashMap::new();
     let mut display_by_path: HashMap<PathBuf, String> = HashMap::new();
@@ -151,7 +172,7 @@ fn candidate_stubs(
 
     let pressure = options.budget_pressure;
     let mut stubs = HashMap::new();
-    for (i, message) in messages.iter().enumerate() {
+    for (i, message) in messages.iter().enumerate().take(before) {
         let AgentMessage::ToolResult(result) = message else {
             continue;
         };
@@ -188,7 +209,7 @@ fn candidate_stubs(
                 "the file was read again later"
             };
             stubs.insert(
-                result.tool_call_id.clone(),
+                stub_key(result),
                 format!("[Superseded read of {display} elided to save context — {reason}. Re-read the file if you need its current contents.]"),
             );
             continue;
@@ -211,7 +232,7 @@ fn candidate_stubs(
                 .sum();
             if pressure >= 0.8 || text_len > BASH_EVICTION_CHAR_THRESHOLD {
                 stubs.insert(
-                    result.tool_call_id.clone(),
+                    stub_key(result),
                     format!(
                         "[Bash output elided at {}% token budget — re-run if needed.]",
                         js_round(pressure * 100.0) as i64
@@ -223,9 +244,15 @@ fn candidate_stubs(
     stubs
 }
 
-/// Replaces each tool result whose call id has a stub. `None` when no
-/// result is stubbed (hoocode returns the same array).
-fn render(messages: &[AgentMessage], stubs: &HashMap<String, String>) -> Option<Vec<AgentMessage>> {
+/// Replaces each tool result that has a stub under its [`stub_key`]. `None`
+/// when no result is stubbed (hoocode returns the same array).
+fn render(
+    messages: &[AgentMessage],
+    stubs: &HashMap<StubKey, String>,
+) -> Option<Vec<AgentMessage>> {
+    if stubs.is_empty() {
+        return None;
+    }
     let mut changed = false;
     let out: Vec<AgentMessage> = messages
         .iter()
@@ -233,7 +260,7 @@ fn render(messages: &[AgentMessage], stubs: &HashMap<String, String>) -> Option<
             let AgentMessage::ToolResult(result) = message else {
                 return message.clone();
             };
-            let Some(text) = stubs.get(&result.tool_call_id) else {
+            let Some(text) = stubs.get(&stub_key(result)) else {
                 return message.clone();
             };
             changed = true;
@@ -250,7 +277,10 @@ pub fn evict_superseded_reads(
     messages: &[AgentMessage],
     options: &ContextGcOptions,
 ) -> Option<Vec<AgentMessage>> {
-    render(messages, &candidate_stubs(messages, options))
+    render(
+        messages,
+        &candidate_stubs(messages, options, messages.len()),
+    )
 }
 
 /// Budget-pressure band: 0 below 0.6, 1 from 0.6 to below 0.8, 2 from 0.8.
@@ -264,13 +294,13 @@ fn pressure_tier(pressure: f64) -> u8 {
     }
 }
 
-/// The per-session context GC. It remembers committed stubs (tool call id ->
+/// The per-session context GC. It remembers committed stubs ([`StubKey`] ->
 /// frozen text). When the pressure band changes, every current candidate is
 /// committed; otherwise only committed stubs are applied, so no new message
 /// is rewritten between band changes. Starts at tier 0 with nothing committed.
 #[derive(Debug, Default)]
 pub struct ContextGc {
-    committed: HashMap<String, String>,
+    committed: HashMap<StubKey, String>,
     committed_tier: u8,
 }
 
@@ -281,7 +311,9 @@ impl ContextGc {
 
     /// The outgoing messages with stubs applied (`None` when nothing is
     /// stubbed). Commits the current candidates first if the pressure band
-    /// changed (up at 0.6/0.8, or down after a latch reset).
+    /// changed (up at 0.6/0.8, or down after a latch reset). The commit first
+    /// drops stubs whose result is no longer in `messages` (after a compaction),
+    /// and skips results after the last assistant message.
     pub fn apply(
         &mut self,
         messages: &[AgentMessage],
@@ -289,8 +321,20 @@ impl ContextGc {
     ) -> Option<Vec<AgentMessage>> {
         let tier = pressure_tier(options.budget_pressure);
         if tier != self.committed_tier {
-            for (id, text) in candidate_stubs(messages, options) {
-                self.committed.entry(id).or_insert(text);
+            let present: HashSet<StubKey> = messages
+                .iter()
+                .filter_map(|message| match message {
+                    AgentMessage::ToolResult(result) => Some(stub_key(result)),
+                    _ => None,
+                })
+                .collect();
+            self.committed.retain(|key, _| present.contains(key));
+            let seen_up_to = messages
+                .iter()
+                .rposition(|message| matches!(message, AgentMessage::Assistant(_)))
+                .unwrap_or(0);
+            for (key, text) in candidate_stubs(messages, options, seen_up_to) {
+                self.committed.entry(key).or_insert(text);
             }
             self.committed_tier = tier;
         }

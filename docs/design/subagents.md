@@ -260,7 +260,6 @@ Decided 2026-11-25 (Decisions): the parked-call entry format, the follow view, `
 | 2026-10-10 | One deadline for every agent type: 4 h base, load-scaled to 4 h 30 m |
 | 2026-12-11 | Subagent time limit 60 min (was 4 h); detached sessions keep 4 h. Wrap-up at 80% so a run inside a long Shell call still gets its steer before the kill |
 | 2026-12-11 | Enforced token limit beside the advisory budget: 2× the budget in generated tokens (output + cache writes). Not total tokens: those re-count the context every turn and grow with the square of the turns, and they depend on whether the provider caches |
-| 2026-12-17 | Token limit: always warn; grace turn for the summary instead of a mid-turn abort; context GC batching keeps cache writes honest |
 | 2026-12-11 | Repeat check: tool, arguments and result must all match, so an edit-and-retest cycle never counts. It reads only `turn_end`, no session lock |
 | 2026-12-11 | A background notification carries the full report (capped, the rest in `report.md`). `result.json` keeps the reference fields; no `stop_reason` field (the replay snapshot pins the format) |
 | 2026-12-11 | Deferred: an idle main loop that waits on subagents without a turn, auto-background of long foreground runs, cost limits, per-call time or token overrides |
@@ -294,6 +293,7 @@ Decided 2026-11-25 (Decisions): the parked-call entry format, the follow view, `
 | 2026-11-25 | SA-12 lock probe: `lock_holder` takes the lock for an instant, so `SessionLock::acquire` retries for about 100 ms before it reports a held lock. Without that, a writer starting during the parent's 1 s probe could be refused. |
 | 2026-11-25 | SA-12 review fixes (Opus review): only the loop's own call parks; a plugin's in-tool network request in a detached run is denied (`request_in_tool`). Readers load without the lock (`open_read_only`: app-server reads, attach, follow refresh); the app-server refuses to open a held session. A lock I/O error (no flock on the filesystem) warns and keeps writing. A changed parked target is answered with a not-run decision that never runs the tool. The `SessionSpawn` card has no "always" row. Kept: a never-written session's lock file is deleted on drop while held; only a second opener of the same random path could race. |
 | 2026-11-25 | SA-12 eval scope: the mock checks mechanics (the brief, Dead ends and facts reach the child; it does the next step and offers no `SessionSpawn`). It cannot show that a real model honours the brief (as SA-2). A headless (json or print) parent spawns without an approval, per its gate's default. |
+| 2026-12-17 | Token limit: always warn; grace turn for the summary instead of a mid-turn abort |
 
 Dispatch dirs are pruned (newest 50, older than 24 h dropped), so they are not kept for the whole session. Recover is view or resume on request, never automatic (TUI rule, 2026-10-09).
 

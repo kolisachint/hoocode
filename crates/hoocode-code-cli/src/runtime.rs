@@ -2427,6 +2427,13 @@ impl TokenGuard {
         }
     }
 
+    /// True on a turn the token limit speaks: it emits a steer, or the run is
+    /// in grace. [`run_guard`] keeps its repeat check quiet then, so the model
+    /// gets one clear instruction.
+    fn speaks(&self, actions: &[GuardAction]) -> bool {
+        self.grace_turns.is_some() || actions.iter().any(|a| matches!(a, GuardAction::Steer(_)))
+    }
+
     /// Count one turn's generated tokens and say what the run is told now.
     fn on_turn_end(&mut self, tokens: u64) -> Vec<GuardAction> {
         let Some(limit) = self.limit else {
@@ -2474,6 +2481,8 @@ impl TokenGuard {
 /// - **Repeats**: the same tool call with the same result three times in the
 ///   last ten calls. The first time the run is told and keeps going; the
 ///   second time it is asked for its summary; the third time it is stopped.
+///   On a turn where the token limit speaks (a steer, or grace) the repeat
+///   check does not run, so the model gets one instruction.
 ///
 /// It reads only what each `turn_end` carries (the turn's usage, its calls
 /// and their results), never the session, so it takes no session lock.
@@ -2539,11 +2548,12 @@ fn run_guard(
                 if state.tokens.reached {
                     flags.token_limit.store(true, Ordering::SeqCst);
                 }
+                let token_speaks = state.tokens.speaks(&actions);
                 if actions.contains(&GuardAction::Abort) {
                     state.stopping = true;
                 }
                 state.deferred.extend(actions);
-                if state.stopping {
+                if state.stopping || token_speaks {
                     return;
                 }
                 for result in tool_results.iter() {
@@ -4054,6 +4064,27 @@ mod run_guard_tests {
         let turns = token_turns(1000, &[800, 10, 90, 40]);
         assert_eq!(turns[0], vec![steer(WRAP_UP_1000)]);
         assert!(turns[1..].iter().all(Vec::is_empty));
+    }
+
+    #[test]
+    fn the_repeat_check_is_quiet_while_the_token_limit_speaks() {
+        let mut guard = TokenGuard::new(Some(1000));
+        // The 80% steer turn speaks.
+        let wrap_up = guard.on_turn_end(800);
+        assert!(guard.speaks(&wrap_up));
+        // A quiet turn below the limit does not.
+        let quiet = guard.on_turn_end(50);
+        assert!(!guard.speaks(&quiet));
+        // The crossing turn speaks, and every grace turn after it, up to the abort.
+        let crossing = guard.on_turn_end(200);
+        assert!(guard.speaks(&crossing));
+        for _ in 0..2 {
+            let grace = guard.on_turn_end(0);
+            assert!(guard.speaks(&grace));
+        }
+        // A run that never reaches 80% is never speaking.
+        let fresh = TokenGuard::new(Some(1000));
+        assert!(!fresh.speaks(&[]));
     }
 
     #[test]
