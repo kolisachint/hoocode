@@ -35,7 +35,7 @@ Resolution: frontmatter (where the agent has the key), then `HOOCODE_*` env, the
 | Turns per run | 200 | `subagentMaxTurns` | `HOOCODE_SUBAGENT_MAX_TURNS` (frontmatter `maxTurns`) | Asked to wrap up at 90%; stopped at the cap |
 | Token budget (advisory) | 150k; general-purpose 300k | `subagentTokenBudget` | `HOOCODE_SUBAGENT_TOKEN_BUDGET` (frontmatter `tokenBudget`) | `budget_warning` 80%, `budget_exceeded` 100%. Never stops |
 | Time limit (deadline) | 60 min base; load-scaled to 90 min | `subagentDeadlineMinutes` | `HOOCODE_SUBAGENT_DEADLINE_MS` | Child wraps up at 80% of the base (or 90 s before it, if sooner); parent kills at the scaled deadline. A model-fallback retry gets only the time left (skipped under 2 min) |
-| Token limit | 2× the token budget: 300k; general-purpose 600k | `subagentTokenLimit` | `HOOCODE_SUBAGENT_TOKEN_LIMIT` | Counts generated tokens (output + cache writes). Child wraps up at 80%; stopped at 100%. Settles `partial` |
+| Token limit | 2× the token budget: 300k; general-purpose 600k | `subagentTokenLimit` | `HOOCODE_SUBAGENT_TOKEN_LIMIT` | Counts generated tokens (output + cache writes). Child wraps up at 80%; at 100% it is asked for its summary with no tool calls, and stopped two turns after the turn that crossed 100% (the model's grace turn). Settles `partial` |
 | Repeated calls | Same call, same result, 3 times in the last 10 calls | none | none | 1st: told to change approach. 2nd: asked for its summary. 3rd: stopped. Polling tools (`AgentOutput`, `ShellOutput`) never count |
 | Report handed back | 8000 tokens (about 32k chars) | `subagentReportMaxTokens` | `HOOCODE_SUBAGENT_REPORT_MAX_TOKENS` | Longer reports are cut at a line break with a pointer to `report.md` in the run's dispatch dir |
 | Progress stall | 20 min, load-scaled | `subagentStallSeconds` | `HOOCODE_SUBAGENT_STALL_MS` | SIGUSR1, 30 s grace, SIGKILL |
@@ -260,6 +260,7 @@ Decided 2026-11-25 (Decisions): the parked-call entry format, the follow view, `
 | 2026-10-10 | One deadline for every agent type: 4 h base, load-scaled to 4 h 30 m |
 | 2026-12-11 | Subagent time limit 60 min (was 4 h); detached sessions keep 4 h. Wrap-up at 80% so a run inside a long Shell call still gets its steer before the kill |
 | 2026-12-11 | Enforced token limit beside the advisory budget: 2× the budget in generated tokens (output + cache writes). Not total tokens: those re-count the context every turn and grow with the square of the turns, and they depend on whether the provider caches |
+| 2026-12-17 | Token limit: always warn; grace turn for the summary instead of a mid-turn abort; context GC batching keeps cache writes honest |
 | 2026-12-11 | Repeat check: tool, arguments and result must all match, so an edit-and-retest cycle never counts. It reads only `turn_end`, no session lock |
 | 2026-12-11 | A background notification carries the full report (capped, the rest in `report.md`). `result.json` keeps the reference fields; no `stop_reason` field (the replay snapshot pins the format) |
 | 2026-12-11 | Deferred: an idle main loop that waits on subagents without a turn, auto-background of long foreground runs, cost limits, per-call time or token overrides |

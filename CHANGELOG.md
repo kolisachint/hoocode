@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: subagents get a final summary at their token limit (2026-12-17)
+- **A subagent that hits its token limit still reports.** At 80% it is asked to wrap up, as before. A turn that jumps from below 80% past 100% now gets the limit steer too; before, it was stopped with no steer and an empty report. At 100% the run is asked for its summary with no more tool calls, and is stopped only two turns after the turn that crossed the limit, so the model can answer. A run that ends on its own in that time keeps its final text.
+
 ### Fixed: context GC keeps the prompt cache (2026-12-17)
 - **Context GC no longer rewrites earlier tool results on every call.** Stubs land in batches when context pressure crosses 60% or 80%, or drops after a compaction, and their text is fixed from then on. Between those points the earlier messages are sent unchanged, so the provider's prompt cache stays valid. Subagents were hitting their token limit through cache rewrites.
 

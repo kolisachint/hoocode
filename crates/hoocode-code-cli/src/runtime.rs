@@ -2374,13 +2374,103 @@ impl RepeatCheck {
     }
 }
 
+/// What a subagent's guards ask of its run. Applied at the next `turn_start`,
+/// for the reason [`turn_limit`] gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum GuardAction {
+    Steer(String),
+    Abort,
+}
+
+/// Turns after the crossing turn at whose `turn_end` the run is aborted, if it
+/// has not ended. See [`TokenGuard`].
+const TOKEN_GRACE_TURNS: u32 = 2;
+
+/// A spawned subagent's token limit, decided at each `turn_end` from the tokens
+/// that turn generated (output plus cache writes). It holds no session state, so
+/// its turn sequence is tested on its own (`run_guard_tests`).
+///
+/// - **80%**: the run is steered to wrap up, once. A turn that jumps past 80%
+///   and 100% together gets only the limit steer.
+/// - **100%** (the crossing turn T): the run is steered to answer with its
+///   summary and no tool calls, once. Tools stay enabled: removing them would
+///   change the prompt and lose the provider's prompt cache.
+/// - **Grace**: the run is not stopped at the crossing. Turn T+1 and T+2 may
+///   finish. The abort is decided at `turn_end` of T+2 (never later) and applied
+///   at the start of T+3. Why T+2 is the first turn that can answer the steer:
+///   a steer decided at T's `turn_end` is queued at T+1's `turn_start`
+///   ([`turn_limit`] has the reason). The agent loop takes queued steers after a
+///   turn's `turn_end` (`pending = collect_pending_messages(..)` in
+///   `crates/hoocode-agent-loop/src/lib.rs`, after `TurnEnd`) and sends them at
+///   the top of the next request. So the steer is first in T+2's request.
+/// - If the run ends naturally in grace, nothing is aborted. If it ends at T
+///   itself, no steer was ever queued, and the run ends on its last text.
+///   Either way `reached` is set and the result is Partial.
+///
+/// `reached` is set by the first steer; the abort always comes after one.
+#[derive(Default)]
+struct TokenGuard {
+    limit: Option<u64>,
+    generated: u64,
+    /// The 80% steer has been decided.
+    warned: bool,
+    /// Turns that ended since the crossing turn; `None` before it.
+    grace_turns: Option<u32>,
+    reached: bool,
+}
+
+impl TokenGuard {
+    fn new(limit: Option<u64>) -> Self {
+        Self {
+            limit,
+            ..Self::default()
+        }
+    }
+
+    /// Count one turn's generated tokens and say what the run is told now.
+    fn on_turn_end(&mut self, tokens: u64) -> Vec<GuardAction> {
+        let Some(limit) = self.limit else {
+            return Vec::new();
+        };
+        if let Some(turns) = self.grace_turns {
+            let turns = turns.saturating_add(1);
+            self.grace_turns = Some(turns);
+            return if turns == TOKEN_GRACE_TURNS {
+                vec![GuardAction::Abort]
+            } else {
+                Vec::new()
+            };
+        }
+        self.generated = self.generated.saturating_add(tokens);
+        if self.generated >= limit {
+            self.grace_turns = Some(0);
+            self.reached = true;
+            return vec![GuardAction::Steer(format!(
+                "You have reached your {limit}-token limit for this task. Do not call any more tools. Reply now with your final summary of findings, results and anything left undone."
+            ))];
+        }
+        let wrap_up_at = (limit as f64 * 0.8).floor() as u64;
+        if self.generated >= wrap_up_at && !self.warned {
+            self.warned = true;
+            self.reached = true;
+            let used = self.generated;
+            return vec![GuardAction::Steer(format!(
+                "You have used {used} of your {limit}-token limit for this task. Stop investigating or making changes now and write your final summary of findings and results in your next message."
+            ))];
+        }
+        Vec::new()
+    }
+}
+
 /// A spawned subagent's own guard on two limits the turn cap and the
 /// deadline do not see:
 ///
 /// - **Token limit** (`--token-limit`): the tokens the run generated (output
 ///   plus cache writes, the parent's budget count; context re-sent each turn
 ///   is not counted, which would grow with the square of the turns). At 80%
-///   the run is asked to wrap up; at 100% it is stopped.
+///   the run is asked to wrap up; at 100% it is asked for its summary with no
+///   tool calls, and stopped two turns after the turn that crossed it. See
+///   [`TokenGuard`] for the turn sequence.
 /// - **Repeats**: the same tool call with the same result three times in the
 ///   last ten calls. The first time the run is told and keeps going; the
 ///   second time it is asked for its summary; the third time it is stopped.
@@ -2398,20 +2488,17 @@ fn run_guard(
     use hoocode_code_agent_session::AgentSessionEvent;
     use std::sync::atomic::Ordering;
 
-    enum Deferred {
-        Steer(String),
-        Abort,
-    }
     #[derive(Default)]
     struct State {
-        generated: u64,
-        warned: bool,
-        stopping: bool,
+        tokens: TokenGuard,
         repeats: RepeatCheck,
-        deferred: Vec<Deferred>,
+        stopping: bool,
+        deferred: Vec<GuardAction>,
     }
-    let state = Mutex::new(State::default());
-    let wrap_up_at = token_limit.map(|limit| (limit as f64 * 0.8).floor() as u64);
+    let state = Mutex::new(State {
+        tokens: TokenGuard::new(token_limit),
+        ..State::default()
+    });
     let target = session.clone();
     session.subscribe(move |event| {
         let AgentSessionEvent::Agent(event) = event else {
@@ -2426,10 +2513,10 @@ fn run_guard(
                 );
                 for action in actions {
                     match action {
-                        Deferred::Steer(text) => {
+                        GuardAction::Steer(text) => {
                             let _ = target.steer(&text, &[]);
                         }
-                        Deferred::Abort => {
+                        GuardAction::Abort => {
                             let session = target.clone();
                             async_runtime().spawn(async move { session.abort().await });
                         }
@@ -2444,25 +2531,20 @@ fn run_guard(
                 if state.stopping {
                     return;
                 }
-                state.generated = state
-                    .generated
-                    .saturating_add(message.usage.output)
+                let tokens = message
+                    .usage
+                    .output
                     .saturating_add(message.usage.cache_write);
-                if let (Some(limit), Some(wrap_up_at)) = (token_limit, wrap_up_at) {
-                    if state.generated >= limit {
-                        flags.token_limit.store(true, Ordering::SeqCst);
-                        state.stopping = true;
-                        state.deferred.push(Deferred::Abort);
-                        return;
-                    }
-                    if state.generated >= wrap_up_at && !state.warned {
-                        state.warned = true;
-                        flags.token_limit.store(true, Ordering::SeqCst);
-                        let used = state.generated;
-                        state.deferred.push(Deferred::Steer(format!(
-                            "You have used {used} of your {limit}-token limit for this task. Stop investigating or making changes now and write your final summary of findings and results in your next message."
-                        )));
-                    }
+                let actions = state.tokens.on_turn_end(tokens);
+                if state.tokens.reached {
+                    flags.token_limit.store(true, Ordering::SeqCst);
+                }
+                if actions.contains(&GuardAction::Abort) {
+                    state.stopping = true;
+                }
+                state.deferred.extend(actions);
+                if state.stopping {
+                    return;
                 }
                 for result in tool_results.iter() {
                     let args = message.content.iter().find_map(|c| match c {
@@ -2477,19 +2559,19 @@ fn run_guard(
                     }
                     let tool = &result.tool_name;
                     match state.repeats.strikes {
-                        1 => state.deferred.push(Deferred::Steer(format!(
+                        1 => state.deferred.push(GuardAction::Steer(format!(
                             "You have called {tool} with the same arguments and got the same result {REPEAT_THRESHOLD} times in your last {REPEAT_WINDOW} calls. Repeating it will not change the result. Try a different approach; if you are stuck, write your final summary now with what you found and what blocked you."
                         ))),
                         2 => {
                             flags.looping.store(true, Ordering::SeqCst);
-                            state.deferred.push(Deferred::Steer(format!(
+                            state.deferred.push(GuardAction::Steer(format!(
                                 "You are still repeating the same {tool} call with the same result. Stop now and write your final summary of findings, and what blocked you, in your next message."
                             )));
                         }
                         _ => {
                             flags.looping.store(true, Ordering::SeqCst);
                             state.stopping = true;
-                            state.deferred.push(Deferred::Abort);
+                            state.deferred.push(GuardAction::Abort);
                         }
                     }
                     break;
@@ -3808,7 +3890,7 @@ mod approval_channel_tests {
 
 #[cfg(test)]
 mod run_guard_tests {
-    use super::{wrap_up_after, Content, RepeatCheck};
+    use super::{wrap_up_after, Content, GuardAction, RepeatCheck, TokenGuard};
 
     fn text(t: &str) -> Vec<Content> {
         vec![Content::Text(hoocode_ai_types::TextContent {
@@ -3888,5 +3970,99 @@ mod run_guard_tests {
             }
         }
         assert_eq!(check.strikes, 0);
+    }
+
+    /// Feed per-turn generated tokens to a guard with `limit`; one result per turn.
+    fn token_turns(limit: u64, turns: &[u64]) -> Vec<Vec<GuardAction>> {
+        let mut guard = TokenGuard::new(Some(limit));
+        turns.iter().map(|t| guard.on_turn_end(*t)).collect()
+    }
+
+    fn steer(text: &str) -> GuardAction {
+        GuardAction::Steer(text.to_string())
+    }
+
+    const WRAP_UP_1000: &str = "You have used 800 of your 1000-token limit for this task. Stop investigating or making changes now and write your final summary of findings and results in your next message.";
+    const LIMIT_1000: &str = "You have reached your 1000-token limit for this task. Do not call any more tools. Reply now with your final summary of findings, results and anything left undone.";
+
+    #[test]
+    fn below_80_percent_nothing_is_sent() {
+        let mut guard = TokenGuard::new(Some(1000));
+        for used in [300, 300, 150] {
+            assert!(guard.on_turn_end(used).is_empty());
+        }
+        assert!(!guard.reached);
+        // No limit means no guard at all.
+        let mut none = TokenGuard::new(None);
+        for _ in 0..50 {
+            assert!(none.on_turn_end(10_000).is_empty());
+        }
+        assert!(!none.reached);
+    }
+
+    #[test]
+    fn crossing_80_percent_steers_once() {
+        let turns = token_turns(1000, &[800, 50, 50, 50]);
+        assert_eq!(turns[0], vec![steer(WRAP_UP_1000)]);
+        assert!(turns[1..].iter().all(Vec::is_empty));
+        assert!(token_turns(1000, &[700])[0].is_empty());
+    }
+
+    #[test]
+    fn a_jump_from_77_to_129_percent_gets_the_limit_steer_then_an_abort_two_turns_later() {
+        // 77% is below the wrap-up line; the next turn jumps to 129%.
+        let turns = token_turns(1000, &[770, 520, 0, 0, 0]);
+        assert!(turns[0].is_empty());
+        assert_eq!(turns[1], vec![steer(LIMIT_1000)]);
+        // The model sees the steer in the turn after next: that turn ends
+        // the grace, and the abort lands at its start.
+        assert!(turns[2].is_empty());
+        assert_eq!(turns[3], vec![GuardAction::Abort]);
+        assert!(turns[4].is_empty());
+    }
+
+    #[test]
+    fn steered_at_88_percent_then_past_100_percent_gets_the_limit_steer_then_an_abort() {
+        let turns = token_turns(1000, &[880, 175, 0, 0, 0]);
+        assert_eq!(
+            turns[0],
+            vec![steer(
+                "You have used 880 of your 1000-token limit for this task. Stop investigating or making changes now and write your final summary of findings and results in your next message."
+            )]
+        );
+        assert_eq!(turns[1], vec![steer(LIMIT_1000)]);
+        assert!(turns[2].is_empty());
+        assert_eq!(turns[3], vec![GuardAction::Abort]);
+        assert!(turns[4].is_empty());
+    }
+
+    #[test]
+    fn the_abort_is_the_backstop_at_two_turns_after_the_crossing() {
+        // The crossing turn is turn 0; nothing later than turn 2 is allowed.
+        let mut guard = TokenGuard::new(Some(1000));
+        assert_eq!(guard.on_turn_end(1000), vec![steer(LIMIT_1000)]);
+        assert!(guard.on_turn_end(0).is_empty());
+        assert_eq!(guard.on_turn_end(0), vec![GuardAction::Abort]);
+        for _ in 0..5 {
+            assert!(guard.on_turn_end(0).is_empty());
+        }
+        assert!(guard.reached);
+    }
+
+    #[test]
+    fn no_second_80_percent_steer_while_under_the_limit() {
+        let turns = token_turns(1000, &[800, 10, 90, 40]);
+        assert_eq!(turns[0], vec![steer(WRAP_UP_1000)]);
+        assert!(turns[1..].iter().all(Vec::is_empty));
+    }
+
+    #[test]
+    fn a_run_that_ends_during_grace_is_never_aborted_and_stays_flagged() {
+        // The run ends after the crossing turn: the caller stops calling
+        // `on_turn_end`. The flag was set at the crossing, so the result is
+        // Partial with the run's own final text.
+        let mut guard = TokenGuard::new(Some(1000));
+        assert_eq!(guard.on_turn_end(1200), vec![steer(LIMIT_1000)]);
+        assert!(guard.reached);
     }
 }
