@@ -10,7 +10,7 @@ pub mod read;
 pub mod read_dedup;
 pub mod write;
 
-pub use context_gc::{evict_superseded_reads, BudgetPressureLatch, ContextGcOptions};
+pub use context_gc::{evict_superseded_reads, BudgetPressureLatch, ContextGc, ContextGcOptions};
 pub use edit::{
     create_edit_tool, create_edit_tool_definition, edit_parameters_schema, prepare_edit_arguments,
     EditOperations, EditToolOptions, LocalEditOperations,

@@ -232,6 +232,219 @@ fn pressure_latch_tracks_rises_and_resets_after_a_collapse() {
     assert_eq!(latch.update(5, 0), 0.0);
 }
 
+// --- ContextGc: stubs are committed in batches at pressure bands ---
+
+fn budget(pressure: f64) -> ContextGcOptions {
+    ContextGcOptions {
+        cwd: PathBuf::from("/project"),
+        budget_pressure: pressure,
+    }
+}
+
+/// `ContextGc::apply` with the unchanged array when nothing is stubbed.
+fn stateful(state: &mut ContextGc, messages: &[AgentMessage], pressure: f64) -> Vec<AgentMessage> {
+    state
+        .apply(messages, &budget(pressure))
+        .unwrap_or_else(|| messages.to_vec())
+}
+
+/// A bash call and a 3000-char output (over the 2000-unit threshold).
+fn big_bash(id: &str, command: &str) -> [AgentMessage; 2] {
+    [
+        bash_call(id, command),
+        result(id, "Shell", &"x".repeat(3000), false),
+    ]
+}
+
+#[test]
+fn tier_zero_never_stubs_superseded_reads() {
+    let msgs = vec![
+        assistant_call("r1", "Read", "src/a.ts"),
+        result("r1", "Read", "old contents", false),
+        assistant_call("e1", "Edit", "src/a.ts"),
+        result("e1", "Edit", "ok", false),
+    ];
+    let mut state = ContextGc::new();
+    assert!(state.apply(&msgs, &budget(0.0)).is_none());
+    assert!(state.apply(&msgs, &budget(0.0)).is_none());
+    assert!(state.apply(&msgs, &budget(0.59)).is_none());
+    assert_eq!(text_of(&msgs[1]), "old contents");
+}
+
+#[test]
+fn crossing_sixty_percent_stubs_then_later_candidates_wait() {
+    let mut msgs = vec![
+        assistant_call("r1", "Read", "src/a.ts"),
+        result("r1", "Read", "old contents", false),
+        assistant_call("e1", "Edit", "src/a.ts"),
+        result("e1", "Edit", "ok", false),
+    ];
+    msgs.extend(big_bash("b1", "cat big.log"));
+    let mut state = ContextGc::new();
+    let first = stateful(&mut state, &msgs, 0.6);
+    assert!(text_of(&first[1]).starts_with("[Superseded read of src/a.ts elided"));
+    // The bash output is the last result: the model has not seen it yet, so it
+    // is not committed.
+    assert_eq!(text_of(&first[5]), "x".repeat(3000));
+
+    // New candidates after the band was crossed: a superseded read and a
+    // long bash output. Neither may be stubbed while the band stays at 1.
+    msgs.push(assistant_call("r2", "Read", "src/d.ts"));
+    msgs.push(result("r2", "Read", "d1", false));
+    msgs.push(assistant_call("r3", "Read", "src/d.ts"));
+    msgs.push(result("r3", "Read", "d2", false));
+    msgs.extend(big_bash("b2", "cat other.log"));
+    for pressure in [0.65, 0.7] {
+        let out = stateful(&mut state, &msgs, pressure);
+        assert_eq!(text_of(&out[1]), text_of(&first[1]));
+        assert_eq!(text_of(&out[5]), text_of(&first[5]));
+        assert_eq!(text_of(&out[7]), "d1");
+        assert_eq!(text_of(&out[9]), "d2");
+        assert_eq!(text_of(&out[11]), "x".repeat(3000));
+    }
+}
+
+#[test]
+fn crossing_eighty_percent_commits_new_candidates_in_one_batch() {
+    let mut msgs = vec![
+        assistant_call("r1", "Read", "src/a.ts"),
+        result("r1", "Read", "old", false),
+        assistant_call("e1", "Edit", "src/a.ts"),
+        result("e1", "Edit", "ok", false),
+    ];
+    let mut state = ContextGc::new();
+    assert!(state.apply(&msgs, &budget(0.5)).is_none());
+    let crossed = stateful(&mut state, &msgs, 0.65);
+    assert!(text_of(&crossed[1]).starts_with("[Superseded read of src/a.ts elided"));
+
+    // Band 1 again: a new superseded read and a short bash output stay as
+    // they are.
+    msgs.push(assistant_call("r2", "Read", "src/b.ts"));
+    msgs.push(result("r2", "Read", "b1", false));
+    msgs.push(assistant_call("r3", "Read", "src/b.ts"));
+    msgs.push(result("r3", "Read", "b2", false));
+    msgs.push(bash_call("b2", "ls"));
+    msgs.push(result("b2", "Shell", "small", false));
+    let out = stateful(&mut state, &msgs, 0.7);
+    assert!(text_of(&out[1]).starts_with("[Superseded read of src/a.ts elided"));
+    assert_eq!(text_of(&out[5]), "b1");
+    assert_eq!(text_of(&out[9]), "small");
+
+    // Band 2: the new superseded read and the short bash output are committed
+    // in this call; a side-effect command is not stubbed.
+    msgs.push(bash_call("b3", "rm -rf build"));
+    msgs.push(result("b3", "Shell", "removed", false));
+    msgs.extend(big_bash("b4", "cat big.log"));
+    let out = stateful(&mut state, &msgs, 0.8);
+    assert!(text_of(&out[5]).starts_with("[Superseded read of src/b.ts elided"));
+    assert_eq!(
+        text_of(&out[9]),
+        "[Bash output elided at 80% token budget — re-run if needed.]"
+    );
+    assert_eq!(text_of(&out[11]), "removed");
+    // The last result is after the last assistant message: not committed.
+    assert_eq!(text_of(&out[13]), "x".repeat(3000));
+
+    // Same band again: a new short bash output is not stubbed.
+    msgs.push(bash_call("b5", "ls"));
+    msgs.push(result("b5", "Shell", "small2", false));
+    let out = stateful(&mut state, &msgs, 0.85);
+    assert_eq!(text_of(&out[15]), "small2");
+}
+
+#[test]
+fn pressure_drop_after_a_reset_recommits() {
+    let mut state = ContextGc::new();
+    let mut first_msgs = vec![
+        assistant_call("r1", "Read", "src/a.ts"),
+        result("r1", "Read", "old", false),
+        assistant_call("e1", "Edit", "src/a.ts"),
+        result("e1", "Edit", "ok", false),
+    ];
+    first_msgs.extend(big_bash("b1", "cat big.log"));
+    let first = stateful(&mut state, &first_msgs, 0.9);
+    assert!(text_of(&first[1]).starts_with("[Superseded read"));
+    assert_eq!(text_of(&first[5]), "x".repeat(3000));
+
+    // Compaction resets the latch and pressure falls to tier 0: the batch is
+    // recommitted (the superseded read is stubbed), and nothing else changes.
+    let mut second_msgs = vec![
+        assistant_call("r2", "Read", "src/c.ts"),
+        result("r2", "Read", "c1", false),
+        assistant_call("e2", "Edit", "src/c.ts"),
+        result("e2", "Edit", "ok", false),
+    ];
+    second_msgs.extend(big_bash("b2", "cat other.log"));
+    let out = stateful(&mut state, &second_msgs, 0.3);
+    assert!(text_of(&out[1]).starts_with("[Superseded read of src/c.ts elided"));
+    assert_eq!(text_of(&out[5]), "x".repeat(3000));
+
+    // Pressure climbs back into band 1: bash outputs are committed with the
+    // stub text at 70%.
+    second_msgs.extend(big_bash("b3", "cat third.log"));
+    let out = stateful(&mut state, &second_msgs, 0.7);
+    assert_eq!(
+        text_of(&out[5]),
+        "[Bash output elided at 70% token budget — re-run if needed.]"
+    );
+    // Last result, not yet seen by the model: not committed.
+    assert_eq!(text_of(&out[7]), "x".repeat(3000));
+}
+
+#[test]
+fn results_after_the_last_assistant_message_wait_for_the_next_commit() {
+    let mut msgs = vec![
+        assistant_call("r1", "Read", "src/a.ts"),
+        result("r1", "Read", "old", false),
+        assistant_call("e1", "Edit", "src/a.ts"),
+        result("e1", "Edit", "ok", false),
+    ];
+    msgs.extend(big_bash("b1", "cat big.log"));
+    let mut state = ContextGc::new();
+    let first = stateful(&mut state, &msgs, 0.6);
+    assert!(text_of(&first[1]).starts_with("[Superseded read of src/a.ts elided"));
+    assert_eq!(text_of(&first[5]), "x".repeat(3000));
+
+    // The model answers with a new call. The bash output is now before the
+    // last assistant message, so the next band change commits it.
+    msgs.push(bash_call("n1", "ls"));
+    msgs.push(result("n1", "Shell", "small", false));
+    let out = stateful(&mut state, &msgs, 0.8);
+    assert_eq!(
+        text_of(&out[5]),
+        "[Bash output elided at 80% token budget — re-run if needed.]"
+    );
+    assert_eq!(text_of(&out[7]), "small");
+}
+
+#[test]
+fn reused_call_id_does_not_take_an_old_stub() {
+    let mut msgs = vec![
+        assistant_call("call_0", "Read", "src/a.ts"),
+        result("call_0", "Read", "old contents", false),
+        assistant_call("e1", "Edit", "src/a.ts"),
+        result("e1", "Edit", "ok", false),
+        bash_call("n1", "ls"),
+        result("n1", "Shell", "small", false),
+    ];
+    let mut state = ContextGc::new();
+    let first = stateful(&mut state, &msgs, 0.6);
+    assert!(text_of(&first[1]).starts_with("[Superseded read of src/a.ts elided"));
+
+    // Later turns reuse `call_0` for a different read and a different tool.
+    // Same band, so nothing is committed: only the original result is stubbed.
+    msgs.push(assistant_call("call_0", "Read", "src/c.ts"));
+    msgs.push(result("call_0", "Read", "c contents", false));
+    msgs.push(bash_call("call_0", "ls"));
+    msgs.push(result("call_0", "Shell", "c contents", false));
+    msgs.push(bash_call("n2", "pwd"));
+    msgs.push(result("n2", "Shell", "/project", false));
+    let out = stateful(&mut state, &msgs, 0.7);
+    assert!(text_of(&out[1]).starts_with("[Superseded read of src/a.ts elided"));
+    assert_eq!(text_of(&out[7]), "c contents");
+    assert_eq!(text_of(&out[9]), "c contents");
+}
+
 // --- read-dedup.test.ts: context GC x dedup pointers ---
 
 #[test]
@@ -673,4 +886,70 @@ fn gc_evicts_the_superseded_read_once_the_loop_moves_on() {
         .collect();
     assert!(reads[0].contains("Superseded read"));
     assert!(reads[1].contains("const v = 2;"));
+}
+
+// --- Reused call ids (OpenAI-compatible `call_0`) ---
+
+#[test]
+fn a_reused_id_pairs_each_result_with_its_own_call() {
+    // Both calls are `call_0`. The first result is a.ts's read; b.ts is then
+    // read and edited. With a map by id alone, the first result took b.ts's
+    // path and was stubbed as superseded by b.ts's edit.
+    let msgs = vec![
+        assistant_call("call_0", "Read", "src/a.ts"),
+        result("call_0", "Read", "a contents", false),
+        assistant_call("call_0", "Read", "src/b.ts"),
+        result("call_0", "Read", "b contents", false),
+        assistant_call("call_1", "Edit", "src/b.ts"),
+        result("call_1", "Edit", "ok", false),
+    ];
+    let out = gc(&msgs, 0.0);
+    assert_eq!(text_of(&out[1]), "a contents");
+    assert!(text_of(&out[3]).starts_with("[Superseded read of src/b.ts elided"));
+
+    // The committing GC agrees.
+    let mut state = ContextGc::new();
+    let out = stateful(&mut state, &msgs, 0.6);
+    assert_eq!(text_of(&out[1]), "a contents");
+    assert!(text_of(&out[3]).starts_with("[Superseded read of src/b.ts elided"));
+}
+
+#[test]
+fn a_reused_id_takes_its_own_shell_command() {
+    // The first `call_0` is a side-effect command, the second a plain cat.
+    let msgs = vec![
+        bash_call("call_0", "rm -rf build"),
+        result("call_0", "Shell", "removed", false),
+        bash_call("call_0", "cat log"),
+        result("call_0", "Shell", "log", false),
+        bash_call("call_1", "ls"),
+        result("call_1", "Shell", "files", false),
+    ];
+    let mut state = ContextGc::new();
+    let out = stateful(&mut state, &msgs, 0.8);
+    assert_eq!(text_of(&out[1]), "removed");
+    assert_eq!(
+        text_of(&out[3]),
+        "[Bash output elided at 80% token budget — re-run if needed.]"
+    );
+}
+
+#[test]
+fn a_repeat_of_a_stubbed_result_under_a_reused_id_keeps_its_text() {
+    // Same id, same file, same text twice: the first is superseded by the
+    // second; the second must stay readable.
+    let msgs = vec![
+        assistant_call("call_0", "Read", "src/a.ts"),
+        result("call_0", "Read", "same", false),
+        assistant_call("call_0", "Read", "src/a.ts"),
+        result("call_0", "Read", "same", false),
+        assistant_call("call_1", "Shell", "x"),
+    ];
+    let out = gc(&msgs, 0.0);
+    assert!(text_of(&out[1]).starts_with("[Superseded read"));
+    assert_eq!(text_of(&out[3]), "same");
+    let mut state = ContextGc::new();
+    let out = stateful(&mut state, &msgs, 0.6);
+    assert!(text_of(&out[1]).starts_with("[Superseded read"));
+    assert_eq!(text_of(&out[3]), "same");
 }

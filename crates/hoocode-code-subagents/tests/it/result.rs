@@ -361,6 +361,27 @@ fn a_token_limit_or_loop_stop_is_partial() {
     }
 }
 
+/// A run that reached its token limit and then ends on its own, in the grace
+/// turn after the steer, is Partial with that final text, not the earlier turn's.
+#[test]
+fn a_token_limit_run_that_ends_in_grace_keeps_its_final_text() {
+    let messages = [
+        assistant_text("Mid-run notes."),
+        assistant_tool_call("Read", json!({"path": "a.rs"})),
+        assistant_text("Final summary: mapped the module."),
+    ];
+    let result = build_subagent_result(
+        &messages,
+        None,
+        BuildSubagentResultOptions {
+            reached_token_limit: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(result.status, ResultStatus::Partial);
+    assert_eq!(result.summary, "Final summary: mapped the module.");
+}
+
 /// A token-limit or looping stop with no final text names that reason.
 #[test]
 fn a_token_limit_or_loop_stop_without_text_names_it() {

@@ -414,12 +414,14 @@ pub fn create_agent_session(
     });
 
     // Context GC on the outgoing copy, with latched budget pressure measured
-    // against the agent's current model.
+    // against the agent's current model. Stubs are committed in batches (see
+    // `ContextGc`) so the provider's prompt cache keeps its prefix.
     let agent_slot: Arc<OnceLock<Weak<Agent>>> = Arc::new(OnceLock::new());
     let gc_settings = settings.clone();
     let gc_cwd = services.cwd.clone();
     let gc_agent = agent_slot.clone();
     let latch = Mutex::new(hoocode_code_tools_fs::BudgetPressureLatch::new());
+    let gc = Mutex::new(hoocode_code_tools_fs::ContextGc::new());
     let transform_context: TransformContextFn = Arc::new(move |messages, _signal| {
         if !lock(&gc_settings).context_gc_enabled() {
             return Ok(messages);
@@ -434,7 +436,8 @@ pub fn create_agent_session(
             cwd: gc_cwd.clone(),
             budget_pressure,
         };
-        Ok(hoocode_code_tools_fs::evict_superseded_reads(&messages, &options).unwrap_or(messages))
+        let stubbed = lock(&gc).apply(&messages, &options);
+        Ok(stubbed.unwrap_or(messages))
     });
     // A background shell job that finished is told to the model at the end of the
     // next model call's messages (not kept in the transcript). See `JobNotices`.
