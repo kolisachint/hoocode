@@ -14,10 +14,13 @@
 //! latch; the stub text is frozen at that moment (a bash stub's `%` is the
 //! value at commit time). Between those points the outgoing messages are the
 //! previous call's, plus new messages at the end, so the prefix stays valid.
-//! A commit skips results after the last assistant message: the model has not
-//! seen them yet, and they sit at the tail, so stubbing them saves no cache.
+//! Results after the last assistant message are never stubbed: the model has
+//! not seen them yet, and they sit at the tail, so stubbing them saves no cache.
 //! A stub is keyed by call id and a fingerprint of the result it replaces, so
-//! a provider that reuses ids (`call_0`) cannot get an old stub on a new result.
+//! a provider that reuses ids (`call_0`) cannot get an old stub on a new result;
+//! an exact repeat of a stubbed result keeps its text (a key stubs only its
+//! first result). Each result is matched to the nearest earlier call with its
+//! id, so its path, range and command are its own call's.
 
 use hoocode_tui_util::js_math::js_round;
 use std::collections::{HashMap, HashSet};
@@ -90,6 +93,17 @@ fn stub(message: &ToolResultMessage, text: String) -> AgentMessage {
     })
 }
 
+/// What a tool call asked for, as far as the GC needs it.
+#[derive(Default)]
+struct CallInfo<'a> {
+    /// The resolved `path` argument.
+    path: Option<PathBuf>,
+    /// A Read call's range.
+    range: Option<ReadRange>,
+    /// A Shell call's command.
+    command: Option<&'a str>,
+}
+
 /// Stub text for every candidate in `messages` among the first `before`
 /// messages, keyed by [`stub_key`]: each superseded read, and at pressure >=
 /// 0.6 each bash output that is elided at this pressure.
@@ -99,14 +113,22 @@ fn candidate_stubs(
     before: usize,
 ) -> HashMap<StubKey, String> {
     let cwd: &Path = &options.cwd;
-    let mut path_by_call: HashMap<&str, PathBuf> = HashMap::new();
+    // Each tool result's own call: the nearest earlier assistant tool call with
+    // its id. A provider that reuses ids (`call_0`) has many calls per id, so a
+    // map by id alone would give an old result a later call's path.
+    let mut calls: Vec<CallInfo> = Vec::new();
+    let mut latest_call: HashMap<&str, usize> = HashMap::new();
+    let mut call_of_result: Vec<Option<usize>> = vec![None; messages.len()];
     let mut display_by_path: HashMap<PathBuf, String> = HashMap::new();
-    let mut bash_command_by_call: HashMap<&str, &str> = HashMap::new();
-    let mut range_by_call: HashMap<&str, ReadRange> = HashMap::new();
 
-    for message in messages {
-        let AgentMessage::Assistant(assistant) = message else {
-            continue;
+    for (i, message) in messages.iter().enumerate() {
+        let assistant = match message {
+            AgentMessage::Assistant(assistant) => assistant,
+            AgentMessage::ToolResult(result) => {
+                call_of_result[i] = latest_call.get(result.tool_call_id.as_str()).copied();
+                continue;
+            }
+            _ => continue,
         };
         for block in &assistant.content {
             let Content::ToolCall(call) = block else {
@@ -115,29 +137,34 @@ fn candidate_stubs(
             if call.id.is_empty() {
                 continue;
             }
+            let mut info = CallInfo::default();
             if call.name == "Shell" {
-                if let Some(cmd) = call.arguments.get("command").and_then(|v| v.as_str()) {
-                    if !cmd.is_empty() {
-                        bash_command_by_call.insert(&call.id, cmd);
-                    }
+                info.command = call
+                    .arguments
+                    .get("command")
+                    .and_then(|v| v.as_str())
+                    .filter(|cmd| !cmd.is_empty());
+            }
+            if let Some(raw) = call
+                .arguments
+                .get("path")
+                .and_then(|v| v.as_str())
+                .filter(|raw| !raw.is_empty())
+            {
+                let resolved = hoocode_code_tool_api::path_utils::node_resolve(cwd, raw);
+                if call.name == "Read" {
+                    info.range = Some(read_range_from_args(Some(&call.arguments)));
                 }
+                display_by_path
+                    .entry(resolved.clone())
+                    .or_insert_with(|| raw.to_owned());
+                info.path = Some(resolved);
             }
-            let Some(raw) = call.arguments.get("path").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            if raw.is_empty() {
-                continue;
-            }
-            let resolved = hoocode_code_tool_api::path_utils::node_resolve(cwd, raw);
-            if call.name == "Read" {
-                range_by_call.insert(&call.id, read_range_from_args(Some(&call.arguments)));
-            }
-            display_by_path
-                .entry(resolved.clone())
-                .or_insert_with(|| raw.to_owned());
-            path_by_call.insert(&call.id, resolved);
+            latest_call.insert(&call.id, calls.len());
+            calls.push(info);
         }
     }
+    let call_at = |i: usize| call_of_result[i].map(|c| &calls[c]);
 
     // Per path: every successful read (index, range) and the last mutate.
     let mut reads_by_path: HashMap<&PathBuf, Vec<(usize, ReadRange)>> = HashMap::new();
@@ -149,7 +176,10 @@ fn candidate_stubs(
         if result.is_error {
             continue;
         }
-        let Some(path) = path_by_call.get(result.tool_call_id.as_str()) else {
+        let Some(call) = call_at(i) else {
+            continue;
+        };
+        let Some(path) = call.path.as_ref() else {
             continue;
         };
         match result.tool_name.as_str() {
@@ -157,10 +187,7 @@ fn candidate_stubs(
                 if is_dedup_pointer_text(&result_text(result)) {
                     continue;
                 }
-                let range = range_by_call
-                    .get(result.tool_call_id.as_str())
-                    .copied()
-                    .unwrap_or(WHOLE_FILE_RANGE);
+                let range = call.range.unwrap_or(WHOLE_FILE_RANGE);
                 reads_by_path.entry(path).or_default().push((i, range));
             }
             "Edit" | "Write" => {
@@ -180,16 +207,16 @@ fn candidate_stubs(
             continue;
         }
         if result.tool_name == "Read" {
-            let Some(path) = path_by_call.get(result.tool_call_id.as_str()) else {
+            let Some(call) = call_at(i) else {
+                continue;
+            };
+            let Some(path) = call.path.as_ref() else {
                 continue;
             };
             if is_dedup_pointer_text(&result_text(result)) {
                 continue;
             }
-            let range = range_by_call
-                .get(result.tool_call_id.as_str())
-                .copied()
-                .unwrap_or(WHOLE_FILE_RANGE);
+            let range = call.range.unwrap_or(WHOLE_FILE_RANGE);
             let later_mutate = last_mutate.get(path).is_some_and(|&m| m > i);
             let later_read = reads_by_path.get(path).is_some_and(|reads| {
                 reads
@@ -215,10 +242,7 @@ fn candidate_stubs(
             continue;
         }
         if pressure >= 0.6 && result.tool_name == "Shell" {
-            let cmd = bash_command_by_call
-                .get(result.tool_call_id.as_str())
-                .copied()
-                .unwrap_or("");
+            let cmd = call_at(i).and_then(|call| call.command).unwrap_or("");
             if BASH_SIDE_EFFECT.is_match(cmd) {
                 continue;
             }
@@ -244,25 +268,38 @@ fn candidate_stubs(
     stubs
 }
 
-/// Replaces each tool result that has a stub under its [`stub_key`]. `None`
-/// when no result is stubbed (hoocode returns the same array).
+/// Replaces each tool result among the first `before` messages that has a
+/// stub under its [`stub_key`]. A key stubs only its first result: with reused
+/// ids (`call_0`) a later result can repeat an earlier one exactly, and the
+/// model must see that later output, not a stub it never had the text for.
+/// `None` when no result is stubbed (hoocode returns the same array).
 fn render(
     messages: &[AgentMessage],
     stubs: &HashMap<StubKey, String>,
+    before: usize,
 ) -> Option<Vec<AgentMessage>> {
     if stubs.is_empty() {
         return None;
     }
+    let mut used: HashSet<StubKey> = HashSet::new();
     let mut changed = false;
     let out: Vec<AgentMessage> = messages
         .iter()
-        .map(|message| {
+        .enumerate()
+        .map(|(i, message)| {
             let AgentMessage::ToolResult(result) = message else {
                 return message.clone();
             };
-            let Some(text) = stubs.get(&stub_key(result)) else {
+            if i >= before {
+                return message.clone();
+            }
+            let key = stub_key(result);
+            let Some(text) = stubs.get(&key) else {
                 return message.clone();
             };
+            if !used.insert(key) {
+                return message.clone();
+            }
             changed = true;
             stub(result, text.clone())
         })
@@ -277,10 +314,8 @@ pub fn evict_superseded_reads(
     messages: &[AgentMessage],
     options: &ContextGcOptions,
 ) -> Option<Vec<AgentMessage>> {
-    render(
-        messages,
-        &candidate_stubs(messages, options, messages.len()),
-    )
+    let stubs = candidate_stubs(messages, options, messages.len());
+    render(messages, &stubs, messages.len())
 }
 
 /// Budget-pressure band: 0 below 0.6, 1 from 0.6 to below 0.8, 2 from 0.8.
@@ -312,14 +347,20 @@ impl ContextGc {
     /// The outgoing messages with stubs applied (`None` when nothing is
     /// stubbed). Commits the current candidates first if the pressure band
     /// changed (up at 0.6/0.8, or down after a latch reset). The commit first
-    /// drops stubs whose result is no longer in `messages` (after a compaction),
-    /// and skips results after the last assistant message.
+    /// drops stubs whose result is no longer in `messages` (after a compaction).
+    /// Results after the last assistant message are never stubbed.
     pub fn apply(
         &mut self,
         messages: &[AgentMessage],
         options: &ContextGcOptions,
     ) -> Option<Vec<AgentMessage>> {
         let tier = pressure_tier(options.budget_pressure);
+        // Results after the last assistant message are new: the model has not
+        // seen them, so they are never stubbed.
+        let seen_up_to = messages
+            .iter()
+            .rposition(|message| matches!(message, AgentMessage::Assistant(_)))
+            .unwrap_or(0);
         if tier != self.committed_tier {
             let present: HashSet<StubKey> = messages
                 .iter()
@@ -329,16 +370,12 @@ impl ContextGc {
                 })
                 .collect();
             self.committed.retain(|key, _| present.contains(key));
-            let seen_up_to = messages
-                .iter()
-                .rposition(|message| matches!(message, AgentMessage::Assistant(_)))
-                .unwrap_or(0);
             for (key, text) in candidate_stubs(messages, options, seen_up_to) {
                 self.committed.entry(key).or_insert(text);
             }
             self.committed_tier = tier;
         }
-        render(messages, &self.committed)
+        render(messages, &self.committed, seen_up_to)
     }
 }
 

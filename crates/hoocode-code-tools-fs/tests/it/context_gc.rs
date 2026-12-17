@@ -887,3 +887,69 @@ fn gc_evicts_the_superseded_read_once_the_loop_moves_on() {
     assert!(reads[0].contains("Superseded read"));
     assert!(reads[1].contains("const v = 2;"));
 }
+
+// --- Reused call ids (OpenAI-compatible `call_0`) ---
+
+#[test]
+fn a_reused_id_pairs_each_result_with_its_own_call() {
+    // Both calls are `call_0`. The first result is a.ts's read; b.ts is then
+    // read and edited. With a map by id alone, the first result took b.ts's
+    // path and was stubbed as superseded by b.ts's edit.
+    let msgs = vec![
+        assistant_call("call_0", "Read", "src/a.ts"),
+        result("call_0", "Read", "a contents", false),
+        assistant_call("call_0", "Read", "src/b.ts"),
+        result("call_0", "Read", "b contents", false),
+        assistant_call("call_1", "Edit", "src/b.ts"),
+        result("call_1", "Edit", "ok", false),
+    ];
+    let out = gc(&msgs, 0.0);
+    assert_eq!(text_of(&out[1]), "a contents");
+    assert!(text_of(&out[3]).starts_with("[Superseded read of src/b.ts elided"));
+
+    // The committing GC agrees.
+    let mut state = ContextGc::new();
+    let out = stateful(&mut state, &msgs, 0.6);
+    assert_eq!(text_of(&out[1]), "a contents");
+    assert!(text_of(&out[3]).starts_with("[Superseded read of src/b.ts elided"));
+}
+
+#[test]
+fn a_reused_id_takes_its_own_shell_command() {
+    // The first `call_0` is a side-effect command, the second a plain cat.
+    let msgs = vec![
+        bash_call("call_0", "rm -rf build"),
+        result("call_0", "Shell", "removed", false),
+        bash_call("call_0", "cat log"),
+        result("call_0", "Shell", "log", false),
+        bash_call("call_1", "ls"),
+        result("call_1", "Shell", "files", false),
+    ];
+    let mut state = ContextGc::new();
+    let out = stateful(&mut state, &msgs, 0.8);
+    assert_eq!(text_of(&out[1]), "removed");
+    assert_eq!(
+        text_of(&out[3]),
+        "[Bash output elided at 80% token budget — re-run if needed.]"
+    );
+}
+
+#[test]
+fn a_repeat_of_a_stubbed_result_under_a_reused_id_keeps_its_text() {
+    // Same id, same file, same text twice: the first is superseded by the
+    // second; the second must stay readable.
+    let msgs = vec![
+        assistant_call("call_0", "Read", "src/a.ts"),
+        result("call_0", "Read", "same", false),
+        assistant_call("call_0", "Read", "src/a.ts"),
+        result("call_0", "Read", "same", false),
+        assistant_call("call_1", "Shell", "x"),
+    ];
+    let out = gc(&msgs, 0.0);
+    assert!(text_of(&out[1]).starts_with("[Superseded read"));
+    assert_eq!(text_of(&out[3]), "same");
+    let mut state = ContextGc::new();
+    let out = stateful(&mut state, &msgs, 0.6);
+    assert!(text_of(&out[1]).starts_with("[Superseded read"));
+    assert_eq!(text_of(&out[3]), "same");
+}
