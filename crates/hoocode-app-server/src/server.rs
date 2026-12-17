@@ -278,7 +278,8 @@ struct ActiveTurn {
     interrupted: bool,
     cancel_requested: bool,
     error: Option<String>,
-    /// The plan the last successful `TodoWrite` of this turn set, replayed on `thread/resume`.
+    /// The plan the last successful `TodoWrite` of this turn set, replayed on `thread/resume`
+    /// (finished turns' plans are rebuilt from the saved session).
     plan: Option<Vec<proto::TurnPlanStep>>,
     /// Files a built-in `Write` or `Edit` changed this turn, in order: its `resultFile` items.
     written: Vec<String>,
@@ -586,20 +587,40 @@ impl LoadedThread {
         );
     }
 
-    /// The `turn/plan/updated` a client that resumes during the turn gets: the latest plan.
-    fn plan_message(&self) -> Option<Value> {
-        let state = lock(&self.state);
-        let turn = state.turn.as_ref()?;
-        let plan = turn.plan.clone()?;
-        Some(proto::notification(
-            methods::TURN_PLAN_UPDATED,
-            &proto::TurnPlanUpdatedNotification {
-                thread_id: self.id.clone(),
-                turn_id: turn.id.clone(),
-                explanation: None,
-                plan,
-            },
-        ))
+    /// The `turn/plan/updated` messages a client that resumes the thread gets: the last plan
+    /// of each of the most recent [`items::KEPT_PLANS`] turns that set one, oldest first. A
+    /// finished turn's plan is rebuilt from the saved session under the turn id `thread.turns`
+    /// gives it; the running turn's is its latest plan, under its own id.
+    fn plan_messages(&self) -> Vec<Value> {
+        let messages = self.session.messages();
+        let mut plans = items::plans_from_messages(&messages);
+        {
+            let state = lock(&self.state);
+            if let Some(turn) = &state.turn {
+                // As in `to_thread`: the last rebuilt turn is the running one.
+                let last = items::last_turn_id(&messages);
+                plans.retain(|(id, _)| Some(id) != last.as_ref());
+                if let Some(plan) = &turn.plan {
+                    plans.push((turn.id.clone(), plan.clone()));
+                }
+            }
+        }
+        let skip = plans.len().saturating_sub(items::KEPT_PLANS);
+        plans
+            .into_iter()
+            .skip(skip)
+            .map(|(turn_id, plan)| {
+                proto::notification(
+                    methods::TURN_PLAN_UPDATED,
+                    &proto::TurnPlanUpdatedNotification {
+                        thread_id: self.id.clone(),
+                        turn_id,
+                        explanation: None,
+                        plan,
+                    },
+                )
+            })
+            .collect()
     }
 
     fn with_turn<R>(&self, f: impl FnOnce(&mut ActiveTurn) -> R) -> Option<R> {
@@ -1880,8 +1901,8 @@ impl Inner {
     }
 
     /// Messages a connection gets right after a successful response: open
-    /// server requests on a thread it just resumed, so it can answer them, and the running
-    /// turn's latest plan.
+    /// server requests on a thread it just resumed, so it can answer them, then the plans of
+    /// its recent turns.
     fn after_response(&self, method: &str, result: &Value) -> Vec<Value> {
         if method != methods::THREAD_RESUME {
             return vec![];
@@ -1893,7 +1914,7 @@ impl Inner {
             return vec![];
         };
         let mut messages = thread.pending_request_messages();
-        messages.extend(thread.plan_message());
+        messages.extend(thread.plan_messages());
         messages
     }
 

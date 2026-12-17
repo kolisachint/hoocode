@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: app-server keeps each turn's plan (2026-12-17)
+- **`thread/resume` replays the plans of earlier turns.** A client that resumes a thread gets one `turn/plan/updated` for each of the last 20 turns that set a plan with `TodoWrite`, oldest first, each with its own `turnId` (the id the turn has in `thread.turns`); a running turn's latest plan comes last. Before, only a running turn's plan was replayed, so an idle thread showed none. A later `TodoWrite` in the same turn still replaces that turn's plan. Plans are rebuilt from the saved session, so they survive a restart. The TUI is unchanged.
+
 ### Fixed: app-server threads use `developerInstructions` (2026-12-15)
 - **`thread/start` and `thread/resume` take `developerInstructions`.** The text is added to the thread's system prompt. Before, it was accepted and dropped, so the model never saw it. On `thread/resume` it replaces the thread's instructions between turns; a thread opened from disk has none until a resume gives them.
 

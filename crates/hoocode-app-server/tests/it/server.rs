@@ -2346,18 +2346,113 @@ async fn a_todo_write_sends_the_plan_and_a_resume_during_the_turn_gets_it() {
         .await;
     let completed = c.notification("turn/completed").await;
     assert_eq!(completed["turn"]["status"], json!("completed"));
-    // No turn, no plan to replay.
+    // Idle, the finished turn's plan is still replayed, under its rebuilt turn id.
     let mut after = Client::connect(&s.server);
     after.initialize().await;
-    after.ok("thread/resume", json!({"threadId": thread})).await;
+    let resumed = after.ok("thread/resume", json!({"threadId": thread})).await;
+    let kept = after.notification("turn/plan/updated").await;
+    assert_eq!(kept["turnId"], resumed["thread"]["turns"][0]["id"]);
+    assert_eq!(kept["plan"], second["plan"]);
+}
+
+/// The `turn/plan/updated` messages a fresh client gets after resuming `thread`, with the
+/// resume response.
+async fn replayed_plans(s: &Setup, thread: &str) -> (Value, Vec<Value>) {
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let resumed = c.ok("thread/resume", json!({"threadId": thread})).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(
-        !after
-            .drain_backlog()
-            .iter()
-            .any(|v| v["method"] == "turn/plan/updated"),
-        "an idle thread replays no plan"
+    let plans = c
+        .drain_backlog()
+        .into_iter()
+        .filter(|v| v["method"] == "turn/plan/updated")
+        .map(|v| v["params"].clone())
+        .collect();
+    (resumed, plans)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resume_replays_each_turns_last_plan_oldest_first() {
+    let s = setup(false);
+    s.faux.set_responses(vec![
+        todo_call(
+            "t1-a",
+            json!([{"content": "First turn", "status": "in_progress"}]),
+        ),
+        // A second TodoWrite in the same turn replaces that turn's plan.
+        todo_call(
+            "t1-b",
+            json!([{"content": "First turn", "status": "completed"}]),
+        ),
+        reply("one done"),
+        todo_call(
+            "t2-a",
+            json!([
+                {"content": "Second turn", "status": "completed"},
+                {"content": "Wrap up", "status": "pending"}
+            ]),
+        ),
+        reply("two done"),
+    ]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) = start_thread_with(&mut c, json!({"approvalPolicy": "never"})).await;
+    start_turn(&mut c, &thread, "first").await;
+    c.notification("turn/completed").await;
+    start_turn(&mut c, &thread, "second").await;
+    c.notification("turn/completed").await;
+
+    let (resumed, plans) = replayed_plans(&s, &thread).await;
+    let turns = resumed["thread"]["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 2, "{resumed}");
+    assert_eq!(
+        plans,
+        vec![
+            json!({"threadId": thread, "turnId": turns[0]["id"], "explanation": null, "plan": [
+                {"step": "First turn", "status": "completed"}
+            ]}),
+            json!({"threadId": thread, "turnId": turns[1]["id"], "explanation": null, "plan": [
+                {"step": "Second turn", "status": "completed"},
+                {"step": "Wrap up", "status": "pending"}
+            ]}),
+        ]
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resume_mid_turn_replays_earlier_plans_then_the_running_turns_latest() {
+    let s = setup(false);
+    s.faux.set_responses(vec![
+        todo_call("t1", json!([{"content": "Earlier", "status": "completed"}])),
+        reply("one done"),
+        todo_call("t2-a", json!([{"content": "Now", "status": "pending"}])),
+        todo_call("t2-b", json!([{"content": "Now", "status": "in_progress"}])),
+        // The turn waits on the client here.
+        client_tool_call("task_start", json!({"title": "Fix login"})),
+        reply("two done"),
+    ]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) = start_thread_with(
+        &mut c,
+        json!({"approvalPolicy": "never", "dynamicTools": task_start_tool()}),
+    )
+    .await;
+    start_turn(&mut c, &thread, "first").await;
+    c.notification("turn/completed").await;
+    let running = start_turn(&mut c, &thread, "second").await;
+    let call = c.server_request("item/tool/call").await;
+
+    let (resumed, plans) = replayed_plans(&s, &thread).await;
+    let turns = resumed["thread"]["turns"].as_array().unwrap();
+    let ids: Vec<&Value> = plans.iter().map(|p| &p["turnId"]).collect();
+    assert_eq!(ids, [&turns[0]["id"], &json!(running)]);
+    assert_eq!(plans[0]["plan"][0]["step"], json!("Earlier"));
+    assert_eq!(plans[1]["plan"][0]["status"], json!("inProgress"));
+
+    c.send(json!({"id": call["id"], "result": {"contentItems": [{"type": "inputText", "text": "started"}], "success": true}}))
+        .await;
+    c.notification("turn/completed").await;
 }
 
 fn result_files(turn: &Value) -> Vec<Value> {
@@ -2513,4 +2608,31 @@ async fn developer_instructions_reach_the_model_and_a_resume_replaces_them() {
     );
     assert!(seen[1].contains("Answer in one line."), "{}", seen[1]);
     assert!(!seen[1].contains("Plan with TodoWrite"), "{}", seen[1]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resume_replays_at_most_the_last_twenty_plans() {
+    let s = setup(false);
+    let mut responses = Vec::new();
+    for n in 0..22 {
+        responses.push(todo_call(
+            &format!("t{n}"),
+            json!([{"content": format!("Turn {n}"), "status": "completed"}]),
+        ));
+        responses.push(reply("done"));
+    }
+    s.faux.set_responses(responses);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) = start_thread_with(&mut c, json!({"approvalPolicy": "never"})).await;
+    for n in 0..22 {
+        start_turn(&mut c, &thread, &format!("turn {n}")).await;
+        c.notification("turn/completed").await;
+    }
+    let (resumed, plans) = replayed_plans(&s, &thread).await;
+    let turns = resumed["thread"]["turns"].as_array().unwrap();
+    assert_eq!(plans.len(), 20);
+    assert_eq!(plans[0]["turnId"], turns[2]["id"]);
+    assert_eq!(plans[0]["plan"][0]["step"], json!("Turn 2"));
+    assert_eq!(plans[19]["plan"][0]["step"], json!("Turn 21"));
 }
