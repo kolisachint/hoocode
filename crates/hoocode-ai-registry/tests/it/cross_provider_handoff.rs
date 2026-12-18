@@ -18,8 +18,8 @@ use serde_json::json;
 const PROVIDER_MODEL_PAIRS: &[(&str, &str, &str, Option<&str>)] = &[
     (
         "anthropic",
-        "claude-sonnet-4-5",
-        "anthropic-claude-sonnet-4-5",
+        "claude-sonnet-4-6",
+        "anthropic-claude-sonnet-4-6",
         None,
     ),
     (
@@ -35,12 +35,7 @@ const PROVIDER_MODEL_PAIRS: &[(&str, &str, &str, Option<&str>)] = &[
         Some("openai-completions"),
     ),
     ("openai", "gpt-5-mini", "openai-responses-gpt-5-mini", None),
-    (
-        "openai-codex",
-        "gpt-5.3-codex",
-        "openai-codex-gpt-5.3-codex",
-        None,
-    ),
+    ("openai-codex", "gpt-5.5", "openai-codex-gpt-5.5", None),
     (
         "github-copilot",
         "gpt-5.3-codex",

@@ -225,7 +225,7 @@ fn supported_thinking_levels_include_xhigh_where_hoocode_does() {
     for (provider, id) in [
         ("anthropic", "claude-opus-4-6"),
         ("anthropic", "claude-opus-4-7"),
-        ("openai-codex", "gpt-5.4"),
+        ("openai-codex", "gpt-6.3-astra"),
         ("openai-codex", "gpt-5.5"),
         ("openrouter", "anthropic/claude-opus-4.6"),
     ] {

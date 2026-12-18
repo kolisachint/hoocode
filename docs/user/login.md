@@ -11,7 +11,7 @@ Sign out with **`/logout`**, which removes the saved login for one provider.
 | Shown in `/login` as | Id | Models it unlocks |
 |---|---|---|
 | Anthropic (Claude Pro/Max) | `anthropic` | `claude-*` models |
-| ChatGPT Plus/Pro (Codex Subscription) | `openai-codex` | `gpt-5.*` and `gpt-6*` models your plan allows (the Go plan: `gpt-6-luna`, `gpt-5.6-luna`, `gpt-5.6-terra`) |
+| ChatGPT Plus/Pro (Codex Subscription) | `openai-codex` | `gpt-5.5`, `gpt-5.6-*` and `gpt-6*` models your plan allows |
 | Google Cloud Code Assist (Gemini CLI) | `google-gemini-cli` | `gemini-*` models |
 | Google Antigravity (Gemini, Claude, GPT-OSS) | `google-antigravity` | Gemini, Claude and GPT-OSS models |
 | GitHub Copilot | `github-copilot` | Models from the Copilot catalog, such as Claude and Gemini |

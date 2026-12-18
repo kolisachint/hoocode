@@ -615,7 +615,7 @@ async fn tool_results_with_images_reach_the_model() {
             "google/gemini-2.5-flash",
             "AI_GATEWAY_API_KEY",
         ),
-        case("anthropic", "claude-sonnet-4-5", "ANTHROPIC_OAUTH_TOKEN"),
+        case("anthropic", "claude-sonnet-4-6", "ANTHROPIC_OAUTH_TOKEN"),
     ];
     require_any_key(&table);
     for case in table {
@@ -643,7 +643,7 @@ async fn responses_expose_a_response_id() {
         ),
         completions("openai", "gpt-4o-mini", "OPENAI_API_KEY"),
         case("openai", "gpt-5-mini", "OPENAI_API_KEY"),
-        case("anthropic", "claude-sonnet-4-5", "ANTHROPIC_API_KEY"),
+        case("anthropic", "claude-sonnet-4-6", "ANTHROPIC_API_KEY"),
     ];
     require_any_key(&table);
     for case in table {
@@ -771,7 +771,7 @@ fn long_system_prompt() -> String {
 async fn total_tokens_equal_the_sum_of_components() {
     let table = cases(
         &[
-            case("anthropic", "claude-sonnet-4-5", "ANTHROPIC_API_KEY"),
+            case("anthropic", "claude-sonnet-4-6", "ANTHROPIC_API_KEY"),
             case("anthropic", "claude-sonnet-4-6", "ANTHROPIC_OAUTH_TOKEN"),
             completions("openai", "gpt-4o-mini", "OPENAI_API_KEY"),
             case("openai", "gpt-4o", "OPENAI_API_KEY"),
