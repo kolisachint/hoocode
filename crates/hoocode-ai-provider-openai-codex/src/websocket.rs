@@ -248,6 +248,10 @@ async fn connect(
 /// ("Could not automatically determine the process-level CryptoProvider").
 /// reqwest already uses `ring`, so the WebSocket uses it too. Installing is
 /// idempotent: when a provider is already set, the error is ignored.
+///
+/// rustls 0.23.48 deprecated `ring::default_provider` (no post-quantum key
+/// exchange). We keep `ring` so the WebSocket and reqwest agree on one backend.
+#[allow(deprecated)]
 pub(crate) fn install_crypto_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }

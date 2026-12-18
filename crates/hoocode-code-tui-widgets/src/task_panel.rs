@@ -1349,7 +1349,7 @@ fn saved_scoped_aliases() -> &'static Vec<(String, Option<String>)> {
 
 /// The short name for a run's model: the saved `scopedModels` alias when an
 /// entry names this `provider/id`, else the last path segment, so
-/// `opencode-go/muse-spark-1.3-contributor` reads `muse-spark-1.3-contributor`.
+/// `opencode-go/muse-ember-1.1` reads `muse-ember-1.1`.
 /// The widget cannot see the app's concrete scoped list, so it matches the
 /// saved entries itself: an exact entry first, then the first glob entry with
 /// an alias, so a later entry still fills in the alias the first left unset.

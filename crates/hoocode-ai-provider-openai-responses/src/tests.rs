@@ -68,7 +68,7 @@ fn omits_reasoning_for_opencode_muse_models_when_off() {
     // They reject `reasoning_effort: "none"` (400 "Supported values: minimal, low, ...").
     for (provider, id) in [
         ("opencode", "muse-spark-1.3"),
-        ("opencode-go", "muse-spark-1.3-contributor"),
+        ("opencode-go", "muse-ember-1.1"),
     ] {
         let (req, _) = capture(catalog(provider, id), ResponsesOptions::default());
         assert!(req.json().get("reasoning").is_none(), "{provider}/{id}");

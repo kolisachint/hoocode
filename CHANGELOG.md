@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: model catalog refresh and retired OpenCode models removed (2026-12-18)
+- **New OpenCode Go models.** `opencode-go/muse-ember-1.1`, `opencode-go/subq-savant-1.4-free` and `opencode-go/deepseek-v4.1-flash-fast`, from the models.dev sync of 2026-12-18 (57 models added across providers, 27 price changes).
+- **Retired OpenCode models are gone.** The 16 Go and 29 Zen models that models.dev marks as deprecated (Go answers them with "model deprecated") are removed and listed under `exclude` in `overrides.json`, among them `opencode-go/muse-spark-1.3-contributor`, `opencode-go/minimax-m2.7` and `opencode/kimi-k2.6`.
+- **Zen's default model is now `opencode/kimi-k3`** (was `opencode/kimi-k2.6`, retired).
+- **Muse Ember and SubQ Savant send valid reasoning efforts.** Neither accepts `none`, so Off is not offered for them; Savant offers low, high and max (xhigh).
+- **Dependencies:** the cargo minor/patch group, process-wrap 11, jsonschema 0.66, fancy-regex 0.21, windows-sys 0.61 and sccache-action 0.0.11.
+
 ### Fixed: subagents get a final summary at their token limit (2026-12-17)
 - **A subagent that hits its token limit still reports.** At 80% it is asked to wrap up, as before. A turn that jumps from below 80% past 100% now gets the limit steer too; before, it was stopped with no steer and an empty report. At 100% the run is asked for its summary with no more tool calls, and is stopped only two turns after the turn that crossed the limit, so the model can answer. A run that ends on its own in that time keeps its final text. While the token limit speaks (its steer turn and the grace turns), the repeated-call check stays quiet, so the model gets one instruction.
 
