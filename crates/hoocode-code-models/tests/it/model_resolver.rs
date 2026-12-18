@@ -683,7 +683,7 @@ fn fallbacks_follow_the_provider_defaults_and_skip_the_chosen_model() {
             100,
         )
     };
-    let zen = m("opencode", "kimi-k2.6");
+    let zen = m("opencode", "kimi-k3");
     let go = m("opencode-go", "kimi-k3");
     let other = m("opencode-go", "glm-5.3");
     let available = vec![other.clone(), go.clone(), zen.clone()];
@@ -697,8 +697,10 @@ fn fallbacks_follow_the_provider_defaults_and_skip_the_chosen_model() {
         ids(default_model_fallbacks(&available, &zen)),
         vec!["opencode-go/kimi-k3"]
     );
-    assert!(default_model_fallbacks(&available, &go)
-        .iter()
-        .all(|f| f.id != "kimi-k3"));
+    // Both OpenCode defaults are kimi-k3, so the Go pick falls back to Zen's.
+    assert_eq!(
+        ids(default_model_fallbacks(&available, &go)),
+        vec!["opencode/kimi-k3"]
+    );
     assert!(default_model_fallbacks(&[], &zen).is_empty());
 }

@@ -71,7 +71,7 @@ jobs:
         with:
           ref: ${{ inputs.ref || env.TAG }}
 
-      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Toolchain (rust-toolchain.toml)
         shell: bash
