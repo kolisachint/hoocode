@@ -47,26 +47,6 @@
    "maxTokens": 65536
   },
   {
-   "id": "claude-sonnet-4-5",
-   "name": "Claude Sonnet 4.5 (latest)",
-   "api": "anthropic-messages",
-   "provider": "anthropic",
-   "baseUrl": "https://api.anthropic.com",
-   "reasoning": true,
-   "input": [
-    "text",
-    "image"
-   ],
-   "cost": {
-    "input": 3,
-    "output": 15,
-    "cacheRead": 0.3,
-    "cacheWrite": 3.75
-   },
-   "contextWindow": 1000000,
-   "maxTokens": 64000
-  },
-  {
    "id": "gpt-4",
    "name": "GPT-4",
    "api": "openai-responses",
@@ -343,8 +323,8 @@
    "maxTokens": 65535
   },
   {
-   "id": "gemini-3.1-flash-lite-preview",
-   "name": "Gemini 3.1 Flash Lite Preview (Cloud Code Assist)",
+   "id": "gemini-3.1-flash-lite",
+   "name": "Gemini 3.1 Flash Lite (Cloud Code Assist)",
    "api": "google-gemini-cli",
    "provider": "google-gemini-cli",
    "baseUrl": "https://cloudcode-pa.googleapis.com",
@@ -363,8 +343,8 @@
    "maxTokens": 65535
   },
   {
-   "id": "gemini-3.7-flash",
-   "name": "Gemini 3.7 Flash (Cloud Code Assist)",
+   "id": "gemini-3.5-flash-lite",
+   "name": "Gemini 3.5 Flash Lite (Cloud Code Assist)",
    "api": "google-gemini-cli",
    "provider": "google-gemini-cli",
    "baseUrl": "https://cloudcode-pa.googleapis.com",
@@ -420,6 +400,10 @@
   {
    "provider": "anthropic",
    "id": "claude-sonnet-4-5-20250929"
+  },
+  {
+   "provider": "anthropic",
+   "id": "claude-sonnet-4-5"
   },
   {
    "provider": "fireworks",
@@ -2084,6 +2068,54 @@
   {
    "provider": "google-antigravity",
    "id": "gemini-4-hydrogen"
+  },
+  {
+   "provider": "google-gemini-cli",
+   "id": "gemini-3.1-flash-lite-preview"
+  },
+  {
+   "provider": "google-gemini-cli",
+   "id": "gemini-3.7-flash"
+  },
+  {
+   "provider": "openai-codex",
+   "id": "gpt-5.1"
+  },
+  {
+   "provider": "openai-codex",
+   "id": "gpt-5.1-codex-max"
+  },
+  {
+   "provider": "openai-codex",
+   "id": "gpt-5.1-codex-mini"
+  },
+  {
+   "provider": "openai-codex",
+   "id": "gpt-5.2"
+  },
+  {
+   "provider": "openai-codex",
+   "id": "gpt-5.2-codex"
+  },
+  {
+   "provider": "openai-codex",
+   "id": "gpt-5.3-codex"
+  },
+  {
+   "provider": "openai-codex",
+   "id": "gpt-5.3-codex-spark"
+  },
+  {
+   "provider": "openai-codex",
+   "id": "gpt-5.4"
+  },
+  {
+   "provider": "openai-codex",
+   "id": "gpt-5.4-mini"
+  },
+  {
+   "provider": "openai-codex",
+   "id": "gpt-5.6"
   }
  ],
  "keep_prices": [

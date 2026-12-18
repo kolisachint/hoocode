@@ -68,7 +68,7 @@ fn tool_result(id: &str, content: Vec<Content>) -> Message {
 
 #[test]
 fn hashes_foreign_copilot_tool_item_ids_into_bounded_fc_hash() {
-    let model = catalog("openai-codex", "gpt-5.3-codex");
+    let model = catalog("openai-codex", "gpt-5.5");
     let context = Context::new(
         "You are concise.".into(),
         vec![

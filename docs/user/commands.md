@@ -35,7 +35,7 @@ and does not open the picker.
 |---|---|
 | `-p`, `--print` | Answer and exit, no interactive screen |
 | `--mode json` / `--mode rpc` | JSON event stream, or JSON-RPC over stdin/stdout |
-| `--model <pattern>` | Pick a model, e.g. `anthropic/claude-sonnet-4-5` or `sonnet:high` |
+| `--model <pattern>` | Pick a model, e.g. `anthropic/claude-sonnet-5-5` or `sonnet:high` |
 | `--provider <name>` | Pick a provider |
 | `-c`, `--continue` | Continue the last session |
 | `-r`, `--resume` | Choose a session to resume |

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: subscription model lists match Claude, Codex and Gemini CLI (2026-12-18)
+- **Codex (ChatGPT plan):** adds `openai-codex/gpt-6.1-terra`, `gpt-6.2-astra`, `gpt-6.2-sol` and `gpt-6.3-astra`, and removes the 10 models that the Codex CLI and models.dev no longer list (`gpt-5.1`, `gpt-5.1-codex-max`, `gpt-5.1-codex-mini`, `gpt-5.2`, `gpt-5.2-codex`, `gpt-5.3-codex`, `gpt-5.3-codex-spark`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.6`). `gpt-6.1-sol`, `gpt-6.1-terra` and `gpt-6.2-sol` get the 500K context that Codex gives them.
+- **Gemini CLI (Cloud Code Assist):** adds `google-gemini-cli/gemini-3.1-flash-lite` (now GA) and `gemini-3.5-flash-lite`, and removes `gemini-3.1-flash-lite-preview` and `gemini-3.7-flash`, which Gemini CLI no longer offers.
+- **Claude:** removes `anthropic/claude-sonnet-4-5`, retired by Anthropic on 2026-11-30. `claude-opus-4-5` stays until its retirement on 2027-01-22.
+
 ### Changed: model catalog refresh and retired OpenCode models removed (2026-12-18)
 - **New OpenCode Go models.** `opencode-go/muse-ember-1.1`, `opencode-go/subq-savant-1.4-free` and `opencode-go/deepseek-v4.1-flash-fast`, from the models.dev sync of 2026-12-18 (57 models added across providers, 27 price changes).
 - **Retired OpenCode models are gone.** The 16 Go and 29 Zen models that models.dev marks as deprecated (Go answers them with "model deprecated") are removed and listed under `exclude` in `overrides.json`, among them `opencode-go/muse-spark-1.3-contributor`, `opencode-go/minimax-m2.7` and `opencode/kimi-k2.6`.
