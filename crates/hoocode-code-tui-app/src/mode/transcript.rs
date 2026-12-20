@@ -15,12 +15,13 @@ use hoocode_code_agent_session::format::{format_duration_secs, format_tokens};
 use hoocode_code_agent_session::stats::{
     add_assistant_usage, sum_assistant_usage, AssistantUsageTotals,
 };
+use hoocode_code_agent_session::JOB_WAKE_MESSAGE;
 use hoocode_code_resources::skill_blocks::parse_skill_block;
 use hoocode_code_tool_api::{truncate_tail, TruncationOptions, TruncationResult};
 use hoocode_code_tui_keybindings::key_text;
 use hoocode_code_tui_theme::{get_markdown_theme, theme};
 use hoocode_code_tui_widgets::background_notice::{
-    parse_background_notice, BackgroundNoticeComponent,
+    parse_background_notice, BackgroundNotice, BackgroundNoticeComponent,
 };
 use hoocode_code_tui_widgets::bash_execution::BashExecutionComponent;
 use hoocode_code_tui_widgets::custom_message::{
@@ -28,6 +29,7 @@ use hoocode_code_tui_widgets::custom_message::{
 };
 use hoocode_code_tui_widgets::dynamic_border::DynamicBorder;
 use hoocode_code_tui_widgets::outline::{FlightItem, FlightMark, FlightStats};
+use hoocode_code_tui_widgets::shell_wake::ShellWakeComponent;
 use hoocode_code_tui_widgets::skill_block::SkillBlockComponent;
 use hoocode_code_tui_widgets::tool_chain::ChainState;
 use hoocode_code_tui_widgets::tool_chain::{speaking_ends_chain, ToolChainComponent};
@@ -811,6 +813,32 @@ impl Mode {
         self.open_mission(|transcript| transcript.begin_mission(text));
     }
 
+    /// Whether the agent loop is running a turn now: the session is streaming
+    /// or retrying, or a prompt was spawned and its turn has not begun.
+    /// `unlanded_current` is not this: a mission has no steps yet when its turn
+    /// starts (so it reads none), and after `PromptDone` it is landed. Replay
+    /// is never running: it is the saved history, not a live turn.
+    fn turn_running(&self) -> bool {
+        self.session.is_streaming() || self.session.is_retrying() || self.prompt_pending
+    }
+
+    /// Adds a notice that arrived while a turn runs: it folds into that turn,
+    /// so no mission begins or lands and the turn keeps its time and cost. The
+    /// open chain closes first (as it does when an assistant message speaks),
+    /// so the calls after the notice open a new chain below it, not above.
+    fn fold_notice_into_turn(&mut self, notice: BackgroundNotice) {
+        self.close_open_chain(ChainState::Done);
+        if !self.transcript.chat.borrow().children().is_empty() {
+            self.transcript
+                .chat
+                .borrow_mut()
+                .add_child(as_component(&handle(Spacer::new(1))));
+        }
+        let component = handle(BackgroundNoticeComponent::new(notice));
+        self.transcript.background_notices.push(component.clone());
+        self.add_to_chat(as_component(&component));
+    }
+
     /// Opens a turn that draws no row (an already-read notice).
     fn add_silent_mission(&mut self) {
         self.open_mission(|transcript| transcript.begin_silent_mission());
@@ -904,8 +932,10 @@ impl Mode {
                 }
                 // Every user turn opens with its header: the user message,
                 // the whole prompt wrapped on the surface colour. A background
-                // notice draws its own row instead, so its turn has no header
-                // and its text stays out of the prompt history.
+                // notice and the shell job wake draw their own row instead, so
+                // their turn has no header and their text stays out of the
+                // prompt history. A notice that arrives while a turn runs
+                // folds into that turn instead of opening one.
                 let mut in_history = true;
                 match parse_skill_block(&text) {
                     Some(skill) => {
@@ -918,19 +948,34 @@ impl Mode {
                         self.transcript.skill_blocks.push(component.clone());
                         self.add_to_chat(as_component(&component));
                     }
+                    None if text.trim() == JOB_WAKE_MESSAGE => {
+                        // The wake starts a real run, so it opens a turn, but
+                        // the prompt is not the user's: one dim row, no `›`
+                        // header. Its model call carries the job notices.
+                        in_history = false;
+                        self.add_mission_header(None);
+                        self.add_to_chat(as_component(&handle(ShellWakeComponent::new())));
+                    }
                     None => match parse_background_notice(&text) {
                         Some(notice) if notice.already_read => {
-                            // The answer is in the AgentOutput row above: the
-                            // notice draws nothing, and its turn opens silently.
+                            // The answer is in the AgentOutput row above, so
+                            // the notice draws nothing. Idle, its turn still
+                            // opens (silently); mid-run, nothing changes.
                             in_history = false;
-                            self.add_silent_mission();
+                            if !self.turn_running() {
+                                self.add_silent_mission();
+                            }
                         }
                         Some(notice) => {
                             in_history = false;
-                            self.add_mission_header(None);
-                            let component = handle(BackgroundNoticeComponent::new(notice));
-                            self.transcript.background_notices.push(component.clone());
-                            self.add_to_chat(as_component(&component));
+                            if self.turn_running() {
+                                self.fold_notice_into_turn(notice);
+                            } else {
+                                self.add_mission_header(None);
+                                let component = handle(BackgroundNoticeComponent::new(notice));
+                                self.transcript.background_notices.push(component.clone());
+                                self.add_to_chat(as_component(&component));
+                            }
                         }
                         None => {
                             self.add_mission_header(Some(&text));

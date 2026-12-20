@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: background notices fold into the running turn (2026-12-20)
+- **A notice that arrives mid-run no longer splits the turn.** A background subagent's result arriving while the agent runs used to land the turn early, splitting its time and cost. It now folds into the running turn: no new turn begins, the open tool chain closes first so later calls open a new one below the notice, and the outline and flight counts stay right. An already-read notice mid-run draws nothing. When idle, the notice still opens its own headerless turn, as before.
+- **A finished shell job's wake is one dim line.** The wake prompt started a run but drew as a raw user prompt with a `›` header. It now opens a headerless turn with one dim row, ` ● shell jobs finished`, aligned like a background notice. It stays out of the prompt history.
+
 ### Fixed: a background run's notice no longer repeats its answer (2026-12-20)
 - **A notice whose answer AgentOutput already showed draws nothing.** The AgentOutput row above holds the result, so the notice was a duplicate. Its turn still opens, so the outline and the turn's landing are unchanged. A notice with an answer, and a failed or cancelled one, draw as before.
 - **The notice lines up with the tool rows.** Its `●` sits one column in, under the tool rows' mark, and its opened rows (the Markdown answer and the model line) start at column 4, the column a tool body uses.

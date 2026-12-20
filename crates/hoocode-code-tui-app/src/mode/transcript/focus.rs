@@ -369,12 +369,14 @@ mod block_tests {
 
     use hoocode_agent_types::{BranchSummaryMessage, CompactionSummaryMessage, CustomMessage};
     use hoocode_ai_types::{AssistantMessage, Content, ThinkingContent, UserContent};
+    use hoocode_code_agent_session::JOB_WAKE_MESSAGE;
     use hoocode_code_tui_widgets::background_notice::{
         BackgroundNotice, BackgroundNoticeComponent, NoticeVerdict,
     };
     use hoocode_code_tui_widgets::custom_message::{
         BranchSummaryMessageComponent, CompactionSummaryMessageComponent, CustomMessageComponent,
     };
+    use hoocode_code_tui_widgets::shell_wake::ShellWakeComponent;
     use hoocode_code_tui_widgets::tool_chain::{ChainState, ToolChainComponent};
     use hoocode_code_tui_widgets::tool_execution::{ToolExecutionComponent, ToolExecutionOptions};
     use hoocode_code_tui_widgets::tool_signal::ToolResult;
@@ -382,6 +384,7 @@ mod block_tests {
     use hoocode_code_tui_widgets::{AssistantMessageComponent, ThinkingDisplay};
     use hoocode_tui_render::{Component, ComponentHandle};
 
+    use super::super::super::chrome::is_turn_row;
     use super::super::super::test_support::test_mode;
     use super::*;
     use crate::expandable_text::ExpandableText;
@@ -570,6 +573,142 @@ mod block_tests {
         // The turn's spacer, then the row.
         assert_eq!(mode.transcript.chat.borrow().children().len(), before + 2);
         assert_eq!(mode.transcript.background_notices.len(), 1);
+    }
+
+    /// The chat's children, each rendered and stripped of its control codes.
+    fn chat_rows(mode: &mut Mode) -> Vec<String> {
+        mode.transcript
+            .chat
+            .borrow()
+            .children()
+            .iter()
+            .flat_map(|child| child.borrow_mut().render(100))
+            .map(|row| hoocode_tui_util::strip_vt_control_characters(&row))
+            .collect()
+    }
+
+    /// A tool call in the transcript: it opens a chain in the current turn.
+    fn attach_read(mode: &mut Mode, id: &str) {
+        let block = mode.new_tool_block(
+            "Read",
+            id,
+            serde_json::json!({"file_path": "/work/a.rs"}),
+            None,
+            None,
+        );
+        mode.attach_tool_block(block);
+    }
+
+    /// A mode with one turn running: its mission is open and a tool call has
+    /// opened a chain. `prompt_pending` is the running state the mode reads
+    /// (`turn_running`), set here instead of driving a faux model.
+    fn mode_with_running_turn() -> Mode {
+        let mut mode = test_mode(None);
+        mode.add_message_to_chat(&user_text("run it"), true);
+        attach_read(&mut mode, "call_1");
+        mode.prompt_pending = true;
+        mode
+    }
+
+    #[test]
+    fn a_notice_mid_run_folds_into_the_running_turn() {
+        let mut mode = mode_with_running_turn();
+        assert_eq!(mode.transcript.missions.len(), 1);
+        assert_eq!(mode.transcript.unlanded_current(), Some(1));
+        mode.add_message_to_chat(&user_text(NOTICE_TEXT), true);
+        assert_eq!(mode.transcript.missions.len(), 1, "no new mission");
+        assert!(
+            !mode.transcript.missions[0].landed,
+            "the running turn is not landed"
+        );
+        assert_eq!(mode.transcript.background_notices.len(), 1);
+        assert!(
+            chat_rows(&mut mode)
+                .iter()
+                .any(|row| row.contains("● explore#1")),
+            "the notice row is in the chat"
+        );
+        // A following tool block lands in the same mission, in a new chain.
+        attach_read(&mut mode, "call_2");
+        assert_eq!(mode.transcript.current_mission(), Some(1));
+        assert_eq!(mode.transcript.missions.len(), 1);
+        assert_eq!(mode.transcript.chains.len(), 2);
+    }
+
+    #[test]
+    fn an_already_read_notice_mid_run_changes_nothing() {
+        let mut mode = mode_with_running_turn();
+        let children = mode.transcript.chat.borrow().children().len();
+        mode.add_message_to_chat(&user_text(ALREADY_READ_TEXT), true);
+        assert_eq!(mode.transcript.chat.borrow().children().len(), children);
+        assert_eq!(mode.transcript.missions.len(), 1);
+        assert!(mode.transcript.background_notices.is_empty());
+        assert!(!mode.transcript.missions[0].landed);
+    }
+
+    #[test]
+    fn an_idle_notice_opens_a_new_turn() {
+        // The same rows, with no turn running: the notice opens its own turn,
+        // as the loop's new run does.
+        let mut mode = test_mode(None);
+        mode.add_message_to_chat(&user_text("run it"), true);
+        attach_read(&mut mode, "call_1");
+        mode.add_message_to_chat(&user_text(NOTICE_TEXT), true);
+        assert_eq!(mode.transcript.missions.len(), 2);
+        assert!(mode.transcript.missions[0].landed, "the last turn ended");
+    }
+
+    #[test]
+    fn two_notices_back_to_back_mid_run_both_fold_in() {
+        let mut mode = mode_with_running_turn();
+        mode.add_message_to_chat(&user_text(NOTICE_TEXT), true);
+        mode.add_message_to_chat(&user_text(NOTICE_TEXT), true);
+        assert_eq!(mode.transcript.missions.len(), 1);
+        assert_eq!(mode.transcript.background_notices.len(), 2);
+    }
+
+    /// The wake prompt is not the user's: one dim row, no `›` header, and a
+    /// turn opens for the run it starts.
+    #[test]
+    fn the_job_wake_draws_one_row_and_opens_a_turn() {
+        let mut mode = test_mode(None);
+        mode.add_message_to_chat(&user_text("run it"), true);
+        mode.add_message_to_chat(&user_text(JOB_WAKE_MESSAGE), true);
+        let rows = chat_rows(&mut mode);
+        let wake: Vec<&String> = rows
+            .iter()
+            .filter(|row| row.contains("shell jobs finished"))
+            .collect();
+        assert_eq!(wake, [" ● shell jobs finished"]);
+        assert!(!rows.iter().any(|row| row.contains("[Notice from hoocode")));
+        assert_eq!(mode.transcript.missions.len(), 2);
+        assert_eq!(mode.editor.borrow().editor.history(), ["run it"]);
+        let wake_component = mode
+            .transcript
+            .chat
+            .borrow()
+            .children()
+            .iter()
+            .find(|child| {
+                child
+                    .borrow()
+                    .as_any()
+                    .is_some_and(|any| any.is::<ShellWakeComponent>())
+            })
+            .cloned()
+            .expect("the wake row");
+        assert!(is_turn_row(&wake_component));
+    }
+
+    #[test]
+    fn any_other_user_text_still_draws_its_header() {
+        let mut mode = test_mode(None);
+        mode.add_message_to_chat(&user_text("hello there"), true);
+        let rows = chat_rows(&mut mode);
+        assert!(
+            rows.iter().any(|row| row.contains("› hello there")),
+            "{rows:?}"
+        );
     }
 
     /// The blocks of the last layout, in order.

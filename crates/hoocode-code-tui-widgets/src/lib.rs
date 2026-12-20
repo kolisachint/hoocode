@@ -18,6 +18,7 @@ pub mod outline;
 pub mod pane;
 pub mod render_utils;
 pub mod selected_row_list;
+pub mod shell_wake;
 pub mod skill_block;
 pub mod task_panel;
 pub mod text_block;
