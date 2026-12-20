@@ -22,6 +22,7 @@ use crate::herdr::{AgentState, OscInput};
 use crate::startup_progress;
 use crate::status_line::TurnOutcome;
 
+use super::injected::{is_injected_notice, user_text};
 use super::retry::retry_notice_text;
 use super::retry::RETRY_CANCELLED;
 use super::*;
@@ -424,8 +425,12 @@ impl Mode {
                     if let Some(text) = user.content.as_str() {
                         self.scheduled_runs.run_started(task_store(), text);
                     }
-                    // A new turn drops the finished tasks of the last one.
-                    task_store().reset();
+                    // A new turn drops the finished tasks of the last one. The loop's
+                    // own notices (a background result, the shell wake) are not a turn
+                    // the person started, so the plan stays through them.
+                    if !is_injected_notice(&user_text(user)) {
+                        task_store().reset();
+                    }
                     startup_progress::clear();
                     self.turn_stop_reason = None;
                     self.add_message_to_chat(&message, false);

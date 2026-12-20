@@ -47,6 +47,7 @@ use crate::expandable_text::ExpandableText;
 use crate::notification_panel::NotificationKind;
 use crate::resource_display::show_loaded_resources_with_details;
 
+use super::injected::user_text;
 use super::*;
 
 /// The chat transcript: the chat `Container` and the components that track it. Reset
@@ -921,15 +922,7 @@ impl Mode {
     pub(super) fn add_message_to_chat(&mut self, message: &AgentMessage, populate_history: bool) {
         match message {
             AgentMessage::User(user) => {
-                let text: String = user
-                    .content
-                    .blocks()
-                    .iter()
-                    .filter_map(|c| match c {
-                        Content::Text(t) => Some(t.text.as_str()),
-                        _ => None,
-                    })
-                    .collect();
+                let text = user_text(user);
                 if text.is_empty() {
                     return;
                 }

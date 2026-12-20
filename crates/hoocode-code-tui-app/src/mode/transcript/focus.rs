@@ -372,6 +372,11 @@ mod block_tests {
     };
     use hoocode_ai_types::{AssistantMessage, Content, ThinkingContent, UserContent};
     use hoocode_code_agent_session::JOB_WAKE_MESSAGE;
+    use hoocode_code_task_store::{
+        task_store, AgentStats, CreateTaskOptions, TaskAgentKind, TaskAgentPatch, TaskAgentState,
+        TaskPatch, TaskSource, TaskStatus, PLAN_IDLE_MESSAGES,
+    };
+    use hoocode_code_tools_optin::todo::{create_todo_write_tool_definition, StoreRef};
     use hoocode_code_tui_widgets::background_notice::{
         BackgroundNotice, BackgroundNoticeComponent, NoticeVerdict,
     };
@@ -853,6 +858,166 @@ mod block_tests {
             1,
             "{rows:?}"
         );
+    }
+
+    /// The task store is process-wide: each plan test starts from an empty one
+    /// and holds the lock the other store-reading tests take.
+    fn fresh_store() -> std::sync::MutexGuard<'static, ()> {
+        let guard = crate::mode::detached_tests::lock();
+        task_store().clear();
+        guard
+    }
+
+    /// TodoWrite publishes the plan to the process store, as the tool does.
+    fn write_plan(items: &[(&str, &str)]) {
+        let tool = create_todo_write_tool_definition(StoreRef::Global);
+        let todos: Vec<serde_json::Value> = items
+            .iter()
+            .map(|(content, status)| serde_json::json!({ "content": content, "status": status }))
+            .collect();
+        (tool.execute)(
+            "plan".into(),
+            serde_json::json!({ "todos": todos }),
+            None,
+            None,
+            None,
+        )
+        .expect("TodoWrite succeeds");
+    }
+
+    fn plan_titles() -> Vec<String> {
+        task_store()
+            .list()
+            .into_iter()
+            .filter(|t| t.is_plan_item())
+            .map(|t| t.title)
+            .collect()
+    }
+
+    const OPEN_PLAN: [(&str, &str); 3] = [
+        ("Read the spec", "completed"),
+        ("Write the parser", "in_progress"),
+        ("Ship it", "pending"),
+    ];
+    const OPEN_TITLES: [&str; 3] = ["Read the spec", "Write the parser", "Ship it"];
+
+    /// A message as the loop delivers it: it begins and ends like any user message.
+    fn deliver(mode: &mut Mode, message: AgentMessage) {
+        live_event(
+            mode,
+            AgentEvent::MessageStart {
+                message: message.clone(),
+            },
+        );
+        live_event(mode, AgentEvent::MessageEnd { message });
+    }
+
+    /// Three subagent notices with no TodoWrite between them: the open plan is
+    /// still whole. The notices are not new turns the person started.
+    #[test]
+    fn notices_between_plan_writes_keep_an_open_plan() {
+        let _guard = fresh_store();
+        let mut mode = test_mode(None);
+        write_plan(&OPEN_PLAN);
+        for _ in 0..PLAN_IDLE_MESSAGES {
+            deliver(&mut mode, notice_message());
+        }
+        assert_eq!(plan_titles(), OPEN_TITLES);
+    }
+
+    /// A finished plan goes at the next typed prompt; a notice before it keeps it.
+    #[test]
+    fn a_notice_after_a_finished_plan_keeps_it_until_a_typed_prompt() {
+        let _guard = fresh_store();
+        let mut mode = test_mode(None);
+        write_plan(&[("Read the spec", "completed"), ("Ship it", "completed")]);
+        deliver(&mut mode, notice_message());
+        assert_eq!(plan_titles(), ["Read the spec", "Ship it"]);
+        deliver(&mut mode, user_text("thanks, what next?"));
+        assert!(plan_titles().is_empty());
+    }
+
+    /// The shell wake, a fallback result and an unexpected failure are injected
+    /// too: none of them resets the open plan.
+    #[test]
+    fn the_shell_wake_and_other_injected_results_keep_the_plan() {
+        let _guard = fresh_store();
+        let mut mode = test_mode(None);
+        write_plan(&OPEN_PLAN);
+        deliver(&mut mode, user_text(JOB_WAKE_MESSAGE));
+        deliver(
+            &mut mode,
+            user_text("Background tool \"Agent\" (id x) finished:bg-result: done"),
+        );
+        deliver(
+            &mut mode,
+            user_text("A background tool failed unexpectedly: task panicked"),
+        );
+        assert_eq!(plan_titles(), OPEN_TITLES);
+    }
+
+    /// Typed prompts still reset and count toward `PLAN_IDLE_MESSAGES`; the
+    /// notices between them do not.
+    #[test]
+    fn typed_prompts_still_reset_and_count_toward_the_idle_limit() {
+        let _guard = fresh_store();
+        let mut mode = test_mode(None);
+        write_plan(&OPEN_PLAN);
+        deliver(&mut mode, user_text("first question"));
+        deliver(&mut mode, user_text("second question"));
+        for _ in 0..4 {
+            deliver(&mut mode, notice_message());
+        }
+        assert_eq!(plan_titles(), OPEN_TITLES);
+        deliver(&mut mode, user_text("third question"));
+        assert!(plan_titles().is_empty());
+    }
+
+    /// A finished subagent's Agents row and its run survive a notice.
+    #[test]
+    fn a_finished_subagent_row_survives_a_notice() {
+        let _guard = fresh_store();
+        let mut mode = test_mode(None);
+        write_plan(&[("Audit the db layer", "in_progress")]);
+        let stats = AgentStats {
+            input: 1200.0,
+            output: 300.0,
+            cost: 0.01,
+        };
+        task_store().upsert_agent(
+            "explore#1",
+            "explore",
+            TaskAgentKind::Subagent,
+            TaskAgentPatch {
+                state: Some(TaskAgentState::Done),
+                stats: Some(stats),
+                ..Default::default()
+            },
+        );
+        let run = task_store().create(
+            "Scout perf",
+            CreateTaskOptions {
+                source: Some(TaskSource::Subagent),
+                agent: Some("explore#1".into()),
+                ..Default::default()
+            },
+        );
+        task_store().update(
+            run.id,
+            TaskPatch {
+                status: Some(TaskStatus::Done),
+                ..Default::default()
+            },
+        );
+        deliver(&mut mode, notice_message());
+        let agents = task_store().agents();
+        assert!(
+            agents
+                .iter()
+                .any(|a| a.id == "explore#1" && a.stats == Some(stats)),
+            "{agents:?}"
+        );
+        assert!(task_store().list().iter().any(|t| t.id == run.id));
     }
 
     /// The wake prompt is not the user's: one dim row, no `›` header, and a

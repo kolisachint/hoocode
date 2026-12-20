@@ -90,6 +90,7 @@ mod follow_tests;
 mod history_search;
 #[cfg(test)]
 mod history_search_tests;
+mod injected;
 mod input;
 mod job_tail;
 mod keymap_notices;

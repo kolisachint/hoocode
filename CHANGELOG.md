@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: the plan stays when a background result arrives (2026-12-20)
+- **A background result no longer clears the task plan.** Each message the agent loop injects (a background subagent's notice, a finished shell job's wake, a background tool's failure) counted as a new turn. Three of them with no TodoWrite in between dropped an open plan, and an all-done plan went at once. Only a message the person types starts a new turn now. A typed prompt still resets the plan, and an open plan still goes after three typed messages with no TodoWrite. A finished subagent's row in the Agents tab stays through a notice too.
+
 ### Fixed: a background resume reports like a fresh background run (2026-12-20)
 - **A background resume's notice has the fresh run's shape.** It opens with the run's handle, `explore#2 ("…") finished ● — …`, so the notice gets its glance header, and the report is handed over with it. Before, the notice had the foreground shape, and an `AgentOutput` after it sent the whole report a second time. A foreground resume is unchanged.
 
