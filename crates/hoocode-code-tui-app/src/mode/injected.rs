@@ -130,6 +130,7 @@ mod tests {
     fn each_injected_shape_draws_one_row_naming_its_tool_and_state() {
         use hoocode_tui_render::Component;
 
+        hoocode_code_tui_theme::init_theme(Some("dark"), false);
         let shapes = [
             (JOB_WAKE_MESSAGE, " ● shell jobs finished"),
             (
