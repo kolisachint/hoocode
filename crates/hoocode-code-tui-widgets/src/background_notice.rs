@@ -3,9 +3,11 @@
 //! The text the model receives is unchanged. Only its drawing changes:
 //!
 //! ```text
-//! ● explore#4  Audit the db layer · 1m27s · haiku-5-5     outline
-//! ● explore#4  Audit the db layer · 1m27s · haiku-5-5     peek
-//!   │ Mapped the module and its three callers
+//! ● explore#4  Audit the db layer · 1m27s · haiku-5-5 ▸      collapsed
+//!
+//! ● explore#4  Audit the db layer · 1m27s · haiku-5-5 ▾      opened
+//!   │ Summary                 the answer, as Markdown
+//!   │ - Mapped the module and its three callers
 //!   model haiku-5-5 · effort high
 //! ```
 //!
@@ -14,7 +16,9 @@
 //! word reads there. A failure keeps a dim `failed`, a cancel reads all
 //! dim with `cancelled`, and the still-running count is gone (the task
 //! panel owns live counts). Narrow rows shorten the target at a word;
-//! the facts never drop.
+//! the facts never drop. Opened, the notice shows the subagent's full
+//! answer as Markdown (its summary line when the answer is not in the
+//! text); the notice is collapsed by default.
 //!
 //! Text that does not parse is not a notice: `parse_background_notice`
 //! returns `None` and the caller keeps the plain rendering.
@@ -27,7 +31,7 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 
 use crate::fold::{decorate_header, FoldState, ELLIPSIS, INDICATOR_CELLS};
-use crate::tools::subagent::{elapsed_text, label_color, peek_gutter, strip_markdown};
+use crate::tools::subagent::{elapsed_text, label_color, peek_gutter, strip_markdown, ReportRows};
 
 /// How a background subagent ended, as its notice words it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +59,10 @@ pub struct BackgroundNotice {
     /// The one-line summary of the answer; empty when there is none. A
     /// trailing `N still running.` machine trailer is stripped from it.
     pub summary: String,
+    /// The subagent's full answer, as Markdown: the text after the head line,
+    /// minus the model marker and the pointer lines. Empty when the text does
+    /// not carry the answer (e.g. `(Already read with AgentOutput(…).)`).
+    pub body: String,
     /// The model's short name, e.g. `haiku-5-5`.
     pub model: Option<String>,
     /// The reasoning effort, e.g. `high`.
@@ -99,6 +107,25 @@ fn short_model(id: &str) -> String {
     name.strip_prefix("claude-").unwrap_or(name).to_string()
 }
 
+/// A machine line around the answer: the `resume_task_id` line, the
+/// "Read the full result" pointer, or the "Already read" note.
+fn is_pointer_line(line: &str) -> bool {
+    let line = line.trim();
+    line.starts_with("resume_task_id: ")
+        || line.starts_with("Read the full result with AgentOutput(")
+        || line.starts_with("(Already read with AgentOutput(")
+}
+
+/// The answer: the text after the head line, without the pointer lines.
+fn answer_body(rest: &str) -> String {
+    rest.split('\n')
+        .filter(|line| !is_pointer_line(line))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
 /// Read a background-subagent notice out of a message's text.
 ///
 /// `None` for anything else, including a notice whose first line does not
@@ -131,6 +158,7 @@ pub fn parse_background_notice(text: &str) -> Option<BackgroundNotice> {
     let body = MODEL_RE.replace_all(body, "");
 
     let first = body.split('\n').next()?.trim();
+    let answer = body.split_once('\n').map_or("", |(_, rest)| rest);
     let caps = FIRST_LINE_RE.captures(first)?;
     let verdict = match caps[3].split(' ').next() {
         Some("finished") => NoticeVerdict::Finished,
@@ -149,6 +177,7 @@ pub fn parse_background_notice(text: &str) -> Option<BackgroundNotice> {
         verdict,
         partial: caps.get(4).is_some(),
         summary: summary.to_string(),
+        body: answer_body(answer),
         model,
         effort,
     })
@@ -161,6 +190,9 @@ pub struct BackgroundNoticeComponent {
     elapsed: Option<String>,
     expanded: bool,
     fold: FoldState,
+    /// The answer's Markdown renderer. It parses on the first open draw, so a
+    /// collapsed notice never builds it.
+    report: ReportRows,
 }
 
 impl BackgroundNoticeComponent {
@@ -178,18 +210,21 @@ impl BackgroundNoticeComponent {
         Self {
             notice,
             elapsed,
-            expanded: true,
+            expanded: false,
             fold: FoldState::new("background"),
+            report: ReportRows::default(),
         }
     }
 
-    /// Whether opening shows anything: a summary or a model line.
+    /// Whether opening shows anything: an answer, a summary or a model line.
     fn can_open(&self) -> bool {
-        !strip_markdown(&self.notice.summary).is_empty() || self.notice.model.is_some()
+        !self.notice.body.is_empty()
+            || !strip_markdown(&self.notice.summary).is_empty()
+            || self.notice.model.is_some()
     }
 
     /// The block's own toggle; collapsed is the one-line head, expanded
-    /// the whole summary.
+    /// the whole answer.
     pub fn set_expanded(&mut self, expanded: bool) {
         self.expanded = expanded;
     }
@@ -295,12 +330,18 @@ impl Component for BackgroundNoticeComponent {
         };
         let mut lines = vec![self.head_line(head_room)];
         if self.expanded {
-            let summary = strip_markdown(&self.notice.summary);
-            if !summary.is_empty() {
-                let gutter = peek_gutter();
-                let inner = width.saturating_sub(visible_width(&gutter)).max(1);
-                let shown = truncate_to_width(&summary, inner, ELLIPSIS, false);
-                lines.push(format!("{gutter}{}", t.fg("toolOutput", &shown)));
+            let gutter = peek_gutter();
+            let inner = width.saturating_sub(visible_width(&gutter)).max(1);
+            if !self.notice.body.is_empty() {
+                for row in self.report.render(&self.notice.body, inner) {
+                    lines.push(format!("{gutter}{row}"));
+                }
+            } else {
+                let summary = strip_markdown(&self.notice.summary);
+                if !summary.is_empty() {
+                    let shown = truncate_to_width(&summary, inner, ELLIPSIS, false);
+                    lines.push(format!("{gutter}{}", t.fg("toolOutput", &shown)));
+                }
             }
             if let Some(model) = &self.notice.model {
                 let mut line = format!("model {model}");
@@ -362,8 +403,13 @@ impl FoldHost for BackgroundNoticeComponent {
     fn fold_text(&self, id: &str) -> Option<String> {
         self.fold.is(id).then(|| {
             let mut text = format!("{} {}", self.notice.label, self.notice.description);
-            if !self.notice.summary.is_empty() {
-                text.push_str(&format!("\n{}", self.notice.summary));
+            let answer = if self.notice.body.is_empty() {
+                &self.notice.summary
+            } else {
+                &self.notice.body
+            };
+            if !answer.is_empty() {
+                text.push_str(&format!("\n{answer}"));
             }
             text
         })

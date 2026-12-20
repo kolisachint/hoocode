@@ -550,14 +550,17 @@ impl Transcript {
         }
     }
 
-    /// Opens a turn: the user message over the chat, then its rows.
-    pub(super) fn begin_mission(&mut self, prompt: &str) {
+    /// Opens a turn: the user message over the chat, then its rows. `prompt`
+    /// is the user message drawn as the header; `None` opens the turn with no
+    /// header, for a turn whose own row is the user's message (a background
+    /// notice).
+    pub(super) fn begin_mission(&mut self, prompt: Option<&str>) {
         let seq = self.missions.len() + 1;
         let flight = Rc::new(RefCell::new(FlightStats {
             mark: FlightMark::InFlight,
             ..Default::default()
         }));
-        let header = handle(MissionHeader::new(prompt));
+        let header = prompt.map(|prompt| handle(MissionHeader::new(prompt)));
         self.missions.push(MissionRange {
             seq,
             start: self.chains.len(),
@@ -571,7 +574,9 @@ impl Transcript {
                 .borrow_mut()
                 .add_child(as_component(&handle(Spacer::new(1))));
         }
-        self.chat.borrow_mut().add_child(as_component(&header));
+        if let Some(header) = header {
+            self.chat.borrow_mut().add_child(as_component(&header));
+        }
     }
 
     /// Ends the turn: its flight data takes the time, cost and outcome, and
@@ -787,10 +792,10 @@ impl Mode {
         self.status.borrow_mut().clear();
     }
 
-    /// The header opening a user turn: the user message. A queued follow-up
-    /// opens its own turn while the previous one still runs; see
-    /// `land_previous_mission`.
-    fn add_mission_header(&mut self, text: &str) {
+    /// The header opening a user turn: the user message (`None` opens the
+    /// turn with no header). A queued follow-up opens its own turn while the
+    /// previous one still runs; see `land_previous_mission`.
+    fn add_mission_header(&mut self, text: Option<&str>) {
         if let Some(seq) = self.transcript.unlanded_current() {
             self.land_previous_mission(seq);
         }
@@ -877,11 +882,14 @@ impl Mode {
                     return;
                 }
                 // Every user turn opens with its header: the user message,
-                // the whole prompt wrapped on the surface colour.
+                // the whole prompt wrapped on the surface colour. A background
+                // notice draws its own row instead, so its turn has no header
+                // and its text stays out of the prompt history.
+                let mut in_history = true;
                 match parse_skill_block(&text) {
                     Some(skill) => {
                         let prompt = skill.user_message.as_deref().unwrap_or(&text);
-                        self.add_mission_header(prompt);
+                        self.add_mission_header(Some(prompt));
                         // Single view: the block starts as built (its own
                         // toggle opens it); no dial moves it.
                         let component =
@@ -891,17 +899,18 @@ impl Mode {
                     }
                     None => match parse_background_notice(&text) {
                         Some(notice) => {
-                            self.add_mission_header(&text);
+                            in_history = false;
+                            self.add_mission_header(None);
                             let component = handle(BackgroundNoticeComponent::new(notice));
                             self.transcript.background_notices.push(component.clone());
                             self.add_to_chat(as_component(&component));
                         }
                         None => {
-                            self.add_mission_header(&text);
+                            self.add_mission_header(Some(&text));
                         }
                     },
                 }
-                if populate_history {
+                if populate_history && in_history {
                     self.editor.borrow_mut().editor.add_to_history(&text);
                 }
             }
@@ -1681,7 +1690,7 @@ mod tests {
         let answer =
             |t: &Transcript, seq: usize| t.missions[seq - 1].flight.borrow().answer.join(" ");
         let mut t = fresh_transcript();
-        t.begin_mission("run alpha");
+        t.begin_mission(Some("run alpha"));
         let running = outline_prose_message(&mut t, "Running alpha.");
         let last = outline_prose_message(&mut t, "Alpha printed.");
 
@@ -1699,7 +1708,7 @@ mod tests {
         assert!(!outline_text(&last).contains("Alpha printed."));
 
         // A later mission opens: the ended one keeps its answer, the open one has none.
-        t.begin_mission("run beta");
+        t.begin_mission(Some("run beta"));
         let beta = outline_prose_message(&mut t, "Beta is running.");
         t.sync_outline_prose();
         assert_eq!(answer(&t, 1), "Alpha printed.");
@@ -1763,7 +1772,7 @@ mod tests {
         // Thinking and calls with no text open no new chain: the message's
         // thinking sits between the calls it came before and the ones after.
         let mut t = fresh_transcript();
-        t.begin_mission("do it");
+        t.begin_mission(Some("do it"));
         let chain = chain_with(2);
         t.chains.push(chain.clone());
         t.open_chain = Some(chain.clone());
@@ -1793,7 +1802,7 @@ mod tests {
     #[test]
     fn a_retry_drops_the_thinking_mark_of_the_attempt_it_takes_out() {
         let mut t = fresh_transcript();
-        t.begin_mission("try it");
+        t.begin_mission(Some("try it"));
         let failed = mission_message(&mut t, vec![thinking("Try the build")], StopReason::Error);
         t.keep_attempt_error(failed, Vec::new());
         assert_eq!(t.thinking.len(), 1);
@@ -1805,7 +1814,7 @@ mod tests {
     fn the_opening_messages_thinking_comes_first() {
         // Thinking before any call (no chain yet) leads the mission's items.
         let mut t = fresh_transcript();
-        t.begin_mission("do it");
+        t.begin_mission(Some("do it"));
         mission_message(&mut t, vec![thinking("Plan the change")], StopReason::Stop);
         let chain = chain_with(2);
         t.chains.push(chain.clone());
@@ -1825,7 +1834,7 @@ mod tests {
     #[test]
     fn the_answer_is_read_again_after_its_message_changes() {
         let mut t = fresh_transcript();
-        t.begin_mission("run it");
+        t.begin_mission(Some("run it"));
         let message = outline_prose_message(&mut t, "First draft.");
         t.land_mission(1, 0, 0, 0.0, 0.1, None);
         t.sync_outline_prose();
@@ -1843,7 +1852,7 @@ mod tests {
     #[test]
     fn a_message_that_ends_on_a_call_is_not_the_answer() {
         let mut t = fresh_transcript();
-        t.begin_mission("run it");
+        t.begin_mission(Some("run it"));
         mission_message(
             &mut t,
             vec![Content::text("Let me check the file."), tool_call("Read")],
@@ -1859,7 +1868,7 @@ mod tests {
         use hoocode_code_tui_widgets::outline::FlightMark;
 
         let mut t = fresh_transcript();
-        t.begin_mission("try it");
+        t.begin_mission(Some("try it"));
         // The last attempt fails with no prose. The streak's retries run out,
         // which takes the failed attempt out of the chat.
         let failed = mission_message(&mut t, Vec::new(), StopReason::Error);
@@ -1888,7 +1897,7 @@ mod tests {
         // The turn's error arrives with PromptDone: the last message carries
         // no error of its own (it stopped clean), so the failure is the reason.
         let mut t = fresh_transcript();
-        t.begin_mission("try it");
+        t.begin_mission(Some("try it"));
         mission_message(&mut t, Vec::new(), StopReason::Stop);
         // A retry that succeeds clears a failure the open mission had recorded.
         t.set_mission_failure(Some("529 upstream overloaded".into()));
@@ -1910,7 +1919,7 @@ mod tests {
         // "No model selected" ends a turn before any user message opens a
         // mission, so the last mission is the one that already landed.
         let mut t = fresh_transcript();
-        t.begin_mission("try it");
+        t.begin_mission(Some("try it"));
         mission_message(&mut t, Vec::new(), StopReason::Stop);
         t.set_mission_failure(Some("529 upstream overloaded".into()));
         t.land_mission(1, 0, 0, 0.0, 0.5, Some(StopReason::Error));
@@ -2010,7 +2019,7 @@ mod tests {
         use hoocode_code_tui_widgets::outline::FlightMark;
 
         let mut t = fresh_transcript();
-        t.begin_mission("do it");
+        t.begin_mission(Some("do it"));
         let chain = chain_with(2);
         t.chains.push(chain.clone());
         t.refresh_flight_marks();
@@ -2036,7 +2045,7 @@ mod tests {
     #[test]
     fn landed_counts_follow_a_removed_block() {
         let mut t = fresh_transcript();
-        t.begin_mission("do it");
+        t.begin_mission(Some("do it"));
         let chain = chain_with(2);
         t.chains.push(chain.clone());
         chain.borrow_mut().close(ChainState::Done);
@@ -2053,7 +2062,7 @@ mod tests {
         use hoocode_code_tui_widgets::outline::FlightMark;
 
         let mut t = fresh_transcript();
-        t.begin_mission("run it");
+        t.begin_mission(Some("run it"));
         let mut failed = ToolExecutionComponent::new(
             "Shell",
             "call-bad",
@@ -2078,7 +2087,7 @@ mod tests {
         assert_eq!(t.missions[0].flight.borrow().mark, FlightMark::DidNotLand);
 
         let mut t = fresh_transcript();
-        t.begin_mission("run it");
+        t.begin_mission(Some("run it"));
         let clean = chain_with(1);
         t.chains.push(clean.clone());
         clean.borrow_mut().close(ChainState::Interrupted);
@@ -2092,7 +2101,7 @@ mod tests {
     #[test]
     fn a_queued_follow_up_lands_each_mission_with_its_own_steps() {
         let mut t = fresh_transcript();
-        t.begin_mission("first prompt");
+        t.begin_mission(Some("first prompt"));
         let first = chain_with(2);
         t.chains.push(first.clone());
         t.open_chain = Some(first);
@@ -2102,7 +2111,7 @@ mod tests {
         t.chains[0].borrow_mut().close(ChainState::Done);
         t.open_chain = None;
         assert!(!t.land_mission(1, 100, 200, 0.002, 0.5, None));
-        t.begin_mission("second prompt");
+        t.begin_mission(Some("second prompt"));
         assert_eq!(t.unlanded_current(), None);
         let second = chain_with(1);
         t.chains.push(second.clone());
@@ -2123,7 +2132,7 @@ mod tests {
     #[test]
     fn a_mission_with_steps_lands_even_when_nothing_was_used() {
         let mut t = fresh_transcript();
-        t.begin_mission("do it");
+        t.begin_mission(Some("do it"));
         t.chains.push(chain_with(1));
         t.land_mission(1, 0, 0, 0.0, 0.5, None);
         let flight = t.missions[0].flight.borrow();
@@ -2138,7 +2147,7 @@ mod tests {
     fn a_stepless_mission_that_finished_stays_silent() {
         for (input, output) in [(10, 20), (0, 0)] {
             let mut t = fresh_transcript();
-            t.begin_mission("just talking");
+            t.begin_mission(Some("just talking"));
             assert!(!t.land_mission(1, input, output, 0.01, 0.5, Some(StopReason::Stop)));
             let text = chat_text(&t.chat);
             assert!(!text.contains('⊗'), "{text}");
@@ -2155,7 +2164,7 @@ mod tests {
     fn the_turns_end_sets_the_outcome_on_the_end_line_and_the_outline() {
         let end_text = |stop: StopReason, steps: usize| {
             let mut t = fresh_transcript();
-            t.begin_mission("do it");
+            t.begin_mission(Some("do it"));
             if steps > 0 {
                 let chain = chain_with(steps);
                 chain.borrow_mut().close(ChainState::Done);
@@ -2188,7 +2197,7 @@ mod tests {
         use hoocode_code_tui_widgets::outline::FlightMark;
 
         let mut t = fresh_transcript();
-        t.begin_mission("run it");
+        t.begin_mission(Some("run it"));
         let chain = Rc::new(RefCell::new(ToolChainComponent::new()));
         for (id, interrupted) in [("failed", false), ("cut", true)] {
             let mut block = ToolExecutionComponent::new(
@@ -2230,7 +2239,7 @@ mod tests {
         use hoocode_code_subagents::live;
 
         let mut t = fresh_transcript();
-        t.begin_mission("delegate it");
+        t.begin_mission(Some("delegate it"));
         let mut agent = ToolExecutionComponent::new(
             "Agent",
             "call-agent-hits",
@@ -2278,11 +2287,11 @@ mod tests {
     #[test]
     fn removing_a_whole_chain_keeps_the_later_missions_start() {
         let mut t = fresh_transcript();
-        t.begin_mission("first");
+        t.begin_mission(Some("first"));
         let failed = chain_with(1);
         t.chains.push(failed.clone());
         t.open_chain = Some(failed.clone());
-        t.begin_mission("second");
+        t.begin_mission(Some("second"));
         assert_eq!(t.missions[1].start, 1);
         // The failed attempt's chain leaves after M2 began.
         let block = failed.borrow().tool_blocks()[0].clone();
@@ -2305,7 +2314,7 @@ mod tests {
     #[test]
     fn removing_a_block_renumbers_the_later_steps() {
         let mut t = fresh_transcript();
-        t.begin_mission("m");
+        t.begin_mission(Some("m"));
         let first = chain_with(2);
         let second = chain_with(1);
         t.chains.push(first.clone());
