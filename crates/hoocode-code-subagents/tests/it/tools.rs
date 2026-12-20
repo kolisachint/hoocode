@@ -1865,6 +1865,45 @@ async fn a_background_resume_is_notified_like_a_fresh_background_run() {
     subagent_inbox().clear();
 }
 
+/// A background resume whose dispatch fails is answered as a fresh background
+/// run's failure is: an Ok placeholder with `background: true` and the run's own
+/// id, not an Err. The run is marked failed in the inbox under that id.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_background_resume_is_answered_like_a_fresh_one() {
+    let _serial = SERIAL.lock().await;
+    isolate_agent_dir();
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().canonicalize().unwrap();
+    let tool = create_task_tool_definition(&cwd);
+    task_store().clear();
+    subagent_inbox().clear();
+    let pool = install_pool(&cwd, mock_child(&cwd, "unused", "complete", 0));
+    // No session answers to this id, so the resume's dispatch fails before any child runs.
+    let resumed = execute(
+        tool.clone(),
+        json!({"description": "Go on", "prompt": "Go deeper", "subagent_type": "general-purpose", "resume_task_id": "missing-run", "background": true}),
+        ctx(&cwd),
+    )
+    .await
+    .unwrap();
+    assert!(
+        text(&resumed)
+            .contains("(\"Go on\") failed ⊗ — No resumable session for task \"missing-run\""),
+        "{}",
+        text(&resumed)
+    );
+    assert_subset(&resumed.details, json!({"ok": false, "background": true}));
+    let run_id = resumed.details["poolTaskId"].as_str().unwrap().to_string();
+    assert_eq!(
+        subagent_inbox().get(&run_id).map(|rec| rec.lifecycle),
+        Some(TaskLifecycle::Failed)
+    );
+    pool.dispose();
+    set_subagent_pool_for_testing(None);
+    task_store().clear();
+    subagent_inbox().clear();
+}
+
 // Telling parallel runs apart (2026-10-30). The user's report: the model took
 // one of two subagents for a duplicate, cancelled the other one and dispatched
 // it again. Every background Agent call was answered with the same

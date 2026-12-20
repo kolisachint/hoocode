@@ -159,7 +159,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `code-scheduler` | Cron scheduler for the hoocode coding agent: the CronCreate, CronList and CronDelete tools and the store that fires due prompts | 2 | 2860 / 0 | keep |
 | `code-session` | Session handling for the hoocode coding agent | 6 | 2527 / 1121 | keep |
 | `code-settings` | Global and project settings.json for the hoocode coding agent | 9 | 2216 / 1664 | keep |
-| `code-subagents` | Subagent orchestration for the hoocode coding agent | 3 | 13488 / 13402 | keep |
+| `code-subagents` | Subagent orchestration for the hoocode coding agent | 3 | 13499 / 13441 | keep |
 | `code-task-store` | In-process task store for the hoocode coding agent (TodoWrite plan items, subagent runs) | 8 | 1160 / 0 | keep |
 | `code-tool-api` | Shared tool plumbing for the hoocode coding agent: tool definitions, output truncation, path resolution | 12 | 1134 / 125 | keep |
 | `code-tool-bash` | The Shell tool for the hoocode coding agent: shell resolution, process-tree kill, streamed and truncated output, background jobs (ShellOutput, ShellKill) | 5 | 3207 / 1911 | keep |
@@ -174,11 +174,11 @@ in those tables; the generator keeps each crate's Status by name.
 
 | Crate | Does | Used by | src / tests lines | Status |
 |---|---|---|---|---|
-| `code-tui-app` | The coding agent's interactive mode on the hoocode TUI | 1 | 29706 / 8547 | keep |
+| `code-tui-app` | The coding agent's interactive mode on the hoocode TUI | 1 | 29851 / 8547 | keep |
 | `code-tui-keybindings` | The coding agent's keyboard map: app keybindings, keybindings.json loading and hint text | 4 | 2031 / 2374 | keep |
 | `code-tui-selectors` | The coding agent's pickers and dialogs on the hoocode TUI | 1 | 9640 / 6289 | keep |
 | `code-tui-theme` | Color themes for the hoocode coding agent's interactive mode | 6 | 3042 / 3383 | keep |
-| `code-tui-widgets` | The coding agent's chat transcript widgets on the hoocode TUI | 2 | 14952 / 12215 | keep |
+| `code-tui-widgets` | The coding agent's chat transcript widgets on the hoocode TUI | 2 | 14969 / 12215 | keep |
 
 ### TUI library (`tui-*`)
 

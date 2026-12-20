@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: injected results draw one dim row (2026-12-20)
+- **A background tool's result or failure is no longer a typed prompt.** Its result with no run handle drew as a `›` prompt with the raw header. Now it is one dim row, ` ● <tool> finished`, and a failure is ` ⊗ <tool> failed`, or ` ⊗ background tool failed: <reason>` for an unexpected one. It stays out of the prompt history, and mid-run it folds into the running turn, as a notice does.
+- **A background resume that fails is answered like a fresh one.** Its failure is a notification with the run's own id, not an error result.
+
 ### Fixed: the plan stays when a background result arrives (2026-12-20)
 - **A background result no longer clears the task plan.** Each message the agent loop injects (a background subagent's notice, a finished shell job's wake, a background tool's failure) counted as a new turn. Three of them with no TodoWrite in between dropped an open plan, and an all-done plan went at once. Only a message the person types starts a new turn now. A typed prompt still resets the plan, and an open plan still goes after three typed messages with no TodoWrite. A finished subagent's row in the Agents tab stays through a notice too.
 

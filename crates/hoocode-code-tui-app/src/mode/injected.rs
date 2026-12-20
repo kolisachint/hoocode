@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 use hoocode_ai_types::{Content, UserMessage};
 use hoocode_code_agent_session::JOB_WAKE_MESSAGE;
 use hoocode_code_tui_widgets::background_notice::parse_background_notice;
+use hoocode_code_tui_widgets::injected_row::{InjectedMark, InjectedRowComponent};
 use regex::Regex;
 
 /// The loop's text for a background tool that settled unexpectedly
@@ -19,7 +20,7 @@ const FAILED_UNEXPECTEDLY: &str = "A background tool failed unexpectedly: ";
 /// "<name>" (id <id>) finished:`, or `failed:`. Anchored at the start, so prose
 /// that only mentions the words does not match.
 static FALLBACK_HEADER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"^Background tool "[^"]+" \(id [^)]+\) (?:finished|failed):"#)
+    Regex::new(r#"^Background tool "([^"]+)" \(id [^)]+\) (finished|failed):"#)
         .expect("fallback header")
 });
 
@@ -35,15 +36,39 @@ pub(super) fn user_text(user: &UserMessage) -> String {
         .collect()
 }
 
-/// Whether a user message's text is one the loop injected rather than typed.
-///
-/// Matches the shell wake exactly (as `add_message_to_chat` does), a background
-/// notice that parses, the unexpected-failure line, and the fallback header.
+/// The one-row stand-in for a message the loop injected, for the three shapes
+/// that draw no notice: the shell wake, the fallback header (`finished` or
+/// `failed`, with the tool's name) and the unexpected failure (its first line).
+/// `None` for any other text. Shared by the check that keeps a plan and the
+/// transcript row, so the two cannot disagree.
+pub(super) fn injected_row(text: &str) -> Option<InjectedRowComponent> {
+    if text.trim() == JOB_WAKE_MESSAGE {
+        return Some(InjectedRowComponent::new(
+            InjectedMark::Finished,
+            "shell jobs finished",
+        ));
+    }
+    if let Some(caps) = FALLBACK_HEADER.captures(text) {
+        let mark = match &caps[2] {
+            "failed" => InjectedMark::Failed,
+            _ => InjectedMark::Finished,
+        };
+        return Some(InjectedRowComponent::new(
+            mark,
+            format!("{} {}", &caps[1], &caps[2]),
+        ));
+    }
+    text.strip_prefix(FAILED_UNEXPECTEDLY).map(|reason| {
+        let first = reason.lines().next().unwrap_or("").trim();
+        let label = format!("background tool failed: {first}");
+        InjectedRowComponent::new(InjectedMark::Failed, label.trim_end())
+    })
+}
+
+/// Whether a user message's text is one the loop injected rather than typed:
+/// a background notice that parses, or one of the shapes `injected_row` draws.
 pub(super) fn is_injected_notice(text: &str) -> bool {
-    text.trim() == JOB_WAKE_MESSAGE
-        || parse_background_notice(text).is_some()
-        || text.starts_with(FAILED_UNEXPECTEDLY)
-        || FALLBACK_HEADER.is_match(text)
+    injected_row(text).is_some() || parse_background_notice(text).is_some()
 }
 
 #[cfg(test)]
@@ -99,5 +124,37 @@ mod tests {
         // Plain prompts and the empty string.
         assert!(!is_injected_notice("run the tests"));
         assert!(!is_injected_notice(""));
+    }
+
+    #[test]
+    fn each_injected_shape_draws_one_row_naming_its_tool_and_state() {
+        use hoocode_tui_render::Component;
+
+        let shapes = [
+            (JOB_WAKE_MESSAGE, " ● shell jobs finished"),
+            (
+                "Background tool \"Agent\" (id x) finished:bg-result: done",
+                " ● Agent finished",
+            ),
+            (
+                "Background tool \"Agent\" (id x|fc_1) failed:boom",
+                " ⊗ Agent failed",
+            ),
+            (
+                "A background tool failed unexpectedly: task panicked\nat frame 2",
+                " ⊗ background tool failed: task panicked",
+            ),
+        ];
+        for (text, want) in shapes {
+            let mut row = injected_row(text).expect("an injected row");
+            let drawn = row.render(80);
+            assert_eq!(
+                hoocode_tui_util::strip_vt_control_characters(&drawn.join("\n")),
+                want
+            );
+        }
+        // A notice that parses, and typed text, draw no row of this kind.
+        assert!(injected_row(GLANCE).is_none());
+        assert!(injected_row("run the tests").is_none());
     }
 }

@@ -1259,8 +1259,19 @@ async fn execute_task_inner(
                 mark_dispatch_failed(task_id, &run_id);
                 subagent_inbox().fail(&run_id, &error.0, TaskLifecycle::Failed);
                 if is_background {
+                    // Already answered by a placeholder: a notification, not an error.
                     let name = named(&label, Some(&summary));
-                    return Err(format!("{name} failed ⊗ — {}", error.0).into());
+                    return Ok(text_result(
+                        format!("{name} failed ⊗ — {}", error.0),
+                        details(
+                            &subagent_type,
+                            false,
+                            Some(&error.0),
+                            task_id,
+                            Some(&run_id),
+                            true,
+                        ),
+                    ));
                 }
                 Err(error.0.into())
             }

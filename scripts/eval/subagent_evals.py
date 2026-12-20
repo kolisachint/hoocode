@@ -575,6 +575,11 @@ SCENARIOS: list[Scenario] = [
                         ]
                     },
                     {"text": PARENT_SUMMARY},
+                    # A notice that lands after the AgentOutput turn makes one more request;
+                    # this spare turn answers it, so the script is not exhausted. Each request
+                    # carries the whole conversation, so the route's last request (what
+                    # route_sees_once reads) holds the report once whichever request came last.
+                    {"text": PARENT_SUMMARY},
                 ]
             ),
         },

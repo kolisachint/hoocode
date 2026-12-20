@@ -15,7 +15,6 @@ use hoocode_code_agent_session::format::{format_duration_secs, format_tokens};
 use hoocode_code_agent_session::stats::{
     add_assistant_usage, sum_assistant_usage, AssistantUsageTotals,
 };
-use hoocode_code_agent_session::JOB_WAKE_MESSAGE;
 use hoocode_code_resources::skill_blocks::parse_skill_block;
 use hoocode_code_tool_api::{truncate_tail, TruncationOptions, TruncationResult};
 use hoocode_code_tui_keybindings::key_text;
@@ -28,8 +27,8 @@ use hoocode_code_tui_widgets::custom_message::{
     BranchSummaryMessageComponent, CompactionSummaryMessageComponent, CustomMessageComponent,
 };
 use hoocode_code_tui_widgets::dynamic_border::DynamicBorder;
+use hoocode_code_tui_widgets::injected_row::InjectedRowComponent;
 use hoocode_code_tui_widgets::outline::{FlightItem, FlightMark, FlightStats};
-use hoocode_code_tui_widgets::shell_wake::ShellWakeComponent;
 use hoocode_code_tui_widgets::skill_block::SkillBlockComponent;
 use hoocode_code_tui_widgets::tool_chain::ChainState;
 use hoocode_code_tui_widgets::tool_chain::{speaking_ends_chain, ToolChainComponent};
@@ -47,7 +46,7 @@ use crate::expandable_text::ExpandableText;
 use crate::notification_panel::NotificationKind;
 use crate::resource_display::show_loaded_resources_with_details;
 
-use super::injected::user_text;
+use super::injected::{injected_row, user_text};
 use super::*;
 
 /// The chat transcript: the chat `Container` and the components that track it. Reset
@@ -831,6 +830,14 @@ impl Mode {
     /// open chain closes first (as it does when an assistant message speaks),
     /// so the calls after the notice open a new chain below it, not above.
     fn fold_notice_into_turn(&mut self, notice: BackgroundNotice) {
+        let component = handle(BackgroundNoticeComponent::new(notice));
+        self.transcript.background_notices.push(component.clone());
+        self.fold_row_into_turn(as_component(&component));
+    }
+
+    /// Adds a row that arrived while a turn runs, folded into that turn (see
+    /// `fold_notice_into_turn`).
+    fn fold_row_into_turn(&mut self, row: ComponentHandle) {
         self.close_open_chain(ChainState::Done);
         if !self.transcript.chat.borrow().children().is_empty() {
             self.transcript
@@ -838,9 +845,19 @@ impl Mode {
                 .borrow_mut()
                 .add_child(as_component(&handle(Spacer::new(1))));
         }
-        let component = handle(BackgroundNoticeComponent::new(notice));
-        self.transcript.background_notices.push(component.clone());
-        self.add_to_chat(as_component(&component));
+        self.add_to_chat(row);
+    }
+
+    /// Draws an injected message's row. Mid-run it folds into the running turn;
+    /// idle it opens a headerless turn for the run it starts.
+    fn add_injected_row(&mut self, row: InjectedRowComponent) {
+        let row = as_component(&handle(row));
+        if self.turn_running() {
+            self.fold_row_into_turn(row);
+        } else {
+            self.add_mission_header(None);
+            self.add_to_chat(row);
+        }
     }
 
     /// Opens a turn that draws no row (an already-read notice).
@@ -928,9 +945,10 @@ impl Mode {
                 }
                 // Every user turn opens with its header: the user message,
                 // the whole prompt wrapped on the surface colour. A background
-                // notice and the shell job wake draw their own row instead, so
-                // their turn has no header and their text stays out of the
-                // prompt history. A notice that arrives while a turn runs
+                // notice and the other injected messages (the shell job wake,
+                // a background tool's result or failure) draw their own row
+                // instead, so their turn has no header and their text stays out
+                // of the prompt history. One that arrives while a turn runs
                 // folds into that turn instead of opening one.
                 let mut in_history = true;
                 match parse_skill_block(&text) {
@@ -943,14 +961,6 @@ impl Mode {
                             handle(SkillBlockComponent::new(&skill.name, &skill.content));
                         self.transcript.skill_blocks.push(component.clone());
                         self.add_to_chat(as_component(&component));
-                    }
-                    None if text.trim() == JOB_WAKE_MESSAGE => {
-                        // The wake starts a real run, so it opens a turn, but
-                        // the prompt is not the user's: one dim row, no `›`
-                        // header. Its model call carries the job notices.
-                        in_history = false;
-                        self.add_mission_header(None);
-                        self.add_to_chat(as_component(&handle(ShellWakeComponent::new())));
                     }
                     None => match parse_background_notice(&text) {
                         Some(notice) if notice.already_read => {
@@ -973,9 +983,14 @@ impl Mode {
                                 self.add_to_chat(as_component(&component));
                             }
                         }
-                        None => {
-                            self.add_mission_header(Some(&text));
-                        }
+                        None => match injected_row(&text) {
+                            // Not the user's prompt: one dim row, no `›` header.
+                            Some(row) => {
+                                in_history = false;
+                                self.add_injected_row(row);
+                            }
+                            None => self.add_mission_header(Some(&text)),
+                        },
                     },
                 }
                 if populate_history && in_history {

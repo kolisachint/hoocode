@@ -2,7 +2,7 @@
 //! title, and the prompt's bash-mode marker.
 
 use hoocode_code_paths::APP_TITLE;
-use hoocode_code_tui_widgets::shell_wake::ShellWakeComponent;
+use hoocode_code_tui_widgets::injected_row::InjectedRowComponent;
 use hoocode_code_tui_widgets::trajectory::MissionHeader;
 
 use crate::status_line::StatusLineData;
@@ -10,8 +10,8 @@ use crate::status_line::StatusLineData;
 use super::*;
 
 /// Whether a transcript child stands for a turn: something the user said
-/// (a message, a mission header, a skill run, a background notice, a shell job wake). The
-/// start screen ends with the first one; the scroll view jumps between them.
+/// (a message, a mission header, a skill run, a background notice, an injected
+/// row). The start screen ends with the first one; the scroll view jumps between them.
 pub(super) fn is_turn_row(child: &ComponentHandle) -> bool {
     child.try_borrow().is_ok_and(|child| {
         child.as_any().is_some_and(|any| {
@@ -19,7 +19,7 @@ pub(super) fn is_turn_row(child: &ComponentHandle) -> bool {
                 || any.is::<MissionHeader>()
                 || any.is::<SkillBlockComponent>()
                 || any.is::<BackgroundNoticeComponent>()
-                || any.is::<ShellWakeComponent>()
+                || any.is::<InjectedRowComponent>()
         })
     })
 }

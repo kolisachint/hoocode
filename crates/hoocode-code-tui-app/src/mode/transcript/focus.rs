@@ -383,7 +383,7 @@ mod block_tests {
     use hoocode_code_tui_widgets::custom_message::{
         BranchSummaryMessageComponent, CompactionSummaryMessageComponent, CustomMessageComponent,
     };
-    use hoocode_code_tui_widgets::shell_wake::ShellWakeComponent;
+    use hoocode_code_tui_widgets::injected_row::InjectedRowComponent;
     use hoocode_code_tui_widgets::tool_chain::{ChainState, ToolChainComponent};
     use hoocode_code_tui_widgets::tool_execution::{ToolExecutionComponent, ToolExecutionOptions};
     use hoocode_code_tui_widgets::tool_signal::ToolResult;
@@ -1046,7 +1046,7 @@ mod block_tests {
                 child
                     .borrow()
                     .as_any()
-                    .is_some_and(|any| any.is::<ShellWakeComponent>())
+                    .is_some_and(|any| any.is::<InjectedRowComponent>())
             })
             .cloned()
             .expect("the wake row");
@@ -1062,6 +1062,79 @@ mod block_tests {
             rows.iter().any(|row| row.contains("› hello there")),
             "{rows:?}"
         );
+    }
+
+    /// The injected messages that draw one row, each with the row it draws:
+    /// the shell wake, a background tool's result whose body does not parse
+    /// (finished and failed), and an unexpected failure.
+    fn injected_messages() -> [(String, &'static str); 4] {
+        [
+            (JOB_WAKE_MESSAGE.to_string(), " ● shell jobs finished"),
+            (
+                "Background tool \"Agent\" (id x) finished:bg-result: done".to_string(),
+                " ● Agent finished",
+            ),
+            (
+                "Background tool \"Agent\" (id x|fc_1) failed:boom".to_string(),
+                " ⊗ Agent failed",
+            ),
+            (
+                "A background tool failed unexpectedly: task panicked\nat frame 2".to_string(),
+                " ⊗ background tool failed: task panicked",
+            ),
+        ]
+    }
+
+    /// Each injected message draws one dim row: no `›` prompt, no raw header,
+    /// not in the prompt history. Idle, it opens a headerless turn.
+    #[test]
+    fn an_injected_message_draws_one_row_and_no_prompt() {
+        for (text, row) in injected_messages() {
+            let mut mode = test_mode(None);
+            mode.add_message_to_chat(&user_text(&text), true);
+            let rows = chat_rows(&mut mode);
+            let body: Vec<String> = rows
+                .iter()
+                .filter(|r| !r.trim().is_empty())
+                .cloned()
+                .collect();
+            assert_eq!(body, [row.to_string()], "{text}");
+            assert!(!rows.iter().any(|r| r.contains('›')), "{rows:?}");
+            assert!(
+                !rows.iter().any(|r| r.contains("(id ")
+                    || r.contains("unexpectedly")
+                    || r.contains("frame 2")),
+                "{rows:?}"
+            );
+            assert!(mode.editor.borrow().editor.history().is_empty());
+            assert_eq!(mode.transcript.missions.len(), 1);
+        }
+    }
+
+    /// Mid-run, the row folds into the running turn: no mission begins, the
+    /// prompts above are unchanged, and the prompt history keeps only what the
+    /// person typed.
+    #[test]
+    fn an_injected_message_folds_into_a_running_turn() {
+        for (text, row) in injected_messages() {
+            let mut mode = mode_with_running_turn();
+            let prompts_before: Vec<String> = chat_rows(&mut mode)
+                .into_iter()
+                .filter(|r| r.contains('›'))
+                .collect();
+            mode.add_message_to_chat(&user_text(&text), true);
+            assert_eq!(mode.transcript.missions.len(), 1, "no new mission");
+            assert!(!mode.transcript.missions[0].landed, "{text}");
+            let rows = chat_rows(&mut mode);
+            let prompts: Vec<String> = rows.iter().filter(|r| r.contains('›')).cloned().collect();
+            assert_eq!(prompts, prompts_before, "{text}");
+            assert_eq!(
+                rows.iter().filter(|r| r.contains(row)).count(),
+                1,
+                "{rows:?}"
+            );
+            assert_eq!(mode.editor.borrow().editor.history(), ["run it"]);
+        }
     }
 
     /// The blocks of the last layout, in order.
