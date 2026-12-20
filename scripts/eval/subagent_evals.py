@@ -62,6 +62,9 @@ CHILD_SUMMARY = "crates/ holds one directory per Rust crate; scripts/ holds tool
 # (`explore#1 finished ● — crates/ holds one directory per Rust crate; scripts/….`),
 # so the request that delivers it is recognised by the part that survives the cut.
 CHILD_RESULT_NEEDLE = CHILD_SUMMARY[:30]
+# A resumed run's answer: the part past the eight words its glance line shows.
+RESUMED_SUMMARY = "crates/ holds the Rust crates; scripts/ holds tooling; docs/ holds the design notes."
+RESUMED_TAIL = "docs/ holds the design notes."
 
 
 # What a request body is searched for, so a scenario can say what a model was told.
@@ -77,6 +80,12 @@ NEEDLES = {
     "roster_names_run_2": '- explore#2 (\\"audit the db layer\\")  running',
     # The echo plugin tool's result, as pretty JSON, carried in a request (`echo_plugin`).
     "echoed_marker": '\\"marker\\": \\"ext-echo-7\\"',
+    # A background resume's notice (`parent_resumes_a_background_run`): its glance line, its
+    # machine line, and the report's tail, which the glance line does not show.
+    "resumed_glance": 'explore#2 (\\"go deeper\\") finished ●',
+    "resumed_header": "resume_task_id: explore#2 · full result below",
+    "resumed_report": RESUMED_TAIL,
+    "already_read": 'Already read with AgentOutput(\\"explore#2\\")',
 }
 
 # The echo component (`hoocode-code-wasm`'s fixture) and the manifest of the plugin that holds it.
@@ -525,6 +534,53 @@ SCENARIOS: list[Scenario] = [
                 ]
             },
             results_flow=["parent"],
+        ),
+    ),
+    Scenario(
+        name="parent_resumes_a_background_run",
+        kind="parent",
+        doc=(
+            "A background run resumed in the background (2026-12-20). A background resume used "
+            "to be finished in the foreground shape: no glance line for the notice, and its "
+            "report was never handed over, so an AgentOutput after the notice sent the whole "
+            "report a second time. The check: the resumed run's notice opens with the glance "
+            "line and its `resume_task_id:` line, and the report reaches the parent once."
+        ),
+        routes={
+            "child": child_route(
+                [{"text": CHILD_SUMMARY}, {"text": RESUMED_SUMMARY, "delay_s": 3}]
+            ),
+            "parent": parent_route(
+                [
+                    task_call(background=True, description="map the repository layout"),
+                    {"text": "Subagent dispatched; I will wait for its result."},
+                    task_call(
+                        background=True,
+                        description="go deeper",
+                        resume_task_id="explore#1",
+                        prompt="Go deeper: say what docs/ holds.",
+                    ),
+                    {
+                        "tool_calls": [
+                            {
+                                "name": "AgentOutput",
+                                "arguments": {"task_id": "explore#2", "wait": True},
+                            }
+                        ]
+                    },
+                    {"text": PARENT_SUMMARY},
+                ]
+            ),
+        },
+        prompt="Map the repository layout with a background subagent, then resume it in the background to go deeper.",
+        expect=Expect(
+            ledger_statuses=["complete", "complete"],
+            ledger_ok=[True, True],
+            # The notice is the glance line with its resume line, and says the report
+            # was already read; the report itself came back once, in AgentOutput's answer.
+            route_sees={
+                "parent": ["resumed_glance", "resumed_header", "already_read", "resumed_report"]
+            },
         ),
     ),
     Scenario(

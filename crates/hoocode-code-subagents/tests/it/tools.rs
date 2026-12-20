@@ -1608,7 +1608,7 @@ async fn a_run_resumes_by_its_label_and_continues_the_original_session() {
     .await
     .unwrap();
     assert!(
-        text(&resumed).contains("\n\nMapped the crate\n"),
+        text(&resumed).contains("\n\nMapped the crate"),
         "{}",
         text(&resumed)
     );
@@ -1807,6 +1807,58 @@ async fn general_purpose_runs_in_the_background_when_the_call_says_nothing() {
         text(&r)
     );
     assert_subset(&r.details, json!({"ok": true, "background": true}));
+    pool.dispose();
+    set_subagent_pool_for_testing(None);
+    task_store().clear();
+    subagent_inbox().clear();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_background_resume_is_notified_like_a_fresh_background_run() {
+    let _serial = SERIAL.lock().await;
+    isolate_agent_dir();
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().canonicalize().unwrap();
+    let tool = create_task_tool_definition(&cwd);
+    task_store().clear();
+    subagent_inbox().clear();
+    let pool = install_pool(&cwd, session_child(&cwd, "Mapped the crate", "complete"));
+    let first = execute(
+        tool.clone(),
+        json!({"description": "Map", "prompt": "Map the crate", "subagent_type": "general-purpose", "background": false}),
+        ctx(&cwd),
+    )
+    .await
+    .unwrap();
+    let label = resume_label_in(&text(&first)).expect("a finished run names its label");
+    let resumed = execute(
+        tool.clone(),
+        json!({"description": "Go on", "prompt": "Go deeper", "subagent_type": "general-purpose", "resume_task_id": label, "background": true}),
+        ctx(&cwd),
+    )
+    .await
+    .unwrap();
+    // The notice a fresh background run gets: the glance line, then the report.
+    let label2 = resume_label_in(&text(&resumed)).expect("a resumed run names its label");
+    assert!(
+        text(&resumed).starts_with(&format!(
+            "{label2} (\"Go on\") finished ● — Mapped the crate.\n"
+        )),
+        "{}",
+        text(&resumed)
+    );
+    assert!(
+        text(&resumed).ends_with("\n\nMapped the crate"),
+        "{}",
+        text(&resumed)
+    );
+    assert_subset(&resumed.details, json!({"ok": true, "background": true}));
+    // Delivered to the notice, so the record is collected under the run's own id.
+    let run_id = resumed.details["poolTaskId"].as_str().unwrap().to_string();
+    assert_eq!(
+        subagent_inbox().get(&run_id).map(|rec| rec.lifecycle),
+        Some(TaskLifecycle::Collected)
+    );
     pool.dispose();
     set_subagent_pool_for_testing(None);
     task_store().clear();

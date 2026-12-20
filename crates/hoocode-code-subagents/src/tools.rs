@@ -1208,6 +1208,15 @@ async fn execute_task_inner(
                 return Ok(cancelled);
             }
         }
+        // Keyed by the run's own id, as `start_background` and `finish` are,
+        // so the notification is delivered (or found already read) as a fresh
+        // background run's is.
+        let background = is_background.then(|| Background {
+            task_id: run_id.clone(),
+            label: label.clone(),
+            description: summary.clone(),
+            session: session.clone(),
+        });
         let outcome = cancel_on_abort(
             &pool,
             &run_id,
@@ -1238,7 +1247,7 @@ async fn execute_task_inner(
                     task_id,
                     resumable_label(&cwd, parent_session.as_deref(), &session_id, &label)
                         .as_deref(),
-                    None,
+                    background.as_ref(),
                     &Handoff {
                         cwd: &cwd,
                         max_tokens: pool.report_max_tokens(),
@@ -1961,5 +1970,90 @@ mod handoff_tests {
         let report = handoff.report("dispatch-z", "short", true);
         assert_eq!(report.text, "short");
         assert!(report.path.is_some());
+    }
+}
+
+#[cfg(test)]
+mod resume_notice_tests {
+    use super::{finalize_dispatch_result, Background, Handoff};
+    use crate::inbox::subagent_inbox;
+    use crate::pool::{ResultStatus, SubagentResult, TaskResult};
+    use serde_json::json;
+
+    fn done(run_id: &str, summary: &str) -> TaskResult {
+        TaskResult {
+            task_id: Some(run_id.into()),
+            agent_type: Some("general-purpose".into()),
+            result: Some(SubagentResult {
+                task_id: run_id.into(),
+                ok: true,
+                exit_code: Some(0),
+                status: Some(ResultStatus::Complete),
+                result_data: json!({"summary": summary, "status": "complete"})
+                    .as_object()
+                    .cloned(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// A background resume's notice is shaped as a fresh background run's:
+    /// the glance first line, and the report once — or "already read" when an
+    /// AgentOutput collected it first.
+    #[test]
+    fn a_background_resume_is_notified_like_a_fresh_background_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().to_path_buf();
+        let inbox = subagent_inbox();
+        let handoff = Handoff {
+            cwd: &cwd,
+            max_tokens: 10_000,
+        };
+        let notify = |run_id: &str, label: &str, collect_first: bool| {
+            inbox.start(run_id, label, "general-purpose", "Go on");
+            inbox.finish(run_id, &done(run_id, "Mapped the crate"));
+            if collect_first {
+                assert!(inbox.collect(label).is_some());
+            }
+            let background = Background {
+                task_id: run_id.into(),
+                label: label.into(),
+                description: "Go on".into(),
+                session: None,
+            };
+            let result = finalize_dispatch_result(
+                "[model: mock-model]",
+                &done(run_id, "Mapped the crate"),
+                "general-purpose",
+                run_id,
+                0,
+                Some(label),
+                Some(&background),
+                &handoff,
+            )
+            .unwrap();
+            match &result.content[0] {
+                hoocode_ai_types::Content::Text(t) => t.text.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+
+        let text = notify("resume-notice-run-a", "general-purpose#8", false);
+        assert_eq!(
+            text,
+            "general-purpose#8 (\"Go on\") finished ● — Mapped the crate.\n[model: mock-model]\nresume_task_id: general-purpose#8\n\nMapped the crate"
+        );
+
+        let text = notify("resume-notice-run-b", "general-purpose#9", true);
+        assert!(
+            text.starts_with("general-purpose#9 (\"Go on\") finished ● — Mapped the crate.\n"),
+            "{text}"
+        );
+        assert!(
+            text.ends_with("\n\n(Already read with AgentOutput(\"general-purpose#9\").)"),
+            "{text}"
+        );
+        assert!(!text.contains("\n\nMapped the crate"), "{text}");
     }
 }

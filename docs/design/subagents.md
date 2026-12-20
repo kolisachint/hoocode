@@ -199,7 +199,7 @@ Reports: `target/subagent-evals/` (`report.md`, `report.json`, transcripts, requ
 | Family | Scenarios |
 |---|---|
 | Child | `child_direct_answer`, `child_tool_call_then_answer`, `child_turn_limit_settles_partial`, `child_invalid_tool_arguments`, `child_stream_abort_mid_answer`, `child_deadline_wrapup_partial` (slow), `child_rate_limited_then_answers`, `child_corrupt_jsonl_line`, `child_context_overflow` |
-| Parent dispatch | `parent_dispatch_blocking`, `parent_dispatch_background`, `parent_works_while_background_runs`, `parent_tells_parallel_runs_apart`, `parent_stall_reaped` (slow) |
+| Parent dispatch | `parent_dispatch_blocking`, `parent_dispatch_background`, `parent_works_while_background_runs`, `parent_tells_parallel_runs_apart`, `parent_resumes_a_background_run`, `parent_stall_reaped` (slow) |
 | Parent rules | `parent_region_error_falls_back`, `parent_unknown_model_name`, `parent_legacy_alias_rejected`, `subagent_shell_runs_under_a_headless_parent` |
 | Saturation | `parent_queue_saturation` (peak must equal root cap), `nested_depth_chain` (depth 3 gets no Agent tool), `nested_fanout_saturation` (peak must equal nested cap) |
 | Writer | `worktree_writer_commits_on_branch` |
@@ -294,6 +294,7 @@ Decided 2026-11-25 (Decisions): the parked-call entry format, the follow view, `
 | 2026-11-25 | SA-12 review fixes (Opus review): only the loop's own call parks; a plugin's in-tool network request in a detached run is denied (`request_in_tool`). Readers load without the lock (`open_read_only`: app-server reads, attach, follow refresh); the app-server refuses to open a held session. A lock I/O error (no flock on the filesystem) warns and keeps writing. A changed parked target is answered with a not-run decision that never runs the tool. The `SessionSpawn` card has no "always" row. Kept: a never-written session's lock file is deleted on drop while held; only a second opener of the same random path could race. |
 | 2026-11-25 | SA-12 eval scope: the mock checks mechanics (the brief, Dead ends and facts reach the child; it does the next step and offers no `SessionSpawn`). It cannot show that a real model honours the brief (as SA-2). A headless (json or print) parent spawns without an approval, per its gate's default. |
 | 2026-12-17 | Token limit: always warn; grace turn for the summary instead of a mid-turn abort |
+| 2026-12-20 | A background resume is notified as a fresh background run is: the notice opens `label ("…") finished ●` and carries the glance line, keyed by the run's own id, so the report is delivered once (or found already read by AgentOutput). A foreground resume keeps the foreground shape. |
 
 Dispatch dirs are pruned (newest 50, older than 24 h dropped), so they are not kept for the whole session. Recover is view or resume on request, never automatic (TUI rule, 2026-10-09).
 
