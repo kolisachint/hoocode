@@ -9,7 +9,7 @@
 use hoocode_code_tui_widgets::background_notice::{
     parse_background_notice, BackgroundNotice, BackgroundNoticeComponent, NoticeVerdict,
 };
-use hoocode_tui_render::Component;
+use hoocode_tui_render::{Component, FoldHost};
 use hoocode_tui_util::visible_width;
 
 use crate::support::{lock, strip};
@@ -101,6 +101,7 @@ fn parses_a_done_notice() {
             verdict: NoticeVerdict::Finished,
             partial: false,
             summary: SUMMARY.into(),
+            body: String::new(),
             model: None,
             effort: None,
         })
@@ -353,4 +354,162 @@ fn notices_with_the_old_marks_still_parse() {
         assert_eq!(current.verdict, verdict, "{text}");
         assert_eq!(saved, current, "{old}");
     }
+}
+
+/// The Agent tool's real body for a done run with its answer in the text
+/// (`[model: …]` marker, `resume_task_id` line, blank row, the answer).
+fn answered_text(answer: &str) -> String {
+    format!(
+        "› ● explore#1  Scout perf + tab switcher · done · deepseek-v4.1-flash\n{}\
+         explore#1 (\"Scout perf + tab switcher\") finished ● — **Status: complete**.\n\
+         [model: opencode-go/deepseek-v4.1-flash, effort high]\n\
+         resume_task_id: explore#1\n\n{answer}",
+        machine_line("explore#1")
+    )
+}
+
+/// Collapsed by default: the notice is its one head line, nothing more.
+#[test]
+fn a_notice_is_collapsed_by_default() {
+    let _guard = lock();
+    let notice = parse_background_notice(&answered_text("## Summary\n- one")).expect("a notice");
+    let mut component = BackgroundNoticeComponent::with_elapsed(notice, Some("5m20s".into()));
+    assert!(!component.is_expanded());
+    let lines: Vec<String> = component.render(100).iter().map(|l| strip(l)).collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(!lines[0].contains('›'), "{lines:?}");
+    assert!(!lines[0].contains("full result below"), "{lines:?}");
+    assert!(lines[0].contains("explore#1  Scout perf + tab switcher"));
+    assert!(lines[0].contains("5m20s · deepseek-v4.1-flash"));
+}
+
+/// Opened, the answer draws as Markdown: the heading loses its marks, the
+/// list item keeps its bullet and drops its emphasis marks, and the model
+/// line follows.
+#[test]
+fn opened_notice_renders_the_answer_as_markdown() {
+    let lines = render(&answered_text("## Summary\n- **one**\n- two"), true);
+    assert!(lines[0].starts_with("● explore#1  Scout perf"), "{lines:?}");
+    let all = lines.join("\n");
+    assert!(!all.contains("##"), "{all}");
+    assert!(!all.contains("**"), "{all}");
+    assert!(!all.contains("[model"), "{all}");
+    assert!(!all.contains("resume_task_id"), "{all}");
+    assert!(!all.contains("full result below"), "{all}");
+    let summary = lines
+        .iter()
+        .position(|l| l.contains("Summary"))
+        .expect("heading");
+    let one = lines
+        .iter()
+        .position(|l| l.contains("one"))
+        .expect("list item");
+    assert!(summary > 0 && one > summary, "{lines:?}");
+    assert!(lines[one].starts_with("  │ - one"), "{lines:?}");
+    assert!(
+        lines.iter().any(|l| l.starts_with("  │ - two")),
+        "{lines:?}"
+    );
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("  model deepseek-v4.1-flash · effort high"),
+        "{lines:?}"
+    );
+}
+
+/// The body is the answer alone: the head line, the model marker, the pointer
+/// lines and the blank row before the answer are all left out.
+#[test]
+fn body_is_the_answer_without_the_machine_lines() {
+    let notice =
+        parse_background_notice(&answered_text("## Summary\n- one\n\nTail.\n")).expect("a notice");
+    assert_eq!(notice.body, "## Summary\n- one\n\nTail.");
+    assert_eq!(notice.summary, "**Status: complete**");
+    assert_eq!(notice.model.as_deref(), Some("deepseek-v4.1-flash"));
+    assert_eq!(notice.effort.as_deref(), Some("high"));
+}
+
+/// The old headers carry the answer after their one line, with the pointer
+/// line dropped; a body that is only the "already read" note is empty, so
+/// opening the notice falls back to the summary.
+#[test]
+fn body_drops_the_pointer_lines_and_the_already_read_note() {
+    let old = parse_background_notice(&done_text(SUMMARY, "")).expect("an old-style notice");
+    assert_eq!(old.body, "");
+    let read = parse_background_notice(&format!(
+        "› ● explore#1 · done\n{}explore#1 finished ● — Mapped it.\n[model: a/b, effort high]\nresume_task_id: explore#1\n\n(Already read with AgentOutput(\"explore#1\").)",
+        machine_line("explore#1")
+    ))
+    .expect("a notice");
+    assert_eq!(read.body, "");
+    assert_eq!(read.summary, "Mapped it");
+    let lines = render(&format!(
+        "› ● explore#1 · done\n{}explore#1 finished ● — Mapped it.\n[model: a/b, effort high]\nresume_task_id: explore#1\n\n(Already read with AgentOutput(\"explore#1\").)",
+        machine_line("explore#1")
+    ), true);
+    assert_eq!(
+        lines,
+        vec![
+            "● explore#1 · 1m27s · b ▾",
+            "  │ Mapped it",
+            "  model b · effort high",
+        ]
+    );
+}
+
+/// A failed run that carries the model line and no answer: the body is
+/// empty, and opening shows the failure reason, never the machine text.
+#[test]
+fn a_failed_notice_with_a_retried_model_line_has_no_body() {
+    let text = format!(
+        "› ⊗ explore#1 · failed\n{}explore#1 failed ⊗ — provider timed out after 95s.\n\
+         [model: a/b, effort high] [retried on the session's model]\n\
+         resume_task_id: explore#1",
+        machine_line("explore#1")
+    );
+    let notice = parse_background_notice(&text).expect("a failed notice");
+    assert_eq!(notice.verdict, NoticeVerdict::Failed);
+    assert_eq!(notice.summary, "provider timed out after 95s");
+    assert_eq!(notice.body, "");
+    assert_eq!(notice.model.as_deref(), Some("b"));
+    assert_eq!(notice.effort.as_deref(), Some("high"));
+    let lines = render(&text, true);
+    assert_eq!(
+        lines,
+        vec![
+            "⊗ explore#1 · failed · 1m27s · b ▾",
+            "  │ provider timed out after 95s",
+            "  model b · effort high",
+        ]
+    );
+    assert!(!lines.join("").contains("[retried"));
+}
+
+/// The answer is verbatim: a `resume_task_id` line or a `[model: …]` mention
+/// inside it stays in the body, and only the machine block's model is read.
+#[test]
+fn an_answer_keeps_machine_looking_lines_verbatim() {
+    let answer = "## Summary\nresume_task_id: explore#2\nSee [model: x] above.\n- one";
+    let text = answered_text(answer);
+    let notice = parse_background_notice(&text).expect("a notice");
+    assert_eq!(notice.body, answer);
+    assert_eq!(notice.model.as_deref(), Some("deepseek-v4.1-flash"));
+    let lines = render(&text, true);
+    let all = lines.join("\n");
+    assert!(all.contains("resume_task_id: explore#2"), "{all}");
+    assert!(all.contains("[model: x]"), "{all}");
+}
+
+/// The copy text is the label, the description and the whole answer.
+#[test]
+fn copy_text_carries_the_full_answer() {
+    let _guard = lock();
+    let notice = parse_background_notice(&answered_text("## Summary\n- one")).expect("a notice");
+    let component = BackgroundNoticeComponent::with_elapsed(notice, None);
+    let id = component.folds()[0].id.clone();
+    let text = component.fold_text(&id).expect("copy text");
+    assert_eq!(
+        text,
+        "explore#1 Scout perf + tab switcher\n## Summary\n- one"
+    );
 }

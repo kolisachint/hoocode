@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: a finished background run shows once in the transcript (2026-12-20)
+- **A background subagent's result no longer draws twice.** It was a `› ●` header with the raw result text, then the notice row. Now it is the notice alone: one line, collapsed by default (`● explore#1  Scout perf · 5m20s · deepseek-v4.1-flash`). Opened (click, Enter or `ctrl+x o`), it shows the subagent's full answer rendered as Markdown, then its model line. The text the model receives is unchanged.
+
 ### Changed: subscription model lists match Claude, Codex and Gemini CLI (2026-12-18)
 - **Codex (ChatGPT plan):** adds `openai-codex/gpt-6.1-terra`, `gpt-6.2-astra`, `gpt-6.2-sol` and `gpt-6.3-astra`, and removes the 10 models that the Codex CLI and models.dev no longer list (`gpt-5.1`, `gpt-5.1-codex-max`, `gpt-5.1-codex-mini`, `gpt-5.2`, `gpt-5.2-codex`, `gpt-5.3-codex`, `gpt-5.3-codex-spark`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.6`). `gpt-6.1-sol`, `gpt-6.1-terra` and `gpt-6.2-sol` get the 500K context that Codex gives them.
 - **Gemini CLI (Cloud Code Assist):** adds `google-gemini-cli/gemini-3.1-flash-lite` (now GA) and `gemini-3.5-flash-lite`, and removes `gemini-3.1-flash-lite-preview` and `gemini-3.7-flash`, which Gemini CLI no longer offers.

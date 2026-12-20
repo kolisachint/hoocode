@@ -114,7 +114,7 @@ impl Replay {
         if let Some(previous) = self.turn.take() {
             self.settle_turn(previous);
         }
-        self.t.begin_mission(text);
+        self.t.begin_mission(Some(text));
         self.refresh();
         self.turn = Some(Turn {
             started_ms: timestamp,

@@ -101,7 +101,7 @@ The rule: at the prompt a bare printable key always types. Transcript letters ac
 
 | Starts collapsed | Starts expanded |
 |---|---|
-| Tool calls, thinking, compaction and branch summaries, `!` shell blocks, the startup listing | Skill blocks, background-run notices, custom messages |
+| Tool calls, thinking, compaction and branch summaries, `!` shell blocks, the startup listing, background-run notices | Skill blocks, custom messages |
 
 ### Row format
 
@@ -598,6 +598,7 @@ Dialogs and notices are pinned by component goldens in dark, light and monochrom
 | 2026-11-19 | The name of an external tool uses the new token `toolExternal` (new role `external`). Its values are set in P4 for every built-in theme. Built-in names stay bold ink. |
 | 2026-11-19 | A plugin tool's renderer comes from its `render` hint in `plugin.json`. No code dispatches on a plugin or MCP tool name. The `WebFetch` and `WebSearch` rows above name the renderers, not the tools. |
 | 2026-11-19 | P4 built. The start event's `render` key is written only when a plugin tool has a hint, so built-in events keep their shape. In a narrow row the origin label drops before any fact. |
+| 2026-12-20 | A background-run notice is collapsed to one line. Opened, it shows the subagent's answer as Markdown, with no raw header. |
 
 ## Open
 

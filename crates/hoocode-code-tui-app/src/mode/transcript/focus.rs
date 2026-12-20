@@ -429,6 +429,7 @@ mod block_tests {
                     verdict: NoticeVerdict::Finished,
                     partial: false,
                     summary: "Mapped the module".into(),
+                    body: String::new(),
                     model: Some("haiku-5-5".into()),
                     effort: None,
                 },
@@ -488,6 +489,54 @@ mod block_tests {
             .with_header(" Resources".to_string()),
         );
         mode
+    }
+
+    /// The loop's real notice text: the glance header, the machine line, and
+    /// the Agent tool's body with the answer.
+    const NOTICE_TEXT: &str = "› ● explore#1  Scout perf + tab switcher · done · deepseek-v4.1-flash\n  call_01a2|fc_01a2 · resume_task_id: explore#1 · full result below\nexplore#1 (\"Scout perf + tab switcher\") finished ● — **Status: complete**.\n[model: opencode-go/deepseek-v4.1-flash, effort high]\nresume_task_id: explore#1\n\n## Summary\n- one";
+
+    fn user_text(text: &str) -> AgentMessage {
+        AgentMessage::User(hoocode_ai_types::UserMessage {
+            content: vec![Content::text(text)].into(),
+            timestamp: 0,
+        })
+    }
+
+    #[test]
+    fn a_background_notice_opens_its_turn_without_a_mission_header() {
+        let mut mode = test_mode(None);
+        mode.add_message_to_chat(&user_text("run it"), true);
+        mode.add_message_to_chat(&user_text(NOTICE_TEXT), true);
+
+        let rows: Vec<String> = mode
+            .transcript
+            .chat
+            .borrow()
+            .children()
+            .iter()
+            .map(|child| {
+                hoocode_tui_util::strip_vt_control_characters(
+                    &child.borrow_mut().render(100).join("\n"),
+                )
+            })
+            .collect();
+        assert!(
+            rows.iter().any(|row| row.contains("● explore#1")),
+            "{rows:?}"
+        );
+        assert!(
+            !rows
+                .iter()
+                .any(|row| row.contains("› ●") || row.contains("full result below")),
+            "{rows:?}"
+        );
+        // The notice still opens its own turn, as the prompt before it did.
+        let missions = &mode.transcript.missions;
+        assert_eq!(missions.len(), 2);
+        assert_eq!(missions[1].seq, 2);
+        assert!(!missions[1].landed);
+        // The notice is not a prompt the user typed.
+        assert_eq!(mode.editor.borrow().editor.history(), ["run it"]);
     }
 
     /// The blocks of the last layout, in order.

@@ -345,7 +345,7 @@ pub(crate) const REPORT_MAX_ROWS: usize = 400;
 /// width, so a frame that redraws an unchanged block costs a cache lookup,
 /// not a parse. The peek (closed) row never builds it.
 #[derive(Default)]
-struct ReportRows {
+pub(crate) struct ReportRows {
     md: Option<Markdown>,
     /// The body last handed to the parser, so an unchanged body is neither
     /// copied nor compared inside the parser on every frame.
@@ -372,7 +372,7 @@ fn report_rows(objects: &mut HashMap<String, Rc<dyn Any>>) -> Rc<RefCell<ReportR
 }
 
 impl ReportRows {
-    fn render(&mut self, body: &str, width: usize) -> Vec<String> {
+    pub(crate) fn render(&mut self, body: &str, width: usize) -> Vec<String> {
         let md = self.md.get_or_insert_with(|| {
             Markdown::new(
                 "",
