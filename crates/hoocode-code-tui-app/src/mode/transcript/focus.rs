@@ -367,14 +367,23 @@ mod block_tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use hoocode_agent_types::{BranchSummaryMessage, CompactionSummaryMessage, CustomMessage};
+    use hoocode_agent_types::{
+        AgentEvent, BranchSummaryMessage, CompactionSummaryMessage, CustomMessage,
+    };
     use hoocode_ai_types::{AssistantMessage, Content, ThinkingContent, UserContent};
+    use hoocode_code_agent_session::JOB_WAKE_MESSAGE;
+    use hoocode_code_task_store::{
+        task_store, AgentStats, CreateTaskOptions, TaskAgentKind, TaskAgentPatch, TaskAgentState,
+        TaskPatch, TaskSource, TaskStatus, PLAN_IDLE_MESSAGES,
+    };
+    use hoocode_code_tools_optin::todo::{create_todo_write_tool_definition, StoreRef};
     use hoocode_code_tui_widgets::background_notice::{
         BackgroundNotice, BackgroundNoticeComponent, NoticeVerdict,
     };
     use hoocode_code_tui_widgets::custom_message::{
         BranchSummaryMessageComponent, CompactionSummaryMessageComponent, CustomMessageComponent,
     };
+    use hoocode_code_tui_widgets::injected_row::InjectedRowComponent;
     use hoocode_code_tui_widgets::tool_chain::{ChainState, ToolChainComponent};
     use hoocode_code_tui_widgets::tool_execution::{ToolExecutionComponent, ToolExecutionOptions};
     use hoocode_code_tui_widgets::tool_signal::ToolResult;
@@ -382,6 +391,7 @@ mod block_tests {
     use hoocode_code_tui_widgets::{AssistantMessageComponent, ThinkingDisplay};
     use hoocode_tui_render::{Component, ComponentHandle};
 
+    use super::super::super::chrome::is_turn_row;
     use super::super::super::test_support::test_mode;
     use super::*;
     use crate::expandable_text::ExpandableText;
@@ -432,6 +442,7 @@ mod block_tests {
                     body: String::new(),
                     model: Some("haiku-5-5".into()),
                     effort: None,
+                    already_read: false,
                 },
                 Some("1m27s".into()),
             ),
@@ -537,6 +548,593 @@ mod block_tests {
         assert!(!missions[1].landed);
         // The notice is not a prompt the user typed.
         assert_eq!(mode.editor.borrow().editor.history(), ["run it"]);
+    }
+
+    /// The notice the loop writes when AgentOutput collected the answer first:
+    /// only the bare note, the AgentOutput row above holds the answer.
+    const ALREADY_READ_TEXT: &str = "› ● explore#1  Scout perf + tab switcher · done · deepseek-v4.1-flash\n  call_01a2|fc_01a2 · resume_task_id: explore#1 · full result below\nexplore#1 (\"Scout perf + tab switcher\") finished ● — **Status: complete**.\n[model: opencode-go/deepseek-v4.1-flash, effort high]\nresume_task_id: explore#1\n\n(Already read with AgentOutput(\"explore#1\").)";
+
+    #[test]
+    fn an_already_read_notice_opens_its_turn_and_draws_nothing() {
+        let mut mode = test_mode(None);
+        mode.add_message_to_chat(&user_text("run it"), true);
+        let before = mode.transcript.chat.borrow().children().len();
+        mode.add_message_to_chat(&user_text(ALREADY_READ_TEXT), true);
+        // No row and no spacer: the chat is as it was.
+        assert_eq!(mode.transcript.chat.borrow().children().len(), before);
+        assert!(mode.transcript.background_notices.is_empty());
+        // The turn still opens, so landing and the outline keep working.
+        let missions = &mode.transcript.missions;
+        assert_eq!(missions.len(), 2);
+        assert_eq!(missions[1].seq, 2);
+        assert!(!missions[1].landed);
+        assert_eq!(mode.editor.borrow().editor.history(), ["run it"]);
+    }
+
+    #[test]
+    fn a_notice_with_an_answer_still_adds_its_row() {
+        let mut mode = test_mode(None);
+        mode.add_message_to_chat(&user_text("run it"), true);
+        let before = mode.transcript.chat.borrow().children().len();
+        mode.add_message_to_chat(&user_text(NOTICE_TEXT), true);
+        // The turn's spacer, then the row.
+        assert_eq!(mode.transcript.chat.borrow().children().len(), before + 2);
+        assert_eq!(mode.transcript.background_notices.len(), 1);
+    }
+
+    /// The chat's children, each rendered and stripped of its control codes.
+    fn chat_rows(mode: &mut Mode) -> Vec<String> {
+        mode.transcript
+            .chat
+            .borrow()
+            .children()
+            .iter()
+            .flat_map(|child| child.borrow_mut().render(100))
+            .map(|row| hoocode_tui_util::strip_vt_control_characters(&row))
+            .collect()
+    }
+
+    /// A tool call in the transcript: it opens a chain in the current turn.
+    fn attach_read(mode: &mut Mode, id: &str) {
+        let block = mode.new_tool_block(
+            "Read",
+            id,
+            serde_json::json!({"file_path": "/work/a.rs"}),
+            None,
+            None,
+        );
+        mode.attach_tool_block(block);
+    }
+
+    /// A mode with one turn running: its mission is open and a tool call has
+    /// opened a chain. `prompt_pending` is the running state the mode reads
+    /// (`turn_running`), set here instead of driving a faux model.
+    fn mode_with_running_turn() -> Mode {
+        let mut mode = test_mode(None);
+        mode.add_message_to_chat(&user_text("run it"), true);
+        attach_read(&mut mode, "call_1");
+        mode.prompt_pending = true;
+        mode
+    }
+
+    #[test]
+    fn a_notice_mid_run_folds_into_the_running_turn() {
+        let mut mode = mode_with_running_turn();
+        assert_eq!(mode.transcript.missions.len(), 1);
+        assert_eq!(mode.transcript.unlanded_current(), Some(1));
+        mode.add_message_to_chat(&user_text(NOTICE_TEXT), true);
+        assert_eq!(mode.transcript.missions.len(), 1, "no new mission");
+        assert!(
+            !mode.transcript.missions[0].landed,
+            "the running turn is not landed"
+        );
+        assert_eq!(mode.transcript.background_notices.len(), 1);
+        assert!(
+            chat_rows(&mut mode)
+                .iter()
+                .any(|row| row.contains("● explore#1")),
+            "the notice row is in the chat"
+        );
+        // A following tool block lands in the same mission, in a new chain.
+        attach_read(&mut mode, "call_2");
+        assert_eq!(mode.transcript.current_mission(), Some(1));
+        assert_eq!(mode.transcript.missions.len(), 1);
+        assert_eq!(mode.transcript.chains.len(), 2);
+    }
+
+    #[test]
+    fn an_already_read_notice_mid_run_changes_nothing() {
+        let mut mode = mode_with_running_turn();
+        let children = mode.transcript.chat.borrow().children().len();
+        mode.add_message_to_chat(&user_text(ALREADY_READ_TEXT), true);
+        assert_eq!(mode.transcript.chat.borrow().children().len(), children);
+        assert_eq!(mode.transcript.missions.len(), 1);
+        assert!(mode.transcript.background_notices.is_empty());
+        assert!(!mode.transcript.missions[0].landed);
+    }
+
+    #[test]
+    fn an_idle_notice_opens_a_new_turn() {
+        // The same rows, with no turn running: the notice opens its own turn,
+        // as the loop's new run does.
+        let mut mode = test_mode(None);
+        mode.add_message_to_chat(&user_text("run it"), true);
+        attach_read(&mut mode, "call_1");
+        mode.add_message_to_chat(&user_text(NOTICE_TEXT), true);
+        assert_eq!(mode.transcript.missions.len(), 2);
+        assert!(mode.transcript.missions[0].landed, "the last turn ended");
+    }
+
+    #[test]
+    fn two_notices_back_to_back_mid_run_both_fold_in() {
+        let mut mode = mode_with_running_turn();
+        mode.add_message_to_chat(&user_text(NOTICE_TEXT), true);
+        mode.add_message_to_chat(&user_text(NOTICE_TEXT), true);
+        assert_eq!(mode.transcript.missions.len(), 1);
+        assert_eq!(mode.transcript.background_notices.len(), 2);
+    }
+
+    /// A saved notice is replayed, never live: rebuilt while a turn runs (a
+    /// thinking toggle, a compaction end), it opens its own turn as it does
+    /// idle, and an already-read one a silent turn. The same missions as idle.
+    #[test]
+    fn a_saved_notice_replays_as_it_does_idle_even_mid_run() {
+        let saved = [
+            user_text("run it"),
+            user_text(NOTICE_TEXT),
+            user_text(ALREADY_READ_TEXT),
+        ];
+        let mut idle = test_mode(None);
+        idle.render_session_context(&saved, false);
+        let mut running = test_mode(None);
+        running.prompt_pending = true;
+        running.render_session_context(&saved, false);
+
+        assert_eq!(idle.transcript.missions.len(), 3);
+        assert_eq!(running.transcript.missions.len(), 3);
+        assert_eq!(running.transcript.missions[1].seq, 2);
+        assert_eq!(
+            running.transcript.background_notices.len(),
+            idle.transcript.background_notices.len()
+        );
+        assert_eq!(running.transcript.background_notices.len(), 1);
+        assert!(!running.replaying, "the replay ends with the flag reset");
+        let rows = chat_rows(&mut running);
+        assert!(rows.iter().any(|row| row.contains("● explore#1")));
+        assert!(!rows.iter().any(|row| row.contains("› ●")));
+    }
+
+    /// An assistant message that calls `call_1`, as the model sends it.
+    fn assistant_calls_a_tool() -> AgentMessage {
+        AgentMessage::Assistant(hoocode_ai_types::AssistantMessage {
+            content: vec![Content::ToolCall(hoocode_ai_types::ToolCallContent {
+                id: "call_1".into(),
+                name: "Read".into(),
+                arguments: serde_json::json!({"file_path": "/work/a.rs"}),
+                thought_signature: None,
+            })],
+            stop_reason: StopReason::ToolUse,
+            ..Default::default()
+        })
+    }
+
+    /// The loop's notice as the agent loop sends it: two text blocks, the
+    /// glance row and the body (the real shape of a background notice).
+    fn notice_message() -> AgentMessage {
+        AgentMessage::User(hoocode_ai_types::UserMessage {
+            content: vec![
+                Content::text(
+                    "› ● explore#1  scan · done · haiku-5-5\n  call_1 · resume_task_id: explore#1 · full result below\n",
+                ),
+                Content::text(
+                    "explore#1 (\"scan\") finished ● — Mapped it.\n[model: anthropic/claude-haiku-5-5, effort high]\nresume_task_id: explore#1\n\n## Summary\n- one",
+                ),
+            ]
+            .into(),
+            timestamp: 0,
+        })
+    }
+
+    /// One agent event as the UI loop hands it on: the session's `AgentStart`
+    /// sets the turn's cost anchor (`mode/mod.rs`), then the event is handled.
+    fn live_event(mode: &mut Mode, event: AgentEvent) {
+        if matches!(event, AgentEvent::AgentStart) && mode.turn_cost_anchor.is_none() {
+            let totals = hoocode_code_agent_session::stats::sum_assistant_usage(
+                mode.session.session_manager().entries(),
+            );
+            mode.turn_cost_anchor = Some((totals, Instant::now()));
+        }
+        mode.handle_session_event(AgentSessionEvent::Agent(event));
+    }
+
+    /// The live path end to end: the prompt starts, the run calls a tool, a
+    /// notice arrives between two model calls, the run answers and ends. The
+    /// notice folds into the one turn, which lands once, at the end.
+    #[test]
+    fn a_notice_between_model_calls_of_a_real_run_folds_into_its_turn() {
+        // MessageStart resets the process task store, which the detached tests read.
+        let _guard = crate::mode::detached_tests::lock();
+        let mut mode = test_mode(None);
+        mode.start_prompt("run it".into(), Vec::new(), true);
+        assert!(mode.prompt_pending);
+
+        let prompt = user_text("run it");
+        let call = assistant_calls_a_tool();
+        let answer = AgentMessage::Assistant(hoocode_ai_types::AssistantMessage {
+            content: vec![Content::text("Done.")],
+            stop_reason: StopReason::Stop,
+            ..Default::default()
+        });
+        live_event(&mut mode, AgentEvent::AgentStart);
+        live_event(
+            &mut mode,
+            AgentEvent::MessageStart {
+                message: prompt.clone(),
+            },
+        );
+        live_event(&mut mode, AgentEvent::MessageEnd { message: prompt });
+        live_event(
+            &mut mode,
+            AgentEvent::MessageStart {
+                message: call.clone(),
+            },
+        );
+        live_event(&mut mode, AgentEvent::MessageEnd { message: call });
+        live_event(
+            &mut mode,
+            AgentEvent::ToolExecutionStart {
+                tool_call_id: "call_1".into(),
+                tool_name: "Read".into(),
+                args: serde_json::json!({"file_path": "/work/a.rs"}),
+                origin: None,
+                render: None,
+            },
+        );
+        live_event(
+            &mut mode,
+            AgentEvent::ToolExecutionEnd {
+                tool_call_id: "call_1".into(),
+                tool_name: "Read".into(),
+                result: hoocode_agent_types::AgentToolResult {
+                    content: vec![Content::text("fn main() {}")],
+                    details: serde_json::Value::Null,
+                    terminate: false,
+                },
+                is_error: false,
+            },
+        );
+        live_event(
+            &mut mode,
+            AgentEvent::MessageStart {
+                message: notice_message(),
+            },
+        );
+        live_event(
+            &mut mode,
+            AgentEvent::MessageEnd {
+                message: notice_message(),
+            },
+        );
+        assert_eq!(
+            mode.transcript.missions.len(),
+            1,
+            "no new turn for the notice"
+        );
+        assert!(
+            !mode.transcript.missions[0].landed,
+            "the turn is still running"
+        );
+        assert_eq!(mode.transcript.background_notices.len(), 1);
+
+        live_event(
+            &mut mode,
+            AgentEvent::MessageStart {
+                message: answer.clone(),
+            },
+        );
+        live_event(&mut mode, AgentEvent::MessageEnd { message: answer });
+        live_event(&mut mode, AgentEvent::AgentEnd { messages: vec![] });
+        // The test agent has no model, so the spawned prompt reports its own
+        // failure at once. The run's outcome is the messages above, so the
+        // turn ends here with the clean stop they reached.
+        let prompt_done = std::iter::from_fn(|| mode.rx.recv_timeout(Duration::from_secs(10)).ok())
+            .find(|event| matches!(event, AppEvent::PromptDone(_)));
+        assert!(
+            prompt_done.is_some(),
+            "the spawned prompt reports PromptDone"
+        );
+        mode.on_prompt_done(Ok(()), &mut Vec::new());
+
+        assert_eq!(mode.transcript.missions.len(), 1);
+        assert!(mode.transcript.missions[0].landed, "landed at the end");
+        assert_eq!(mode.transcript.missions[0].start, 0);
+        let rows = chat_rows(&mut mode);
+        let header = rows.iter().position(|row| row.contains("› run it"));
+        let notice = rows.iter().position(|row| row.contains("● explore#1"));
+        assert!(header.is_some() && notice.is_some(), "{rows:?}");
+        assert!(header < notice, "the notice sits below the turn's header");
+        assert_eq!(
+            rows.iter().filter(|row| row.contains("› run it")).count(),
+            1,
+            "{rows:?}"
+        );
+    }
+
+    /// The task store is process-wide: each plan test starts from an empty one
+    /// and holds the lock the other store-reading tests take.
+    fn fresh_store() -> std::sync::MutexGuard<'static, ()> {
+        let guard = crate::mode::detached_tests::lock();
+        task_store().clear();
+        guard
+    }
+
+    /// TodoWrite publishes the plan to the process store, as the tool does.
+    fn write_plan(items: &[(&str, &str)]) {
+        let tool = create_todo_write_tool_definition(StoreRef::Global);
+        let todos: Vec<serde_json::Value> = items
+            .iter()
+            .map(|(content, status)| serde_json::json!({ "content": content, "status": status }))
+            .collect();
+        (tool.execute)(
+            "plan".into(),
+            serde_json::json!({ "todos": todos }),
+            None,
+            None,
+            None,
+        )
+        .expect("TodoWrite succeeds");
+    }
+
+    fn plan_titles() -> Vec<String> {
+        task_store()
+            .list()
+            .into_iter()
+            .filter(|t| t.is_plan_item())
+            .map(|t| t.title)
+            .collect()
+    }
+
+    const OPEN_PLAN: [(&str, &str); 3] = [
+        ("Read the spec", "completed"),
+        ("Write the parser", "in_progress"),
+        ("Ship it", "pending"),
+    ];
+    const OPEN_TITLES: [&str; 3] = ["Read the spec", "Write the parser", "Ship it"];
+
+    /// A message as the loop delivers it: it begins and ends like any user message.
+    fn deliver(mode: &mut Mode, message: AgentMessage) {
+        live_event(
+            mode,
+            AgentEvent::MessageStart {
+                message: message.clone(),
+            },
+        );
+        live_event(mode, AgentEvent::MessageEnd { message });
+    }
+
+    /// Three subagent notices with no TodoWrite between them: the open plan is
+    /// still whole. The notices are not new turns the person started.
+    #[test]
+    fn notices_between_plan_writes_keep_an_open_plan() {
+        let _guard = fresh_store();
+        let mut mode = test_mode(None);
+        write_plan(&OPEN_PLAN);
+        for _ in 0..PLAN_IDLE_MESSAGES {
+            deliver(&mut mode, notice_message());
+        }
+        assert_eq!(plan_titles(), OPEN_TITLES);
+    }
+
+    /// A finished plan goes at the next typed prompt; a notice before it keeps it.
+    #[test]
+    fn a_notice_after_a_finished_plan_keeps_it_until_a_typed_prompt() {
+        let _guard = fresh_store();
+        let mut mode = test_mode(None);
+        write_plan(&[("Read the spec", "completed"), ("Ship it", "completed")]);
+        deliver(&mut mode, notice_message());
+        assert_eq!(plan_titles(), ["Read the spec", "Ship it"]);
+        deliver(&mut mode, user_text("thanks, what next?"));
+        assert!(plan_titles().is_empty());
+    }
+
+    /// The shell wake, a fallback result and an unexpected failure are injected
+    /// too: none of them resets the open plan.
+    #[test]
+    fn the_shell_wake_and_other_injected_results_keep_the_plan() {
+        let _guard = fresh_store();
+        let mut mode = test_mode(None);
+        write_plan(&OPEN_PLAN);
+        deliver(&mut mode, user_text(JOB_WAKE_MESSAGE));
+        deliver(
+            &mut mode,
+            user_text("Background tool \"Agent\" (id x) finished:bg-result: done"),
+        );
+        deliver(
+            &mut mode,
+            user_text("A background tool failed unexpectedly: task panicked"),
+        );
+        assert_eq!(plan_titles(), OPEN_TITLES);
+    }
+
+    /// Typed prompts still reset and count toward `PLAN_IDLE_MESSAGES`; the
+    /// notices between them do not.
+    #[test]
+    fn typed_prompts_still_reset_and_count_toward_the_idle_limit() {
+        let _guard = fresh_store();
+        let mut mode = test_mode(None);
+        write_plan(&OPEN_PLAN);
+        deliver(&mut mode, user_text("first question"));
+        deliver(&mut mode, user_text("second question"));
+        for _ in 0..4 {
+            deliver(&mut mode, notice_message());
+        }
+        assert_eq!(plan_titles(), OPEN_TITLES);
+        deliver(&mut mode, user_text("third question"));
+        assert!(plan_titles().is_empty());
+    }
+
+    /// A finished subagent's Agents row and its run survive a notice.
+    #[test]
+    fn a_finished_subagent_row_survives_a_notice() {
+        let _guard = fresh_store();
+        let mut mode = test_mode(None);
+        write_plan(&[("Audit the db layer", "in_progress")]);
+        let stats = AgentStats {
+            input: 1200.0,
+            output: 300.0,
+            cost: 0.01,
+        };
+        task_store().upsert_agent(
+            "explore#1",
+            "explore",
+            TaskAgentKind::Subagent,
+            TaskAgentPatch {
+                state: Some(TaskAgentState::Done),
+                stats: Some(stats),
+                ..Default::default()
+            },
+        );
+        let run = task_store().create(
+            "Scout perf",
+            CreateTaskOptions {
+                source: Some(TaskSource::Subagent),
+                agent: Some("explore#1".into()),
+                ..Default::default()
+            },
+        );
+        task_store().update(
+            run.id,
+            TaskPatch {
+                status: Some(TaskStatus::Done),
+                ..Default::default()
+            },
+        );
+        deliver(&mut mode, notice_message());
+        let agents = task_store().agents();
+        assert!(
+            agents
+                .iter()
+                .any(|a| a.id == "explore#1" && a.stats == Some(stats)),
+            "{agents:?}"
+        );
+        assert!(task_store().list().iter().any(|t| t.id == run.id));
+    }
+
+    /// The wake prompt is not the user's: one dim row, no `›` header, and a
+    /// turn opens for the run it starts.
+    #[test]
+    fn the_job_wake_draws_one_row_and_opens_a_turn() {
+        let mut mode = test_mode(None);
+        mode.add_message_to_chat(&user_text("run it"), true);
+        mode.add_message_to_chat(&user_text(JOB_WAKE_MESSAGE), true);
+        let rows = chat_rows(&mut mode);
+        let wake: Vec<&String> = rows
+            .iter()
+            .filter(|row| row.contains("shell jobs finished"))
+            .collect();
+        assert_eq!(wake, [" ● shell jobs finished"]);
+        assert!(!rows.iter().any(|row| row.contains("[Notice from hoocode")));
+        assert_eq!(mode.transcript.missions.len(), 2);
+        assert_eq!(mode.editor.borrow().editor.history(), ["run it"]);
+        let wake_component = mode
+            .transcript
+            .chat
+            .borrow()
+            .children()
+            .iter()
+            .find(|child| {
+                child
+                    .borrow()
+                    .as_any()
+                    .is_some_and(|any| any.is::<InjectedRowComponent>())
+            })
+            .cloned()
+            .expect("the wake row");
+        assert!(is_turn_row(&wake_component));
+    }
+
+    #[test]
+    fn any_other_user_text_still_draws_its_header() {
+        let mut mode = test_mode(None);
+        mode.add_message_to_chat(&user_text("hello there"), true);
+        let rows = chat_rows(&mut mode);
+        assert!(
+            rows.iter().any(|row| row.contains("› hello there")),
+            "{rows:?}"
+        );
+    }
+
+    /// The injected messages that draw one row, each with the row it draws:
+    /// the shell wake, a background tool's result whose body does not parse
+    /// (finished and failed), and an unexpected failure.
+    fn injected_messages() -> [(String, &'static str); 4] {
+        [
+            (JOB_WAKE_MESSAGE.to_string(), " ● shell jobs finished"),
+            (
+                "Background tool \"Agent\" (id x) finished:bg-result: done".to_string(),
+                " ● Agent finished",
+            ),
+            (
+                "Background tool \"Agent\" (id x|fc_1) failed:boom".to_string(),
+                " ⊗ Agent failed",
+            ),
+            (
+                "A background tool failed unexpectedly: task panicked\nat frame 2".to_string(),
+                " ⊗ background tool failed: task panicked",
+            ),
+        ]
+    }
+
+    /// Each injected message draws one dim row: no `›` prompt, no raw header,
+    /// not in the prompt history. Idle, it opens a headerless turn.
+    #[test]
+    fn an_injected_message_draws_one_row_and_no_prompt() {
+        for (text, row) in injected_messages() {
+            let mut mode = test_mode(None);
+            mode.add_message_to_chat(&user_text(&text), true);
+            let rows = chat_rows(&mut mode);
+            let body: Vec<String> = rows
+                .iter()
+                .filter(|r| !r.trim().is_empty())
+                .cloned()
+                .collect();
+            assert_eq!(body, [row.to_string()], "{text}");
+            assert!(!rows.iter().any(|r| r.contains('›')), "{rows:?}");
+            assert!(
+                !rows.iter().any(|r| r.contains("(id ")
+                    || r.contains("unexpectedly")
+                    || r.contains("frame 2")),
+                "{rows:?}"
+            );
+            assert!(mode.editor.borrow().editor.history().is_empty());
+            assert_eq!(mode.transcript.missions.len(), 1);
+        }
+    }
+
+    /// Mid-run, the row folds into the running turn: no mission begins, the
+    /// prompts above are unchanged, and the prompt history keeps only what the
+    /// person typed.
+    #[test]
+    fn an_injected_message_folds_into_a_running_turn() {
+        for (text, row) in injected_messages() {
+            let mut mode = mode_with_running_turn();
+            let prompts_before: Vec<String> = chat_rows(&mut mode)
+                .into_iter()
+                .filter(|r| r.contains('›'))
+                .collect();
+            mode.add_message_to_chat(&user_text(&text), true);
+            assert_eq!(mode.transcript.missions.len(), 1, "no new mission");
+            assert!(!mode.transcript.missions[0].landed, "{text}");
+            let rows = chat_rows(&mut mode);
+            let prompts: Vec<String> = rows.iter().filter(|r| r.contains('›')).cloned().collect();
+            assert_eq!(prompts, prompts_before, "{text}");
+            assert_eq!(
+                rows.iter().filter(|r| r.contains(row)).count(),
+                1,
+                "{rows:?}"
+            );
+            assert_eq!(mode.editor.borrow().editor.history(), ["run it"]);
+        }
     }
 
     /// The blocks of the last layout, in order.

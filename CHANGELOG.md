@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: injected results draw one dim row (2026-12-20)
+- **A background tool's result or failure is no longer a typed prompt.** Its result with no run handle drew as a `›` prompt with the raw header. Now it is one dim row, ` ● <tool> finished`, and a failure is ` ⊗ <tool> failed`, or ` ⊗ background tool failed: <reason>` for an unexpected one. It stays out of the prompt history, and mid-run it folds into the running turn, as a notice does.
+- **A background resume that fails is answered like a fresh one.** Its failure is a notification with the run's own id, not an error result.
+
+### Fixed: the plan stays when a background result arrives (2026-12-20)
+- **A background result no longer clears the task plan.** Each message the agent loop injects (a background subagent's notice, a finished shell job's wake, a background tool's failure) counted as a new turn. Three of them with no TodoWrite in between dropped an open plan, and an all-done plan went at once. Only a message the person types starts a new turn now. A typed prompt still resets the plan, and an open plan still goes after three typed messages with no TodoWrite. A finished subagent's row in the Agents tab stays through a notice too.
+
+### Fixed: a background resume reports like a fresh background run (2026-12-20)
+- **A background resume's notice has the fresh run's shape.** It opens with the run's handle, `explore#2 ("…") finished ● — …`, so the notice gets its glance header, and the report is handed over with it. Before, the notice had the foreground shape, and an `AgentOutput` after it sent the whole report a second time. A foreground resume is unchanged.
+
+### Fixed: background notices fold into the running turn (2026-12-20)
+- **A notice that arrives mid-run no longer splits the turn.** A background subagent's result arriving while the agent runs used to land the turn early, splitting its time and cost. It now folds into the running turn: no new turn begins, the open tool chain closes first so later calls open a new one below the notice, and the outline and flight counts stay right. An already-read notice mid-run draws nothing. A live notice always arrives inside a run, so it folds in. A replayed notice (a rebuilt transcript) opens its own headerless turn.
+- **A finished shell job's wake is one dim line.** The wake prompt started a run but drew as a raw user prompt with a `›` header. It now opens a headerless turn with one dim row, ` ● shell jobs finished`, aligned like a background notice. It stays out of the prompt history.
+
+### Fixed: a background run's notice no longer repeats its answer (2026-12-20)
+- **A notice whose answer AgentOutput already showed draws nothing.** The AgentOutput row above holds the result, so the notice was a duplicate. Its turn still opens, so the outline and the turn's landing are unchanged. A notice with an answer, and a failed or cancelled one, draw as before.
+- **The notice lines up with the tool rows.** Its `●` sits one column in, under the tool rows' mark, and its opened rows (the Markdown answer and the model line) start at column 4, the column a tool body uses.
+
 ### Fixed: a finished background run shows once in the transcript (2026-12-20)
 - **A background subagent's result no longer draws twice.** It was a `› ●` header with the raw result text, then the notice row. Now it is the notice alone: one line, collapsed by default (`● explore#1  Scout perf · 5m20s · deepseek-v4.1-flash`). Opened (click, Enter or `ctrl+x o`), it shows the subagent's full answer rendered as Markdown, then its model line. The text the model receives is unchanged.
 

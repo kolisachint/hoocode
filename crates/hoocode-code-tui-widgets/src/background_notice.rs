@@ -3,12 +3,12 @@
 //! The text the model receives is unchanged. Only its drawing changes:
 //!
 //! ```text
-//! ● explore#4  Audit the db layer · 1m27s · haiku-5-5 ▸      collapsed
+//!  ● explore#4  Audit the db layer · 1m27s · haiku-5-5 ▸      collapsed
 //!
-//! ● explore#4  Audit the db layer · 1m27s · haiku-5-5 ▾      opened
-//!   │ Summary                 the answer, as Markdown
-//!   │ - Mapped the module and its three callers
-//!   model haiku-5-5 · effort high
+//!  ● explore#4  Audit the db layer · 1m27s · haiku-5-5 ▾      opened
+//!     │ Summary                 the answer, as Markdown
+//!     │ - Mapped the module and its three callers
+//!     model haiku-5-5 · effort high
 //! ```
 //!
 //! The head names the run's target (its description) with the elapsed
@@ -18,7 +18,12 @@
 //! panel owns live counts). Narrow rows shorten the target at a word;
 //! the facts never drop. Opened, the notice shows the subagent's full
 //! answer as Markdown (its summary line when the answer is not in the
-//! text); the notice is collapsed by default.
+//! text); the notice is collapsed by default. The head sits one column in,
+//! under a tool row's mark, and the opened body at the tool body's column 4.
+//!
+//! A notice whose answer is the bare "Already read with AgentOutput" note
+//! draws nothing: the AgentOutput row above it already holds the answer
+//! (`already_read`, and the transcript adds no row for it).
 //!
 //! Text that does not parse is not a notice: `parse_background_notice`
 //! returns `None` and the caller keeps the plain rendering.
@@ -31,7 +36,11 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 
 use crate::fold::{decorate_header, FoldState, ELLIPSIS, INDICATOR_CELLS};
+use crate::tool_row;
 use crate::tools::subagent::{elapsed_text, label_color, peek_gutter, strip_markdown, ReportRows};
+
+/// The head's indent: one column, under a tool row's mark.
+const HEAD_INDENT: &str = " ";
 
 /// How a background subagent ended, as its notice words it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +77,9 @@ pub struct BackgroundNotice {
     pub model: Option<String>,
     /// The reasoning effort, e.g. `high`.
     pub effort: Option<String>,
+    /// The answer was already collected with AgentOutput: the text carries
+    /// only the bare "Already read" note. Such a notice draws nothing.
+    pub already_read: bool,
 }
 
 /// The header and the body after it. New headers are the loop's two-line
@@ -159,7 +171,9 @@ pub fn parse_background_notice(text: &str) -> Option<BackgroundNotice> {
     // The answer is verbatim, so a `resume_task_id` or `[model: …]` line
     // inside it survives. Only the bare "Already read" note is no answer.
     let answer = answer.trim();
-    let body = if answer.starts_with("(Already read with AgentOutput(") && !answer.contains('\n') {
+    let already_read =
+        answer.starts_with("(Already read with AgentOutput(") && !answer.contains('\n');
+    let body = if already_read {
         String::new()
     } else {
         answer.to_string()
@@ -175,6 +189,7 @@ pub fn parse_background_notice(text: &str) -> Option<BackgroundNotice> {
         body,
         model,
         effort,
+        already_read,
     })
 }
 
@@ -317,14 +332,13 @@ impl Component for BackgroundNoticeComponent {
     fn render(&mut self, width: u16) -> Vec<String> {
         let width = width as usize;
         let t = theme();
-        // A head that can open leaves its indicator two cells.
+        // The head is indented one column; a head that can open leaves its
+        // indicator two cells.
         let can_open = self.can_open();
-        let head_room = if can_open {
-            width.saturating_sub(INDICATOR_CELLS)
-        } else {
-            width
-        };
-        let mut lines = vec![self.head_line(head_room)];
+        let head_room = width.saturating_sub(
+            visible_width(HEAD_INDENT) + if can_open { INDICATOR_CELLS } else { 0 },
+        );
+        let mut lines = vec![format!("{HEAD_INDENT}{}", self.head_line(head_room))];
         if self.expanded {
             let gutter = peek_gutter();
             let inner = width.saturating_sub(visible_width(&gutter)).max(1);
@@ -344,7 +358,8 @@ impl Component for BackgroundNoticeComponent {
                 if let Some(effort) = &self.notice.effort {
                     line.push_str(&format!(" · effort {effort}"));
                 }
-                lines.push(format!("  {}", t.fg("dim", &line)));
+                let indent = " ".repeat(tool_row::BODY_INDENT);
+                lines.push(format!("{indent}{}", t.fg("dim", &line)));
             }
         }
         let mut lines: Vec<String> = lines

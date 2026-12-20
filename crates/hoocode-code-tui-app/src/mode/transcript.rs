@@ -20,13 +20,14 @@ use hoocode_code_tool_api::{truncate_tail, TruncationOptions, TruncationResult};
 use hoocode_code_tui_keybindings::key_text;
 use hoocode_code_tui_theme::{get_markdown_theme, theme};
 use hoocode_code_tui_widgets::background_notice::{
-    parse_background_notice, BackgroundNoticeComponent,
+    parse_background_notice, BackgroundNotice, BackgroundNoticeComponent,
 };
 use hoocode_code_tui_widgets::bash_execution::BashExecutionComponent;
 use hoocode_code_tui_widgets::custom_message::{
     BranchSummaryMessageComponent, CompactionSummaryMessageComponent, CustomMessageComponent,
 };
 use hoocode_code_tui_widgets::dynamic_border::DynamicBorder;
+use hoocode_code_tui_widgets::injected_row::InjectedRowComponent;
 use hoocode_code_tui_widgets::outline::{FlightItem, FlightMark, FlightStats};
 use hoocode_code_tui_widgets::skill_block::SkillBlockComponent;
 use hoocode_code_tui_widgets::tool_chain::ChainState;
@@ -45,6 +46,7 @@ use crate::expandable_text::ExpandableText;
 use crate::notification_panel::NotificationKind;
 use crate::resource_display::show_loaded_resources_with_details;
 
+use super::injected::{injected_row, user_text};
 use super::*;
 
 /// The chat transcript: the chat `Container` and the components that track it. Reset
@@ -555,20 +557,8 @@ impl Transcript {
     /// header, for a turn whose own row is the user's message (a background
     /// notice).
     pub(super) fn begin_mission(&mut self, prompt: Option<&str>) {
-        let seq = self.missions.len() + 1;
-        let flight = Rc::new(RefCell::new(FlightStats {
-            mark: FlightMark::InFlight,
-            ..Default::default()
-        }));
         let header = prompt.map(|prompt| handle(MissionHeader::new(prompt)));
-        self.missions.push(MissionRange {
-            seq,
-            start: self.chains.len(),
-            landed: false,
-            flight,
-            landing: None,
-            answer_key: Cell::new(None),
-        });
+        self.push_mission();
         if !self.chat.borrow().children().is_empty() {
             self.chat
                 .borrow_mut()
@@ -577,6 +567,30 @@ impl Transcript {
         if let Some(header) = header {
             self.chat.borrow_mut().add_child(as_component(&header));
         }
+    }
+
+    /// Begins a mission that draws nothing: no spacer and no header. An
+    /// already-read background notice has its answer in the row above it, so
+    /// its turn opens without a row of its own.
+    pub(super) fn begin_silent_mission(&mut self) {
+        self.push_mission();
+    }
+
+    /// Records a new mission's range and flight data; the chat is untouched.
+    fn push_mission(&mut self) {
+        let seq = self.missions.len() + 1;
+        let flight = Rc::new(RefCell::new(FlightStats {
+            mark: FlightMark::InFlight,
+            ..Default::default()
+        }));
+        self.missions.push(MissionRange {
+            seq,
+            start: self.chains.len(),
+            landed: false,
+            flight,
+            landing: None,
+            answer_key: Cell::new(None),
+        });
     }
 
     /// Ends the turn: its flight data takes the time, cost and outcome, and
@@ -796,10 +810,66 @@ impl Mode {
     /// turn with no header). A queued follow-up opens its own turn while the
     /// previous one still runs; see `land_previous_mission`.
     fn add_mission_header(&mut self, text: Option<&str>) {
+        self.open_mission(|transcript| transcript.begin_mission(text));
+    }
+
+    /// Whether the agent loop is running a turn now: the session is streaming
+    /// or retrying, or a prompt was spawned and its turn has not begun.
+    /// `unlanded_current` is not this: a mission has no steps yet when its turn
+    /// starts (so it reads none), and after `PromptDone` it is landed. Replay
+    /// is never running: while `render_session_context` rebuilds the saved
+    /// history (`replaying`), this reads false, even mid-run, so a saved notice
+    /// never folds into the live turn.
+    fn turn_running(&self) -> bool {
+        !self.replaying
+            && (self.session.is_streaming() || self.session.is_retrying() || self.prompt_pending)
+    }
+
+    /// Adds a notice that arrived while a turn runs: it folds into that turn,
+    /// so no mission begins or lands and the turn keeps its time and cost. The
+    /// open chain closes first (as it does when an assistant message speaks),
+    /// so the calls after the notice open a new chain below it, not above.
+    fn fold_notice_into_turn(&mut self, notice: BackgroundNotice) {
+        let component = handle(BackgroundNoticeComponent::new(notice));
+        self.transcript.background_notices.push(component.clone());
+        self.fold_row_into_turn(as_component(&component));
+    }
+
+    /// Adds a row that arrived while a turn runs, folded into that turn (see
+    /// `fold_notice_into_turn`).
+    fn fold_row_into_turn(&mut self, row: ComponentHandle) {
+        self.close_open_chain(ChainState::Done);
+        if !self.transcript.chat.borrow().children().is_empty() {
+            self.transcript
+                .chat
+                .borrow_mut()
+                .add_child(as_component(&handle(Spacer::new(1))));
+        }
+        self.add_to_chat(row);
+    }
+
+    /// Draws an injected message's row. Mid-run it folds into the running turn;
+    /// idle it opens a headerless turn for the run it starts.
+    fn add_injected_row(&mut self, row: InjectedRowComponent) {
+        let row = as_component(&handle(row));
+        if self.turn_running() {
+            self.fold_row_into_turn(row);
+        } else {
+            self.add_mission_header(None);
+            self.add_to_chat(row);
+        }
+    }
+
+    /// Opens a turn that draws no row (an already-read notice).
+    fn add_silent_mission(&mut self) {
+        self.open_mission(|transcript| transcript.begin_silent_mission());
+    }
+
+    fn open_mission(&mut self, begin: impl FnOnce(&mut Transcript)) {
         if let Some(seq) = self.transcript.unlanded_current() {
             self.land_previous_mission(seq);
         }
-        self.transcript.begin_mission(text);
+        begin(&mut self.transcript);
         // The status line drops the last result for the new turn. An attached
         // run's missions are not the session's, so they leave it alone.
         if !self.drawing_run_view() {
@@ -869,22 +939,17 @@ impl Mode {
     pub(super) fn add_message_to_chat(&mut self, message: &AgentMessage, populate_history: bool) {
         match message {
             AgentMessage::User(user) => {
-                let text: String = user
-                    .content
-                    .blocks()
-                    .iter()
-                    .filter_map(|c| match c {
-                        Content::Text(t) => Some(t.text.as_str()),
-                        _ => None,
-                    })
-                    .collect();
+                let text = user_text(user);
                 if text.is_empty() {
                     return;
                 }
                 // Every user turn opens with its header: the user message,
                 // the whole prompt wrapped on the surface colour. A background
-                // notice draws its own row instead, so its turn has no header
-                // and its text stays out of the prompt history.
+                // notice and the other injected messages (the shell job wake,
+                // a background tool's result or failure) draw their own row
+                // instead, so their turn has no header and their text stays out
+                // of the prompt history. One that arrives while a turn runs
+                // folds into that turn instead of opening one.
                 let mut in_history = true;
                 match parse_skill_block(&text) {
                     Some(skill) => {
@@ -898,16 +963,34 @@ impl Mode {
                         self.add_to_chat(as_component(&component));
                     }
                     None => match parse_background_notice(&text) {
+                        Some(notice) if notice.already_read => {
+                            // The answer is in the AgentOutput row above, so
+                            // the notice draws nothing. Idle, its turn still
+                            // opens (silently); mid-run, nothing changes.
+                            in_history = false;
+                            if !self.turn_running() {
+                                self.add_silent_mission();
+                            }
+                        }
                         Some(notice) => {
                             in_history = false;
-                            self.add_mission_header(None);
-                            let component = handle(BackgroundNoticeComponent::new(notice));
-                            self.transcript.background_notices.push(component.clone());
-                            self.add_to_chat(as_component(&component));
+                            if self.turn_running() {
+                                self.fold_notice_into_turn(notice);
+                            } else {
+                                self.add_mission_header(None);
+                                let component = handle(BackgroundNoticeComponent::new(notice));
+                                self.transcript.background_notices.push(component.clone());
+                                self.add_to_chat(as_component(&component));
+                            }
                         }
-                        None => {
-                            self.add_mission_header(Some(&text));
-                        }
+                        None => match injected_row(&text) {
+                            // Not the user's prompt: one dim row, no `›` header.
+                            Some(row) => {
+                                in_history = false;
+                                self.add_injected_row(row);
+                            }
+                            None => self.add_mission_header(Some(&text)),
+                        },
                     },
                 }
                 if populate_history && in_history {
@@ -977,12 +1060,22 @@ impl Mode {
     }
 
     /// `renderSessionContext`: the transcript of messages already in the
-    /// session, with tool calls drawn as the live path draws them.
+    /// session, with tool calls drawn as the live path draws them. Every
+    /// replay entry (the initial render, a thinking toggle, a settings change,
+    /// a compaction end, an attach) comes through here, so `replaying` is set
+    /// for all of it and reset on the way out.
     pub(super) fn render_session_context(
         &mut self,
         messages: &[AgentMessage],
         populate_history: bool,
     ) {
+        let was_replaying = std::mem::replace(&mut self.replaying, true);
+        self.replay_session_messages(messages, populate_history);
+        self.replaying = was_replaying;
+    }
+
+    /// The rebuild itself; `render_session_context` holds `replaying` around it.
+    fn replay_session_messages(&mut self, messages: &[AgentMessage], populate_history: bool) {
         self.transcript.pending_tools.clear();
         let mut rendered_pending: Vec<(String, Rc<RefCell<ToolExecutionComponent>>)> = Vec::new();
         let mut last_stop_reason = None;

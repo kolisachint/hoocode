@@ -62,6 +62,10 @@ CHILD_SUMMARY = "crates/ holds one directory per Rust crate; scripts/ holds tool
 # (`explore#1 finished ● — crates/ holds one directory per Rust crate; scripts/….`),
 # so the request that delivers it is recognised by the part that survives the cut.
 CHILD_RESULT_NEEDLE = CHILD_SUMMARY[:30]
+# A resumed run's answer, two lines. AgentOutput's "already delivered" pointer quotes the
+# first line, so the report's text that counts is on the second.
+RESUMED_SUMMARY = "crates/ holds the Rust crates; scripts/ holds tooling.\ndocs/ holds the design notes."
+RESUMED_TAIL = "docs/ holds the design notes."
 
 
 # What a request body is searched for, so a scenario can say what a model was told.
@@ -77,6 +81,13 @@ NEEDLES = {
     "roster_names_run_2": '- explore#2 (\\"audit the db layer\\")  running',
     # The echo plugin tool's result, as pretty JSON, carried in a request (`echo_plugin`).
     "echoed_marker": '\\"marker\\": \\"ext-echo-7\\"',
+    # A background resume's notice (`parent_resumes_a_background_run`): its glance line, its
+    # machine line, and the report's second line, which neither the glance line nor the
+    # "already delivered" pointer (it quotes the first line) shows.
+    "resumed_glance": 'explore#2 (\\"go deeper\\") finished ●',
+    "resumed_header": "resume_task_id: explore#2 · full result below",
+    "resumed_report": RESUMED_TAIL,
+    "already_read": 'Already read with AgentOutput(\\"explore#2\\")',
 }
 
 # The echo component (`hoocode-code-wasm`'s fixture) and the manifest of the plugin that holds it.
@@ -170,6 +181,9 @@ class Expect:
     # Needle names (see `NEEDLES`) a route's requests must have carried: what
     # the model on that route was told.
     route_sees: dict[str, list[str]] | None = None
+    # Needle names a route's last request (the one that carries the whole conversation)
+    # holds exactly once: text the model was sent twice fails here.
+    route_sees_once: dict[str, list[str]] | None = None
     # Most requests in flight at once on a route, measured at the provider: a
     # subagent holds its pool slot for its whole run, so this is a lower bound
     # on how many subagents ran together.
@@ -525,6 +539,63 @@ SCENARIOS: list[Scenario] = [
                 ]
             },
             results_flow=["parent"],
+        ),
+    ),
+    Scenario(
+        name="parent_resumes_a_background_run",
+        kind="parent",
+        doc=(
+            "A background run resumed in the background (2026-12-20). A background resume used "
+            "to be finished in the foreground shape: no glance line for the notice, and its "
+            "report was never handed over, so an AgentOutput after the notice sent the whole "
+            "report a second time. The check: the resumed run's notice opens with the glance "
+            "line and its `resume_task_id:` line, and the report reaches the parent's last "
+            "request exactly once, whichever of the notice and AgentOutput collects it first."
+        ),
+        routes={
+            "child": child_route(
+                [{"text": CHILD_SUMMARY}, {"text": RESUMED_SUMMARY, "delay_s": 3}]
+            ),
+            "parent": parent_route(
+                [
+                    task_call(background=True, description="map the repository layout"),
+                    {"text": "Subagent dispatched; I will wait for its result."},
+                    task_call(
+                        background=True,
+                        description="go deeper",
+                        resume_task_id="explore#1",
+                        prompt="Go deeper: say what docs/ holds.",
+                    ),
+                    {
+                        "tool_calls": [
+                            {
+                                "name": "AgentOutput",
+                                "arguments": {"task_id": "explore#2", "wait": True},
+                            }
+                        ]
+                    },
+                    {"text": PARENT_SUMMARY},
+                    # A notice that lands after the AgentOutput turn makes one more request;
+                    # this spare turn answers it, so the script is not exhausted. Each request
+                    # carries the whole conversation, so the route's last request (what
+                    # route_sees_once reads) holds the report once whichever request came last.
+                    {"text": PARENT_SUMMARY},
+                ]
+            ),
+        },
+        prompt="Map the repository layout with a background subagent, then resume it in the background to go deeper.",
+        expect=Expect(
+            ledger_statuses=["complete", "complete"],
+            ledger_ok=[True, True],
+            # Both lines are background runs, the resumed one too.
+            ledger_mode="background",
+            # The notice's glance line and resume line are required. Whether the notice or
+            # AgentOutput's wait collects the report first is a race, and both orders are
+            # right: the notice carries the report and AgentOutput says it was read, or
+            # AgentOutput returns the report and the notice says it was already read. The
+            # report reaches the parent's last request exactly once either way.
+            route_sees={"parent": ["resumed_glance", "resumed_header"]},
+            route_sees_once={"parent": ["resumed_report"]},
         ),
     ),
     Scenario(
@@ -1563,6 +1634,14 @@ def check(
         seen = {n for e in route_entries.get(route, []) for n in e.get("sees", [])}
         missing = [n for n in names if n not in seen]
         want(not missing, f"{route} was never told {missing}")
+    for route, names in (expect.route_sees_once or {}).items():
+        last = route_entries.get(route, [])[-1:]
+        if not last:
+            want(False, f"{route} made no request to check")
+            continue
+        counts = last[0].get("counts", {})
+        off = {name: counts.get(name, 0) for name in names if counts.get(name, 0) != 1}
+        want(not off, f"{route}'s last request held these other than once: {off}")
     for route in expect.results_flow or []:
         received = any("child_result" in e.get("sees", []) for e in route_entries.get(route, []))
         want(received, f"{route} never received a child's result")
