@@ -25,6 +25,7 @@ use crate::fold::{more_lines_hint, peek_block, ELLIPSIS};
 use crate::tool_execution::{
     ToolRenderContext, ToolRenderDefinition, ToolRenderResultOptions, ToolResultView,
 };
+use crate::tool_row;
 use crate::tool_signal::ToolResult;
 
 /// A subagent call's word on its task, as a group line counts it.
@@ -286,13 +287,11 @@ const SUMMARY_ROWS: usize = 3;
 /// column 4), like every tool body.
 const GUTTER_WIDTH: usize = 0;
 
-/// A block's body indent: its one column of padding plus three, so the body
-/// sits at column 4, under a head whose mark is at column 1.
-pub(crate) const BODY_INDENT: &str = "    ";
-
-/// The gutter a background notice draws before its rows: `    │ `.
+/// The gutter a background notice draws before its rows: `    │ `, the
+/// body's indent (`tool_row::BODY_INDENT`) then the bar.
 pub(crate) fn peek_gutter() -> String {
-    format!("{BODY_INDENT}{} ", theme().fg("borderMuted", "│"))
+    let indent = " ".repeat(tool_row::BODY_INDENT);
+    format!("{indent}{} ", theme().fg("borderMuted", "│"))
 }
 
 /// One line of markdown as plain words: no emphasis, heading or bullet marks.

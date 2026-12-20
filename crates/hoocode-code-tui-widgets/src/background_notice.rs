@@ -36,9 +36,8 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 
 use crate::fold::{decorate_header, FoldState, ELLIPSIS, INDICATOR_CELLS};
-use crate::tools::subagent::{
-    elapsed_text, label_color, peek_gutter, strip_markdown, ReportRows, BODY_INDENT,
-};
+use crate::tool_row;
+use crate::tools::subagent::{elapsed_text, label_color, peek_gutter, strip_markdown, ReportRows};
 
 /// The head's indent: one column, under a tool row's mark.
 const HEAD_INDENT: &str = " ";
@@ -359,7 +358,8 @@ impl Component for BackgroundNoticeComponent {
                 if let Some(effort) = &self.notice.effort {
                     line.push_str(&format!(" · effort {effort}"));
                 }
-                lines.push(format!("{BODY_INDENT}{}", t.fg("dim", &line)));
+                let indent = " ".repeat(tool_row::BODY_INDENT);
+                lines.push(format!("{indent}{}", t.fg("dim", &line)));
             }
         }
         let mut lines: Vec<String> = lines

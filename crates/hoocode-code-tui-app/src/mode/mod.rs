@@ -406,6 +406,9 @@ struct Mode {
     /// and lose with "Agent is already processing a prompt". Set in `start_prompt`, cleared
     /// first thing at `PromptDone`; see `agent_busy`.
     prompt_pending: bool,
+    /// The transcript is being rebuilt from saved messages (`render_session_context`).
+    /// A replay is never a live turn: a saved notice does not fold into a run going on.
+    replaying: bool,
     /// The pending prompt is the background-job wake (not typed, not a `/loop` turn).
     wake_in_flight: bool,
     /// The last job wake ended in an error before any model call: it is not retried
@@ -951,6 +954,7 @@ impl Mode {
             stream_render_pending: false,
             scheduler_tick_at: Instant::now() + hoocode_code_scheduler::TICK_INTERVAL,
             prompt_pending: false,
+            replaying: false,
             wake_in_flight: false,
             job_wake_failed: false,
             gap_queued: false,

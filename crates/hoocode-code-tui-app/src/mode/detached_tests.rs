@@ -16,8 +16,9 @@ use super::detached::{row_key, transition_notice};
 use super::test_support::test_mode;
 use super::*;
 
-/// The tests share the process's spawn registry and task store, so they run one at a time.
-fn lock() -> std::sync::MutexGuard<'static, ()> {
+/// Serialises the tests that share the process's spawn registry and task store: this
+/// file's, and the notice replay test in `transcript/focus.rs` (its `MessageStart` resets the store).
+pub(in crate::mode) fn lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }

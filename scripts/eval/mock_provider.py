@@ -36,7 +36,8 @@ An exhausted route answers `500 mock: script exhausted` rather than looping, so
 a runaway run fails loudly instead of hanging.
 
 Each log line also says `tool_calls` (the names the turn answered with) and
-`sees` (which configured `needles` the request body contained).
+`sees` (which configured `needles` the request body contained) and `counts`
+(how many times each of them appears in the body).
 """
 
 from __future__ import annotations
@@ -183,6 +184,13 @@ class MockProvider:
             "tool_calls": [call.get("name") for call in turn.get("tool_calls") or []],
             # Which needles this request's body carried: what the model was told.
             "sees": sorted(name for name, needle in self.needles.items() if needle in serialized),
+            # How many times each needle the body carried: a text the model was
+            # sent twice shows as 2 here.
+            "counts": {
+                name: serialized.count(needle)
+                for name, needle in self.needles.items()
+                if needle in serialized
+            },
             "last_user": last_user_text(body)[-120:],
             # The last tool result the model was sent: what a tool returned to it.
             "last_tool": last_tool_text(body),

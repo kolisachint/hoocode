@@ -1231,6 +1231,7 @@ async fn execute_task_inner(
                     provider,
                     task_id: Some(run_id.clone()),
                     parent_session_file: parent_session.clone(),
+                    background: Some(is_background),
                     ..Default::default()
                 },
             ),

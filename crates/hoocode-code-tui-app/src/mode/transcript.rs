@@ -817,9 +817,12 @@ impl Mode {
     /// or retrying, or a prompt was spawned and its turn has not begun.
     /// `unlanded_current` is not this: a mission has no steps yet when its turn
     /// starts (so it reads none), and after `PromptDone` it is landed. Replay
-    /// is never running: it is the saved history, not a live turn.
+    /// is never running: while `render_session_context` rebuilds the saved
+    /// history (`replaying`), this reads false, even mid-run, so a saved notice
+    /// never folds into the live turn.
     fn turn_running(&self) -> bool {
-        self.session.is_streaming() || self.session.is_retrying() || self.prompt_pending
+        !self.replaying
+            && (self.session.is_streaming() || self.session.is_retrying() || self.prompt_pending)
     }
 
     /// Adds a notice that arrived while a turn runs: it folds into that turn,
@@ -1049,12 +1052,22 @@ impl Mode {
     }
 
     /// `renderSessionContext`: the transcript of messages already in the
-    /// session, with tool calls drawn as the live path draws them.
+    /// session, with tool calls drawn as the live path draws them. Every
+    /// replay entry (the initial render, a thinking toggle, a settings change,
+    /// a compaction end, an attach) comes through here, so `replaying` is set
+    /// for all of it and reset on the way out.
     pub(super) fn render_session_context(
         &mut self,
         messages: &[AgentMessage],
         populate_history: bool,
     ) {
+        let was_replaying = std::mem::replace(&mut self.replaying, true);
+        self.replay_session_messages(messages, populate_history);
+        self.replaying = was_replaying;
+    }
+
+    /// The rebuild itself; `render_session_context` holds `replaying` around it.
+    fn replay_session_messages(&mut self, messages: &[AgentMessage], populate_history: bool) {
         self.transcript.pending_tools.clear();
         let mut rendered_pending: Vec<(String, Rc<RefCell<ToolExecutionComponent>>)> = Vec::new();
         let mut last_stop_reason = None;
