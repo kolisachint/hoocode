@@ -104,6 +104,7 @@ fn parses_a_done_notice() {
             body: String::new(),
             model: None,
             effort: None,
+            already_read: false,
         })
     );
 }
@@ -139,7 +140,7 @@ fn outline_shows_the_target_and_facts() {
     let lines = render(&described_done_text(SUMMARY, ""), false);
     assert_eq!(
         lines,
-        vec!["● explore#4  audit the db layer · 1m27s · haiku-5-5 ▸"]
+        vec![" ● explore#4  audit the db layer · 1m27s · haiku-5-5 ▸"]
     );
     assert!(!lines.join("").contains('▏'));
     assert!(!lines.join("").contains("Read the full result"));
@@ -150,14 +151,14 @@ fn outline_shows_the_target_and_facts() {
 fn outline_drops_the_running_count() {
     // The task panel owns live counts: the head never names them.
     let lines = render(&done_text(SUMMARY, " 4 still running."), false);
-    assert_eq!(lines, vec!["● explore#4 · 1m27s ▸"]);
+    assert_eq!(lines, vec![" ● explore#4 · 1m27s ▸"]);
     assert!(!lines.join("").contains("still running"));
 }
 
 #[test]
 fn narrow_rows_shorten_the_target_and_keep_the_facts() {
     let lines = render_at(&described_done_text(SUMMARY, ""), false, 41);
-    assert_eq!(lines, vec!["● explore#4  audit… · 1m27s · haiku-5-5 ▸"]);
+    assert_eq!(lines, vec![" ● explore#4  audi… · 1m27s · haiku-5-5 ▸"]);
     for line in &lines {
         assert!(visible_width(line) <= 41, "{line:?}");
     }
@@ -169,11 +170,11 @@ fn peek_adds_a_summary_line_with_the_gutter() {
     assert_eq!(
         lines,
         vec![
-            "● explore#4 · 1m27s ▾",
-            "  │ Mapped the module and its three callers",
+            " ● explore#4 · 1m27s ▾",
+            "    │ Mapped the module and its three callers",
         ]
     );
-    assert!(lines[1].starts_with("  │ "));
+    assert!(lines[1].starts_with("    │ "));
     assert!(!lines.join("").contains('▏'));
     assert!(!lines.join("").contains("Read the full result"));
 }
@@ -184,9 +185,9 @@ fn peek_adds_the_model_line_when_the_text_has_one() {
     assert_eq!(
         lines,
         vec![
-            "● explore#4  audit the db layer · 1m27s · haiku-5-5 ▾",
-            "  │ Mapped the module and its three callers",
-            "  model haiku-5-5 · effort high",
+            " ● explore#4  audit the db layer · 1m27s · haiku-5-5 ▾",
+            "    │ Mapped the module and its three callers",
+            "    model haiku-5-5 · effort high",
         ]
     );
     // The marker itself never reaches the drawing, at either density.
@@ -200,8 +201,8 @@ fn a_failed_notice_renders_its_reason_at_peek() {
     assert_eq!(
         lines,
         vec![
-            "⊗ explore#1 · failed · 1m27s ▾",
-            "  │ provider timed out after 95s",
+            " ⊗ explore#1 · failed · 1m27s ▾",
+            "    │ provider timed out after 95s",
         ]
     );
 }
@@ -212,8 +213,8 @@ fn a_cancelled_notice_reads_all_dim_with_its_word() {
     assert_eq!(
         lines,
         vec![
-            "⊗ explore#3  trace it · cancelled · 1m27s ▾",
-            "  │ cancelled before it started",
+            " ⊗ explore#3  trace it · cancelled · 1m27s ▾",
+            "    │ cancelled before it started",
         ]
     );
 }
@@ -229,7 +230,7 @@ fn a_partial_notice_marks_the_head() {
     assert!(notice.partial);
     assert_eq!(
         render(&text, false),
-        vec!["● explore#4  audit the db layer (partial) · 1m27s · haiku-5-5 ▸"]
+        vec![" ● explore#4  audit the db layer (partial) · 1m27s · haiku-5-5 ▸"]
     );
 }
 
@@ -299,7 +300,7 @@ fn parses_the_old_tool_and_call_id_header() {
         .iter()
         .map(|l| strip(l).trim_end().to_string())
         .collect();
-    assert_eq!(lines, vec!["● explore#4 · 1m27s ▸"]);
+    assert_eq!(lines, vec![" ● explore#4 · 1m27s ▸"]);
 }
 
 /// The previous look's label-first header (`Background agent explore#4
@@ -325,7 +326,7 @@ fn parses_the_label_first_paren_id_header() {
         .iter()
         .map(|l| strip(l).trim_end().to_string())
         .collect();
-    assert_eq!(lines, vec!["● explore#4 · 1m27s ▸"]);
+    assert_eq!(lines, vec![" ● explore#4 · 1m27s ▸"]);
 }
 
 /// Sessions saved before 2026-12-13 carry the old marks (`✓` `✗` `⊘`), which
@@ -389,7 +390,10 @@ fn a_notice_is_collapsed_by_default() {
 #[test]
 fn opened_notice_renders_the_answer_as_markdown() {
     let lines = render(&answered_text("## Summary\n- **one**\n- two"), true);
-    assert!(lines[0].starts_with("● explore#1  Scout perf"), "{lines:?}");
+    assert!(
+        lines[0].starts_with(" ● explore#1  Scout perf"),
+        "{lines:?}"
+    );
     let all = lines.join("\n");
     assert!(!all.contains("##"), "{all}");
     assert!(!all.contains("**"), "{all}");
@@ -405,14 +409,14 @@ fn opened_notice_renders_the_answer_as_markdown() {
         .position(|l| l.contains("one"))
         .expect("list item");
     assert!(summary > 0 && one > summary, "{lines:?}");
-    assert!(lines[one].starts_with("  │ - one"), "{lines:?}");
+    assert!(lines[one].starts_with("    │ - one"), "{lines:?}");
     assert!(
-        lines.iter().any(|l| l.starts_with("  │ - two")),
+        lines.iter().any(|l| l.starts_with("    │ - two")),
         "{lines:?}"
     );
     assert_eq!(
         lines.last().map(String::as_str),
-        Some("  model deepseek-v4.1-flash · effort high"),
+        Some("    model deepseek-v4.1-flash · effort high"),
         "{lines:?}"
     );
 }
@@ -450,9 +454,9 @@ fn body_drops_the_pointer_lines_and_the_already_read_note() {
     assert_eq!(
         lines,
         vec![
-            "● explore#1 · 1m27s · b ▾",
-            "  │ Mapped it",
-            "  model b · effort high",
+            " ● explore#1 · 1m27s · b ▾",
+            "    │ Mapped it",
+            "    model b · effort high",
         ]
     );
 }
@@ -477,9 +481,9 @@ fn a_failed_notice_with_a_retried_model_line_has_no_body() {
     assert_eq!(
         lines,
         vec![
-            "⊗ explore#1 · failed · 1m27s · b ▾",
-            "  │ provider timed out after 95s",
-            "  model b · effort high",
+            " ⊗ explore#1 · failed · 1m27s · b ▾",
+            "    │ provider timed out after 95s",
+            "    model b · effort high",
         ]
     );
     assert!(!lines.join("").contains("[retried"));
@@ -512,4 +516,88 @@ fn copy_text_carries_the_full_answer() {
         text,
         "explore#1 Scout perf + tab switcher\n## Summary\n- one"
     );
+}
+
+/// `already_read` is true only for the bare "Already read" note: a note with
+/// an answer after it, a failed or a cancelled notice, and a notice that
+/// carries its answer are not.
+#[test]
+fn already_read_is_true_only_for_the_bare_note() {
+    let bare = format!(
+        "› ● explore#1 · done\n{}explore#1 finished ● — Mapped it.\n[model: a/b, effort high]\nresume_task_id: explore#1\n\n(Already read with AgentOutput(\"explore#1\").)",
+        machine_line("explore#1")
+    );
+    assert!(
+        parse_background_notice(&bare)
+            .expect("a notice")
+            .already_read
+    );
+    let answered = parse_background_notice(&answered_text("## Summary\n- one")).expect("a notice");
+    assert!(!answered.already_read);
+    let mixed = parse_background_notice(&answered_text(
+        "(Already read with AgentOutput(\"explore#1\").)\nMore.",
+    ))
+    .expect("a notice");
+    assert!(!mixed.already_read);
+    assert_eq!(
+        mixed.body,
+        "(Already read with AgentOutput(\"explore#1\").)\nMore."
+    );
+    for text in [done_text(SUMMARY, ""), failed_text(), cancelled_text()] {
+        let notice = parse_background_notice(&text).expect("a notice");
+        assert!(!notice.already_read, "{text}");
+    }
+}
+
+/// The head sits one column in, under a tool row's mark, and the opened body
+/// rows (the gutter's Markdown rows and the model line) start at column 4,
+/// the tool block's body column.
+#[test]
+fn the_head_is_indented_and_the_body_sits_at_column_four() {
+    let lines = render(&answered_text("## Summary\n- one"), true);
+    assert!(
+        lines[0].starts_with(" ● explore#1  Scout perf"),
+        "{lines:?}"
+    );
+    assert!(lines[0].ends_with(" ▾"), "{lines:?}");
+    let one = lines
+        .iter()
+        .position(|l| l.contains("one"))
+        .expect("list item");
+    assert!(lines[one].starts_with("    │ - one"), "{lines:?}");
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("    model deepseek-v4.1-flash · effort high"),
+        "{lines:?}"
+    );
+    let closed = render(&answered_text("## Summary\n- one"), false);
+    assert!(closed[0].starts_with(" ● explore#1"), "{closed:?}");
+}
+
+/// No row is wider than the width, head, body and the indicator included.
+#[test]
+fn no_row_is_wider_than_the_width() {
+    let long = "A long answer line that runs well past a narrow row and keeps going to wrap";
+    let texts = [
+        described_done_text(SUMMARY, ""),
+        failed_text(),
+        cancelled_text(),
+        answered_text(&format!("## Summary\n- {long}\n{MODEL}")),
+    ];
+    for text in &texts {
+        for width in [40u16, 120] {
+            for expanded in [false, true] {
+                let lines = render_at(text, expanded, width);
+                for line in &lines {
+                    assert!(
+                        visible_width(line) <= width as usize,
+                        "width {width}: {line:?}"
+                    );
+                }
+            }
+            // The indicator still fits on the head at the edge.
+            let head = render_at(&described_done_text(SUMMARY, ""), false, width);
+            assert!(head[0].trim_end().ends_with('▸'), "{head:?}");
+        }
+    }
 }

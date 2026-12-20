@@ -555,20 +555,8 @@ impl Transcript {
     /// header, for a turn whose own row is the user's message (a background
     /// notice).
     pub(super) fn begin_mission(&mut self, prompt: Option<&str>) {
-        let seq = self.missions.len() + 1;
-        let flight = Rc::new(RefCell::new(FlightStats {
-            mark: FlightMark::InFlight,
-            ..Default::default()
-        }));
         let header = prompt.map(|prompt| handle(MissionHeader::new(prompt)));
-        self.missions.push(MissionRange {
-            seq,
-            start: self.chains.len(),
-            landed: false,
-            flight,
-            landing: None,
-            answer_key: Cell::new(None),
-        });
+        self.push_mission();
         if !self.chat.borrow().children().is_empty() {
             self.chat
                 .borrow_mut()
@@ -577,6 +565,30 @@ impl Transcript {
         if let Some(header) = header {
             self.chat.borrow_mut().add_child(as_component(&header));
         }
+    }
+
+    /// Begins a mission that draws nothing: no spacer and no header. An
+    /// already-read background notice has its answer in the row above it, so
+    /// its turn opens without a row of its own.
+    pub(super) fn begin_silent_mission(&mut self) {
+        self.push_mission();
+    }
+
+    /// Records a new mission's range and flight data; the chat is untouched.
+    fn push_mission(&mut self) {
+        let seq = self.missions.len() + 1;
+        let flight = Rc::new(RefCell::new(FlightStats {
+            mark: FlightMark::InFlight,
+            ..Default::default()
+        }));
+        self.missions.push(MissionRange {
+            seq,
+            start: self.chains.len(),
+            landed: false,
+            flight,
+            landing: None,
+            answer_key: Cell::new(None),
+        });
     }
 
     /// Ends the turn: its flight data takes the time, cost and outcome, and
@@ -796,10 +808,19 @@ impl Mode {
     /// turn with no header). A queued follow-up opens its own turn while the
     /// previous one still runs; see `land_previous_mission`.
     fn add_mission_header(&mut self, text: Option<&str>) {
+        self.open_mission(|transcript| transcript.begin_mission(text));
+    }
+
+    /// Opens a turn that draws no row (an already-read notice).
+    fn add_silent_mission(&mut self) {
+        self.open_mission(|transcript| transcript.begin_silent_mission());
+    }
+
+    fn open_mission(&mut self, begin: impl FnOnce(&mut Transcript)) {
         if let Some(seq) = self.transcript.unlanded_current() {
             self.land_previous_mission(seq);
         }
-        self.transcript.begin_mission(text);
+        begin(&mut self.transcript);
         // The status line drops the last result for the new turn. An attached
         // run's missions are not the session's, so they leave it alone.
         if !self.drawing_run_view() {
@@ -898,6 +919,12 @@ impl Mode {
                         self.add_to_chat(as_component(&component));
                     }
                     None => match parse_background_notice(&text) {
+                        Some(notice) if notice.already_read => {
+                            // The answer is in the AgentOutput row above: the
+                            // notice draws nothing, and its turn opens silently.
+                            in_history = false;
+                            self.add_silent_mission();
+                        }
                         Some(notice) => {
                             in_history = false;
                             self.add_mission_header(None);

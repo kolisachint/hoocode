@@ -286,9 +286,13 @@ const SUMMARY_ROWS: usize = 3;
 /// column 4), like every tool body.
 const GUTTER_WIDTH: usize = 0;
 
-/// The gutter a background notice draws before its rows: `  │ `.
+/// A block's body indent: its one column of padding plus three, so the body
+/// sits at column 4, under a head whose mark is at column 1.
+pub(crate) const BODY_INDENT: &str = "    ";
+
+/// The gutter a background notice draws before its rows: `    │ `.
 pub(crate) fn peek_gutter() -> String {
-    format!("  {} ", theme().fg("borderMuted", "│"))
+    format!("{BODY_INDENT}{} ", theme().fg("borderMuted", "│"))
 }
 
 /// One line of markdown as plain words: no emphasis, heading or bullet marks.

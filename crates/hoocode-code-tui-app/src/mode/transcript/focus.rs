@@ -432,6 +432,7 @@ mod block_tests {
                     body: String::new(),
                     model: Some("haiku-5-5".into()),
                     effort: None,
+                    already_read: false,
                 },
                 Some("1m27s".into()),
             ),
@@ -537,6 +538,38 @@ mod block_tests {
         assert!(!missions[1].landed);
         // The notice is not a prompt the user typed.
         assert_eq!(mode.editor.borrow().editor.history(), ["run it"]);
+    }
+
+    /// The notice the loop writes when AgentOutput collected the answer first:
+    /// only the bare note, the AgentOutput row above holds the answer.
+    const ALREADY_READ_TEXT: &str = "› ● explore#1  Scout perf + tab switcher · done · deepseek-v4.1-flash\n  call_01a2|fc_01a2 · resume_task_id: explore#1 · full result below\nexplore#1 (\"Scout perf + tab switcher\") finished ● — **Status: complete**.\n[model: opencode-go/deepseek-v4.1-flash, effort high]\nresume_task_id: explore#1\n\n(Already read with AgentOutput(\"explore#1\").)";
+
+    #[test]
+    fn an_already_read_notice_opens_its_turn_and_draws_nothing() {
+        let mut mode = test_mode(None);
+        mode.add_message_to_chat(&user_text("run it"), true);
+        let before = mode.transcript.chat.borrow().children().len();
+        mode.add_message_to_chat(&user_text(ALREADY_READ_TEXT), true);
+        // No row and no spacer: the chat is as it was.
+        assert_eq!(mode.transcript.chat.borrow().children().len(), before);
+        assert!(mode.transcript.background_notices.is_empty());
+        // The turn still opens, so landing and the outline keep working.
+        let missions = &mode.transcript.missions;
+        assert_eq!(missions.len(), 2);
+        assert_eq!(missions[1].seq, 2);
+        assert!(!missions[1].landed);
+        assert_eq!(mode.editor.borrow().editor.history(), ["run it"]);
+    }
+
+    #[test]
+    fn a_notice_with_an_answer_still_adds_its_row() {
+        let mut mode = test_mode(None);
+        mode.add_message_to_chat(&user_text("run it"), true);
+        let before = mode.transcript.chat.borrow().children().len();
+        mode.add_message_to_chat(&user_text(NOTICE_TEXT), true);
+        // The turn's spacer, then the row.
+        assert_eq!(mode.transcript.chat.borrow().children().len(), before + 2);
+        assert_eq!(mode.transcript.background_notices.len(), 1);
     }
 
     /// The blocks of the last layout, in order.

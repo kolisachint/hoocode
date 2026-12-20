@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: a background run's notice no longer repeats its answer (2026-12-20)
+- **A notice whose answer AgentOutput already showed draws nothing.** The AgentOutput row above holds the result, so the notice was a duplicate. Its turn still opens, so the outline and the turn's landing are unchanged. A notice with an answer, and a failed or cancelled one, draw as before.
+- **The notice lines up with the tool rows.** Its `●` sits one column in, under the tool rows' mark, and its opened rows (the Markdown answer and the model line) start at column 4, the column a tool body uses.
+
 ### Fixed: a finished background run shows once in the transcript (2026-12-20)
 - **A background subagent's result no longer draws twice.** It was a `› ●` header with the raw result text, then the notice row. Now it is the notice alone: one line, collapsed by default (`● explore#1  Scout perf · 5m20s · deepseek-v4.1-flash`). Opened (click, Enter or `ctrl+x o`), it shows the subagent's full answer rendered as Markdown, then its model line. The text the model receives is unchanged.
 

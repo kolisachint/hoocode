@@ -16,6 +16,12 @@ use super::detached::{row_key, transition_notice};
 use super::test_support::test_mode;
 use super::*;
 
+/// The tests share the process's spawn registry and task store, so they run one at a time.
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// The texts of the notices on screen: the showing one, then the queued ones.
 fn notice_texts(mode: &Mode) -> Vec<String> {
     let notifications = mode.notifications.borrow();
@@ -62,6 +68,7 @@ fn parent_that_spawned(dir: &std::path::Path, child: &std::path::Path, goal: &st
 
 #[test]
 fn a_parked_session_this_process_spawned_shows_a_parked_row_and_one_notice_then_done_settles_it() {
+    let _guard = lock();
     let dir = tempfile::tempdir().unwrap();
     let child = child_session(
         dir.path(),
@@ -127,6 +134,7 @@ fn a_parked_session_this_process_spawned_shows_a_parked_row_and_one_notice_then_
 
 #[test]
 fn a_run_that_ends_is_done_and_settled() {
+    let _guard = lock();
     let dir = tempfile::tempdir().unwrap();
     let child = child_session(dir.path(), DETACHED_EXIT_ENTRY, json!({"status": "done"}));
     let mut mode = test_mode(Some(dir.path()));
@@ -143,6 +151,7 @@ fn a_run_that_ends_is_done_and_settled() {
 
 #[test]
 fn a_session_restored_on_resume_shows_its_state_and_no_notice() {
+    let _guard = lock();
     let dir = tempfile::tempdir().unwrap();
     let child = child_session(
         dir.path(),
@@ -159,6 +168,7 @@ fn a_session_restored_on_resume_shows_its_state_and_no_notice() {
 
 #[test]
 fn a_failed_session_names_its_reason_in_the_row_and_the_notice() {
+    let _guard = lock();
     let dir = tempfile::tempdir().unwrap();
     let child = child_session(
         dir.path(),
@@ -185,6 +195,7 @@ fn a_failed_session_names_its_reason_in_the_row_and_the_notice() {
 
 #[test]
 fn a_failed_call_names_no_session_and_adds_no_row() {
+    let _guard = lock();
     let dir = tempfile::tempdir().unwrap();
     let mode = test_mode(Some(dir.path()));
     mode.session
@@ -206,6 +217,7 @@ fn a_failed_call_names_no_session_and_adds_no_row() {
 
 #[test]
 fn only_parked_and_failed_changes_raise_a_notice() {
+    let _guard = lock();
     let path = std::path::Path::new("/work/child.jsonl");
     assert!(transition_notice("g", path, &DetachedStatus::Done).is_none());
     assert!(transition_notice("g", path, &DetachedStatus::Running { pid: 1 }).is_none());
