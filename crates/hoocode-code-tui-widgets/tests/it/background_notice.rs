@@ -457,6 +457,49 @@ fn body_drops_the_pointer_lines_and_the_already_read_note() {
     );
 }
 
+/// A failed run that carries the model line and no answer: the body is
+/// empty, and opening shows the failure reason, never the machine text.
+#[test]
+fn a_failed_notice_with_a_retried_model_line_has_no_body() {
+    let text = format!(
+        "› ⊗ explore#1 · failed\n{}explore#1 failed ⊗ — provider timed out after 95s.\n\
+         [model: a/b, effort high] [retried on the session's model]\n\
+         resume_task_id: explore#1",
+        machine_line("explore#1")
+    );
+    let notice = parse_background_notice(&text).expect("a failed notice");
+    assert_eq!(notice.verdict, NoticeVerdict::Failed);
+    assert_eq!(notice.summary, "provider timed out after 95s");
+    assert_eq!(notice.body, "");
+    assert_eq!(notice.model.as_deref(), Some("b"));
+    assert_eq!(notice.effort.as_deref(), Some("high"));
+    let lines = render(&text, true);
+    assert_eq!(
+        lines,
+        vec![
+            "⊗ explore#1 · failed · 1m27s · b ▾",
+            "  │ provider timed out after 95s",
+            "  model b · effort high",
+        ]
+    );
+    assert!(!lines.join("").contains("[retried"));
+}
+
+/// The answer is verbatim: a `resume_task_id` line or a `[model: …]` mention
+/// inside it stays in the body, and only the machine block's model is read.
+#[test]
+fn an_answer_keeps_machine_looking_lines_verbatim() {
+    let answer = "## Summary\nresume_task_id: explore#2\nSee [model: x] above.\n- one";
+    let text = answered_text(answer);
+    let notice = parse_background_notice(&text).expect("a notice");
+    assert_eq!(notice.body, answer);
+    assert_eq!(notice.model.as_deref(), Some("deepseek-v4.1-flash"));
+    let lines = render(&text, true);
+    let all = lines.join("\n");
+    assert!(all.contains("resume_task_id: explore#2"), "{all}");
+    assert!(all.contains("[model: x]"), "{all}");
+}
+
 /// The copy text is the label, the description and the whole answer.
 #[test]
 fn copy_text_carries_the_full_answer() {

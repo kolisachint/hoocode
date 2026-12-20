@@ -491,7 +491,6 @@ mod block_tests {
         mode
     }
 
-    /// The blocks of the last layout, in order.
     /// The loop's real notice text: the glance header, the machine line, and
     /// the Agent tool's body with the answer.
     const NOTICE_TEXT: &str = "› ● explore#1  Scout perf + tab switcher · done · deepseek-v4.1-flash\n  call_01a2|fc_01a2 · resume_task_id: explore#1 · full result below\nexplore#1 (\"Scout perf + tab switcher\") finished ● — **Status: complete**.\n[model: opencode-go/deepseek-v4.1-flash, effort high]\nresume_task_id: explore#1\n\n## Summary\n- one";
@@ -540,6 +539,7 @@ mod block_tests {
         assert_eq!(mode.editor.borrow().editor.history(), ["run it"]);
     }
 
+    /// The blocks of the last layout, in order.
     fn folds(mode: &mut Mode) -> Vec<FoldRef> {
         let width = mode.tui.transcript_width();
         mode.transcript.chat.borrow_mut().render(width);

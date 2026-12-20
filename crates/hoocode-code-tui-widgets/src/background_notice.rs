@@ -59,9 +59,10 @@ pub struct BackgroundNotice {
     /// The one-line summary of the answer; empty when there is none. A
     /// trailing `N still running.` machine trailer is stripped from it.
     pub summary: String,
-    /// The subagent's full answer, as Markdown: the text after the head line,
-    /// minus the model marker and the pointer lines. Empty when the text does
-    /// not carry the answer (e.g. `(Already read with AgentOutput(…).)`).
+    /// The subagent's full answer, as Markdown: the text after the machine
+    /// block (the model and `resume_task_id` lines, then a blank row), kept
+    /// verbatim. Empty when the text does not carry the answer (e.g.
+    /// `(Already read with AgentOutput(…).)`).
     pub body: String,
     /// The model's short name, e.g. `haiku-5-5`.
     pub model: Option<String>,
@@ -107,30 +108,12 @@ fn short_model(id: &str) -> String {
     name.strip_prefix("claude-").unwrap_or(name).to_string()
 }
 
-/// A machine line around the answer: the `resume_task_id` line, the
-/// "Read the full result" pointer, or the "Already read" note.
-fn is_pointer_line(line: &str) -> bool {
-    let line = line.trim();
-    line.starts_with("resume_task_id: ")
-        || line.starts_with("Read the full result with AgentOutput(")
-        || line.starts_with("(Already read with AgentOutput(")
-}
-
-/// The answer: the text after the head line, without the pointer lines.
-fn answer_body(rest: &str) -> String {
-    rest.split('\n')
-        .filter(|line| !is_pointer_line(line))
-        .collect::<Vec<_>>()
-        .join("\n")
-        .trim()
-        .to_string()
-}
-
 /// Read a background-subagent notice out of a message's text.
 ///
 /// `None` for anything else, including a notice whose first line does not
-/// carry a `type#n` label. The "Read the full result" line is dropped here,
-/// and so is the model marker, which moves to the peek's own line.
+/// carry a `type#n` label. The machine block (the model marker and the
+/// `resume_task_id` line) is dropped here; the model marker moves to the
+/// peek's own line.
 pub fn parse_background_notice(text: &str) -> Option<BackgroundNotice> {
     let header = HEADER_RE.captures(text)?;
     // The new machine line's id travels verbatim: the elapsed lookup keys
@@ -146,29 +129,41 @@ pub fn parse_background_notice(text: &str) -> Option<BackgroundNotice> {
     };
     // Group 4 is the body after the new two-line header; group 3 is the
     // body after either older one-line header.
-    let body = header.get(4).or_else(|| header.get(3))?.as_str();
+    let raw = header.get(4).or_else(|| header.get(3))?.as_str();
+    // The first line is the summary's line. After it come the machine block
+    // (the model and resume lines), then a blank row and the answer. A failed
+    // notice has no blank row, so its whole rest is machine text.
+    let first = MODEL_RE.replace_all(raw.split('\n').next()?, "");
+    let first = first.trim();
+    let rest = raw.split_once('\n').map_or("", |(_, rest)| rest);
+    let (machine, answer) = rest.split_once("\n\n").unwrap_or((rest, ""));
 
-    let (model, effort) = match MODEL_RE.captures(body) {
+    let (model, effort) = match MODEL_RE.captures(machine) {
         Some(caps) => (
             caps.get(1).map(|m| short_model(m.as_str())),
             caps.get(2).map(|m| m.as_str().trim().to_string()),
         ),
         None => (None, None),
     };
-    let body = MODEL_RE.replace_all(body, "");
 
-    let first = body.split('\n').next()?.trim();
-    let answer = body.split_once('\n').map_or("", |(_, rest)| rest);
     let caps = FIRST_LINE_RE.captures(first)?;
     let verdict = match caps[3].split(' ').next() {
         Some("finished") => NoticeVerdict::Finished,
         Some("failed") => NoticeVerdict::Failed,
         _ => NoticeVerdict::Cancelled,
     };
-    let rest = caps.get(5).map_or("", |m| m.as_str()).trim();
-    let rest = STILL_TAIL_RE.replace(rest, "");
-    let summary = rest.trim();
+    let summary = caps.get(5).map_or("", |m| m.as_str()).trim();
+    let summary = STILL_TAIL_RE.replace(summary, "");
+    let summary = summary.trim();
     let summary = summary.strip_suffix('.').unwrap_or(summary).trim();
+    // The answer is verbatim, so a `resume_task_id` or `[model: …]` line
+    // inside it survives. Only the bare "Already read" note is no answer.
+    let answer = answer.trim();
+    let body = if answer.starts_with("(Already read with AgentOutput(") && !answer.contains('\n') {
+        String::new()
+    } else {
+        answer.to_string()
+    };
 
     Some(BackgroundNotice {
         label: caps[1].to_string(),
@@ -177,14 +172,15 @@ pub fn parse_background_notice(text: &str) -> Option<BackgroundNotice> {
         verdict,
         partial: caps.get(4).is_some(),
         summary: summary.to_string(),
-        body: answer_body(answer),
+        body,
         model,
         effort,
     })
 }
 
-/// The notice as the transcript draws it: one head line, plus the summary
-/// and the model when its toggle is open.
+/// The notice as the transcript draws it: one head line, plus the answer as
+/// Markdown (the summary when there is none) and the model when its toggle is
+/// open.
 pub struct BackgroundNoticeComponent {
     notice: BackgroundNotice,
     elapsed: Option<String>,
