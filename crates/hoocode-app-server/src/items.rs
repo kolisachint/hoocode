@@ -245,44 +245,80 @@ fn user_text(user: &hoocode_ai_types::UserMessage) -> String {
     }
 }
 
-/// Whether `m` starts a new turn: a user message the person typed. A message the
-/// agent loop injected itself (a background result, a shell wake, a failure) is
-/// not user-authored, so it attaches to the turn already open.
-fn is_turn_start(m: &AgentMessage) -> bool {
-    matches!(m, AgentMessage::User(user) if !is_injected_message(&user_text(user)))
+/// Tracks whether a rebuilt turn is open as a saved session is scanned, so the
+/// four functions below cannot disagree on where a turn starts.
+#[derive(Default)]
+struct TurnTracker {
+    open: bool,
+}
+
+impl TurnTracker {
+    /// Whether `m` starts a turn: a message the person typed always does; a
+    /// message the agent loop injected itself (a background result, a shell
+    /// wake, a failure) starts one only when no turn is open (a session that
+    /// begins with a notice, or a wake after the previous reply). Also updates
+    /// the open state: a turn opens with its starting message, tool use keeps
+    /// it open, and an assistant's final reply closes it.
+    fn starts_turn(&mut self, m: &AgentMessage) -> bool {
+        match m {
+            AgentMessage::User(user) => {
+                let starts = !is_injected_message(&user_text(user)) || !self.open;
+                if starts {
+                    self.open = true;
+                }
+                starts
+            }
+            AgentMessage::Assistant(assistant) => {
+                if self.open {
+                    self.open =
+                        matches!(assistant.stop_reason, hoocode_ai_types::StopReason::ToolUse);
+                }
+                false
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Rebuild turns from a saved session's messages. A turn starts at each user
-/// message the person typed; item ids are derived from positions so they are
-/// stable across reads. A message the agent loop injected stays in the turn it
-/// arrived in and is not an item (no protocol item represents it).
+/// message the person typed, and at an injected message when no turn is open;
+/// item ids are derived from positions so they are stable across reads. A
+/// message the agent loop injected is not an item (no protocol item represents
+/// it): it only opens its turn and stays in it.
 pub fn turns_from_messages(messages: &[AgentMessage], cwd: &str) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
+    let mut tracker = TurnTracker::default();
     let mut pending_tools: Vec<(String, String, Value, usize)> = Vec::new();
     // Files the current turn wrote, for its `resultFile` items.
     let mut written: Vec<String> = Vec::new();
     for (index, message) in messages.iter().enumerate() {
-        match message {
-            AgentMessage::User(user) => {
-                if !is_turn_start(message) {
-                    continue;
-                }
-                if let Some(turn) = turns.last_mut() {
-                    let files = result_file_items(&turn.id, &std::mem::take(&mut written));
-                    turn.items.extend(files);
-                }
-                let turn_id = rebuilt_turn_id(index);
-                turns.push(Turn {
-                    id: turn_id.clone(),
-                    items: vec![user_message_item(&format!("{turn_id}-user"), &user.content)],
-                    status: TurnStatus::Completed,
-                    error: None,
-                    started_at: Some(user.timestamp / 1000),
-                    completed_at: None,
-                    duration_ms: None,
-                });
-                pending_tools.clear();
+        if tracker.starts_turn(message) {
+            let AgentMessage::User(user) = message else {
+                continue;
+            };
+            if let Some(turn) = turns.last_mut() {
+                let files = result_file_items(&turn.id, &std::mem::take(&mut written));
+                turn.items.extend(files);
             }
+            let turn_id = rebuilt_turn_id(index);
+            let items = if is_injected_message(&user_text(user)) {
+                Vec::new()
+            } else {
+                vec![user_message_item(&format!("{turn_id}-user"), &user.content)]
+            };
+            turns.push(Turn {
+                id: turn_id,
+                items,
+                status: TurnStatus::Completed,
+                error: None,
+                started_at: Some(user.timestamp / 1000),
+                completed_at: None,
+                duration_ms: None,
+            });
+            pending_tools.clear();
+            continue;
+        }
+        match message {
             AgentMessage::Assistant(assistant) => {
                 let Some(turn) = turns.last_mut() else {
                     continue;
@@ -388,10 +424,14 @@ fn rebuilt_turn_id(index: usize) -> String {
 
 /// The id of the last turn [`turns_from_messages`] rebuilds (`None`: no turn yet).
 pub fn last_turn_id(messages: &[AgentMessage]) -> Option<String> {
-    messages
-        .iter()
-        .rposition(is_turn_start)
-        .map(rebuilt_turn_id)
+    let mut tracker = TurnTracker::default();
+    let mut last = None;
+    for (index, message) in messages.iter().enumerate() {
+        if tracker.starts_turn(message) {
+            last = Some(rebuilt_turn_id(index));
+        }
+    }
+    last
 }
 
 /// How many turns' plans a `thread/resume` replays: the most recent ones.
@@ -403,18 +443,17 @@ pub const KEPT_PLANS: usize = 20;
 /// origin, so every saved `TodoWrite` counts as the built-in one, as in the rebuilt items.
 pub fn plans_from_messages(messages: &[AgentMessage]) -> Vec<(String, Vec<TurnPlanStep>)> {
     let mut plans: Vec<(String, Vec<TurnPlanStep>)> = Vec::new();
+    let mut tracker = TurnTracker::default();
     let mut turn_id: Option<String> = None;
     // TodoWrite call id → its arguments, for its result.
     let mut calls: Vec<(String, Value)> = Vec::new();
     for (index, message) in messages.iter().enumerate() {
+        if tracker.starts_turn(message) {
+            turn_id = Some(rebuilt_turn_id(index));
+            calls.clear();
+            continue;
+        }
         match message {
-            AgentMessage::User(_) => {
-                if !is_turn_start(message) {
-                    continue;
-                }
-                turn_id = Some(rebuilt_turn_id(index));
-                calls.clear();
-            }
             AgentMessage::Assistant(assistant) if turn_id.is_some() => {
                 for block in &assistant.content {
                     if let Content::ToolCall(call) = block {
@@ -450,7 +489,14 @@ pub fn plans_from_messages(messages: &[AgentMessage]) -> Vec<(String, Vec<TurnPl
 /// whose user message has no assistant reply after it was cut off, so it reads `inProgress`;
 /// on an idle thread [`RunState::of_thread`] calls that `stopped`.
 pub fn last_turn_status(messages: &[AgentMessage]) -> Option<TurnStatus> {
-    let start = messages.iter().rposition(is_turn_start)?;
+    let mut tracker = TurnTracker::default();
+    let mut start = None;
+    for (index, message) in messages.iter().enumerate() {
+        if tracker.starts_turn(message) {
+            start = Some(index);
+        }
+    }
+    let start = start?;
     let last_reply = messages[start..].iter().rev().find_map(|m| match m {
         AgentMessage::Assistant(a) => Some(a.stop_reason),
         _ => None,
@@ -828,12 +874,56 @@ mod tests {
         assert_eq!(turns[0].id, "turn-0");
         assert_eq!(last_turn_id(&messages).as_deref(), Some("turn-0"));
         assert_eq!(last_turn_status(&messages), Some(TurnStatus::Completed));
-        // A notice before any prompt has no turn to attach to and is skipped.
-        let lead_in = vec![user(GLANCE_NOTICE), reply];
-        assert!(turns_from_messages(&lead_in, "/w").is_empty());
-        assert_eq!(last_turn_id(&lead_in), None);
-        assert_eq!(last_turn_status(&lead_in), None);
+        // A notice before any prompt opens the turn it starts, with the reply
+        // in it and no user item of its own.
+        let lead_in = vec![user(GLANCE_NOTICE), reply.clone()];
+        let turns = turns_from_messages(&lead_in, "/w");
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].id, "turn-0");
+        assert!(turns[0]
+            .items
+            .iter()
+            .all(|item| !matches!(item, ThreadItem::UserMessage { .. })));
+        assert!(matches!(
+            turns[0].items.last(),
+            Some(ThreadItem::AgentMessage { text, .. }) if text == "ok"
+        ));
+        assert_eq!(last_turn_id(&lead_in).as_deref(), Some("turn-0"));
+        assert_eq!(last_turn_status(&lead_in), Some(TurnStatus::Completed));
         assert!(plans_from_messages(&lead_in).is_empty());
+    }
+
+    #[test]
+    fn a_notice_after_compaction_starts_the_run_turn() {
+        let reply = AgentMessage::Assistant(AssistantMessage {
+            content: vec![Content::text("ok")],
+            stop_reason: hoocode_ai_types::StopReason::Stop,
+            ..Default::default()
+        });
+        let compaction =
+            AgentMessage::CompactionSummary(hoocode_agent_types::CompactionSummaryMessage {
+                summary: "earlier work".into(),
+                tokens_before: 1_000,
+                timestamp: 500,
+                ..Default::default()
+            });
+        for (messages, turn_id) in [
+            (
+                vec![compaction, user(GLANCE_NOTICE), reply.clone()],
+                "turn-1",
+            ),
+            (vec![user(GLANCE_NOTICE), reply], "turn-0"),
+        ] {
+            let turns = turns_from_messages(&messages, "/w");
+            assert_eq!(turns.len(), 1);
+            assert_eq!(turns[0].id, turn_id);
+            assert!(matches!(
+                turns[0].items.last(),
+                Some(ThreadItem::AgentMessage { text, .. }) if text == "ok"
+            ));
+            assert_eq!(last_turn_id(&messages).as_deref(), Some(turn_id));
+            assert_eq!(last_turn_status(&messages), Some(TurnStatus::Completed));
+        }
     }
 
     #[test]
