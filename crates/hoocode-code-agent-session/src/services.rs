@@ -660,12 +660,6 @@ impl JobNotices {
     }
 }
 
-/// The message that wakes an idle agent for finished jobs (see
-/// [`JobNotices::wake_pending`]). It names no job: the model call it starts
-/// appends the notices, marked as not typed by the user.
-pub const JOB_WAKE_MESSAGE: &str =
-    "[Notice from hoocode, not typed by the user] Background shell job(s) finished.";
-
 /// Whether the transcript has a reply after index `from` that did not fail. A
 /// transcript shorter than `from` was rewritten (compaction) after the call, so
 /// the call went through.

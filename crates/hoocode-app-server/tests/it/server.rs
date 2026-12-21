@@ -6,12 +6,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
-use hoocode_agent_types::AgentToolResult;
+use hoocode_agent_types::{AgentMessage, AgentToolResult};
 use hoocode_ai_provider_faux::{
     faux_assistant_message, faux_tool_call, register_faux_provider, FauxModelDefinition,
     FauxProvider, FauxProviderRegistration, FauxResponseStep, RegisterFauxProviderOptions,
 };
-use hoocode_ai_types::{Content, Model, StopReason, ThinkingLevel};
+use hoocode_ai_types::{
+    AssistantMessage, Content, Model, StopReason, ThinkingLevel, ToolCallContent,
+    ToolResultMessage, UserContent, UserMessage,
+};
 use hoocode_app_server::{
     AppServer, ModelEntry, SavedSession, ScopedInfo, ServerConfig, SessionFactory, SessionHooks,
 };
@@ -897,6 +900,81 @@ async fn steer_needs_the_active_turn_id() {
         .map(|i| i["text"].as_str().unwrap())
         .collect();
     assert_eq!(texts, vec!["first", "after steer"]);
+}
+
+/// A saved session with a background subagent's notice mid-run: `thread/read`
+/// rebuilds one turn, not two, and the notice is no item.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn thread_read_keeps_one_turn_when_a_notice_arrived() {
+    let s = setup(false);
+    let sessions = s.dir.join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let mut manager = SessionManager::create(s.dir.to_string_lossy(), Some(sessions));
+    let id = "thread-with-notice".to_string();
+    manager
+        .new_session(hoocode_code_session::NewSessionOptions {
+            id: Some(id.clone()),
+            ..Default::default()
+        })
+        .expect("a session file");
+    let user = |text: &str| {
+        AgentMessage::User(UserMessage {
+            content: UserContent::Text(text.into()),
+            timestamp: 1_000,
+        })
+    };
+    manager.append_message(user("audit the db layer"));
+    manager.append_message(AgentMessage::Assistant(AssistantMessage {
+        content: vec![Content::ToolCall(ToolCallContent {
+            id: "todo-1".into(),
+            name: "TodoWrite".into(),
+            arguments: json!({"todos": [{"content": "Audit the db layer", "status": "in_progress"}]}),
+            thought_signature: None,
+        })],
+        stop_reason: StopReason::ToolUse,
+        ..Default::default()
+    }));
+    manager.append_message(AgentMessage::ToolResult(ToolResultMessage {
+        duration_ms: None,
+        tool_call_id: "todo-1".into(),
+        tool_name: "TodoWrite".into(),
+        content: vec![],
+        details: None,
+        is_error: false,
+        timestamp: 2_000,
+    }));
+    manager.append_message(user(
+        "› ● explore#1  audit the db layer · done · haiku-5-5\n  toolu_01Hx7 · resume_task_id: explore#1 · full result below\nexplore#1 (\"audit the db layer\") finished ● — Mapped it.",
+    ));
+    manager.append_message(AgentMessage::Assistant(AssistantMessage {
+        content: vec![Content::text("done")],
+        stop_reason: StopReason::Stop,
+        timestamp: 3_000,
+        ..Default::default()
+    }));
+    hoocode_code_session::flush_session_writes(Duration::from_secs(1)).unwrap();
+    drop(manager);
+
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let read = c
+        .ok("thread/read", json!({"threadId": id, "includeTurns": true}))
+        .await;
+    let turns = read["thread"]["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 1, "{read}");
+    let items = turns[0]["items"].as_array().unwrap();
+    assert_eq!(
+        items.iter().filter(|i| i["type"] == "userMessage").count(),
+        1,
+        "the notice is no user item: {items:#?}"
+    );
+    assert!(items
+        .iter()
+        .any(|i| i["type"] == "agentMessage" && i["text"] == "done"));
+    assert!(!items.iter().any(|i| i["type"] == "userMessage"
+        && i["content"][0]["text"]
+            .as_str()
+            .is_some_and(|t| t.starts_with('›'))));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

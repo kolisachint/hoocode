@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: app-server threads keep one turn when a background result arrives (2026-12-21)
+- **A background result no longer splits an app-server thread into a second turn.** `thread/read` and `thread/resume` rebuilt a turn for every user message in the saved session, including the notices the agent loop injects on its own (a background subagent's result, a finished shell job's wake, a failed background tool). Those messages now stay in the turn they arrived in and are not items; the rebuild and the live stream share one detector with the TUI (`hoocode-agent-types`). A typed prompt still starts a new turn. A steer (`turn/steer`) still splits the turn on rebuild.
+
 ### Fixed: injected results draw one dim row (2026-12-20)
 - **A background tool's result or failure is no longer a typed prompt.** Its result with no run handle drew as a `›` prompt with the raw header. Now it is one dim row, ` ● <tool> finished`, and a failure is ` ⊗ <tool> failed`, or ` ⊗ background tool failed: <reason>` for an unexpected one. It stays out of the prompt history, and mid-run it folds into the running turn, as a notice does.
 - **A background resume that fails is answered like a fresh one.** Its failure is a notification with the run's own id, not an error result.
