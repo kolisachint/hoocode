@@ -135,6 +135,9 @@ async fn cancel_aborts_the_call(config: McpServerConfig) {
 async fn deadline_ends_a_slow_call(config: McpServerConfig) {
     let options = ClientOptions {
         request_timeout: Duration::from_millis(300),
+        // The handshake is not the deadline under test, and starting a
+        // process under a loaded machine can take longer than 300ms.
+        connect_timeout: Some(Duration::from_secs(5)),
         ..ClientOptions::default()
     };
     let client = connect(config, options).await;
