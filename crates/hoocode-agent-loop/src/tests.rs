@@ -1430,6 +1430,56 @@ fn background_result_header_falls_back_without_a_run_handle() {
     }
 }
 
+#[test]
+fn every_injected_header_the_loop_writes_is_recognised() {
+    let user_text_of = |message: AgentMessage| match message {
+        AgentMessage::User(user) => text_of(&user.content.blocks()),
+        other => panic!("not a user message: {other:?}"),
+    };
+    let glance = create_default_background_result_message(&finalized_outcome(
+        "toolu_01Hx7",
+        "Agent",
+        "explore#4 (\"audit the db layer\") finished ● — Mapped it.\n\
+         [model: anthropic/claude-haiku-5-5, effort high]\n\
+         resume_task_id: explore#4",
+        false,
+    ));
+    let failed_glance = create_default_background_result_message(&finalized_outcome(
+        "toolu_09zz",
+        "Agent",
+        "explore#1 failed ⊗ — provider timed out after 95s",
+        true,
+    ));
+    let fallback = create_default_background_result_message(&finalized_outcome(
+        "bg-1",
+        "bg",
+        "bg-result: hello",
+        false,
+    ));
+    let fallback_failed =
+        create_default_background_result_message(&finalized_outcome("bg-2", "bg", "boom", true));
+    let unexpected = background_result_message(
+        &context_with(vec![]),
+        &identity_config(),
+        SettledBackgroundTask::Failed("task panicked".into()),
+    );
+    for message in [glance, failed_glance, fallback, fallback_failed, unexpected] {
+        let text = user_text_of(message);
+        assert!(
+            hoocode_agent_types::is_injected_message(&text),
+            "unrecognised injected message: {text}"
+        );
+    }
+    // Typed text that only mentions the shapes is not injected.
+    for text in [
+        "Background tool \"bg\" is cool",
+        "I saw A background tool failed unexpectedly: before",
+        "run the tests",
+    ] {
+        assert!(!hoocode_agent_types::is_injected_message(text), "{text}");
+    }
+}
+
 #[tokio::test]
 async fn create_background_result_message_shapes_the_follow_up() {
     let bg = background_tool("bg", |args| Ok(echo_result("bg-result: ", &args)));
