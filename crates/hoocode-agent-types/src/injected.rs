@@ -47,21 +47,30 @@ pub fn is_injected_message(text: &str) -> bool {
 }
 
 /// `Background tool "<name>" (id <id>) finished:` / `failed:`, the header a
-/// background tool result gets when its body carries no run handle.
-fn fallback_header(text: &str) -> bool {
-    let Some(rest) = text.strip_prefix("Background tool \"") else {
-        return false;
-    };
-    let Some((name, rest)) = rest.split_once("\" (id ") else {
-        return false;
-    };
+/// background tool result gets when its body carries no run handle. Returns the
+/// tool name and whether it failed. Anchored at the start, so prose that only
+/// mentions the words does not match.
+pub fn parse_fallback_header(text: &str) -> Option<(&str, bool)> {
+    let rest = text.strip_prefix("Background tool \"")?;
+    let (name, rest) = rest.split_once("\" (id ")?;
     if name.is_empty() || name.contains('"') {
-        return false;
+        return None;
     }
-    let Some((id, rest)) = rest.split_once(") ") else {
-        return false;
-    };
-    !id.contains(')') && (rest.starts_with("finished:") || rest.starts_with("failed:"))
+    let (id, rest) = rest.split_once(") ")?;
+    if id.is_empty() || id.contains(')') {
+        return None;
+    }
+    if rest.starts_with("finished:") {
+        Some((name, false))
+    } else if rest.starts_with("failed:") {
+        Some((name, true))
+    } else {
+        None
+    }
+}
+
+fn fallback_header(text: &str) -> bool {
+    parse_fallback_header(text).is_some()
 }
 
 /// `Background agent <label> (<id>) finished:` / `failed:`, the label-first
@@ -141,6 +150,22 @@ mod tests {
         assert!(is_injected_message(
             "A background tool failed unexpectedly: task panicked"
         ));
+    }
+
+    #[test]
+    fn the_fallback_header_parses_its_name_and_state() {
+        assert_eq!(
+            parse_fallback_header("Background tool \"Agent\" (id toolu_01Hx7) finished:\nbody"),
+            Some(("Agent", false))
+        );
+        assert_eq!(
+            parse_fallback_header("Background tool \"bg\" (id bg-1) failed:boom"),
+            Some(("bg", true))
+        );
+        assert_eq!(
+            parse_fallback_header("Background tool \"Agent\" is cool"),
+            None
+        );
     }
 
     #[test]

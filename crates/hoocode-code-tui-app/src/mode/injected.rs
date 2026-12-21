@@ -3,25 +3,13 @@
 //! starts a run, but the person did not type it, so it is not a new turn of
 //! the task plan (`events.rs` `MessageStart` skips the store's reset for it).
 
-use std::sync::LazyLock;
-
 use hoocode_ai_types::{Content, UserMessage};
 use hoocode_code_agent_session::JOB_WAKE_MESSAGE;
 use hoocode_code_tui_widgets::injected_row::{InjectedMark, InjectedRowComponent};
-use regex::Regex;
 
 /// The loop's text for a background tool that settled unexpectedly
 /// (`background_result_message` in `hoocode-agent-loop`).
 const FAILED_UNEXPECTEDLY: &str = "A background tool failed unexpectedly: ";
-
-/// The fallback header of a background tool result whose body carries no run
-/// handle (`create_default_background_result_message`): `Background tool
-/// "<name>" (id <id>) finished:`, or `failed:`. Anchored at the start, so prose
-/// that only mentions the words does not match.
-static FALLBACK_HEADER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"^Background tool "([^"]+)" \(id [^)]+\) (finished|failed):"#)
-        .expect("fallback header")
-});
 
 /// The text of a user message: its text blocks, joined as the transcript reads them.
 pub(super) fn user_text(user: &UserMessage) -> String {
@@ -47,15 +35,13 @@ pub(super) fn injected_row(text: &str) -> Option<InjectedRowComponent> {
             "shell jobs finished",
         ));
     }
-    if let Some(caps) = FALLBACK_HEADER.captures(text) {
-        let mark = match &caps[2] {
-            "failed" => InjectedMark::Failed,
-            _ => InjectedMark::Finished,
+    if let Some((name, failed)) = hoocode_agent_types::parse_fallback_header(text) {
+        let (mark, state) = if failed {
+            (InjectedMark::Failed, "failed")
+        } else {
+            (InjectedMark::Finished, "finished")
         };
-        return Some(InjectedRowComponent::new(
-            mark,
-            format!("{} {}", &caps[1], &caps[2]),
-        ));
+        return Some(InjectedRowComponent::new(mark, format!("{name} {state}")));
     }
     text.strip_prefix(FAILED_UNEXPECTEDLY).map(|reason| {
         let first = reason.lines().next().unwrap_or("").trim();

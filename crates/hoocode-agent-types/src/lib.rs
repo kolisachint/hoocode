@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 pub mod injected;
-pub use injected::{is_injected_message, JOB_WAKE_MESSAGE};
+pub use injected::{is_injected_message, parse_fallback_header, JOB_WAKE_MESSAGE};
 pub mod tool_origin;
 pub use tool_origin::{
     collision_notices, valid_plugin_tool_name, Collision, ToolOrigin, ToolSelector,
