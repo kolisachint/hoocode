@@ -40,9 +40,10 @@ def _version_heading_re(version: str) -> re.Pattern[str]:
 def move_unreleased(text: str, version: str, date: str) -> str:
     """Return `text` with the `[Unreleased]` body under a new heading.
 
-    Returns `text` unchanged when `[Unreleased]` has no entries. Raises
-    `ChangelogError` when the version heading already exists or the file
-    has no `[Unreleased]` section.
+    Returns `text` unchanged when `[Unreleased]` has no entries (before
+    checking whether the version heading already exists). Raises
+    `ChangelogError` when the version heading already exists and `[Unreleased]`
+    has entries, or the file has no `[Unreleased]` section.
     """
     version = version[1:] if version.startswith("v") else version
     if not VERSION_RE.fullmatch(version):
@@ -51,13 +52,12 @@ def move_unreleased(text: str, version: str, date: str) -> str:
         raise ChangelogError(f"Cannot parse date: {date!r}")
 
     lines = text.splitlines()
-    if any(_version_heading_re(version).match(line) for line in lines):
-        raise ChangelogError(f"Changelog already has a [{version}] section")
-
-    try:
-        start = lines.index(UNRELEASED)
-    except ValueError:
-        raise ChangelogError("Changelog has no [Unreleased] section") from None
+    start = next(
+        (i for i, line in enumerate(lines) if line.rstrip() == UNRELEASED),
+        None,
+    )
+    if start is None:
+        raise ChangelogError("Changelog has no [Unreleased] section")
     end = next(
         (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
         len(lines),
@@ -70,6 +70,9 @@ def move_unreleased(text: str, version: str, date: str) -> str:
         body = body[:-1]
     if not body:
         return text
+
+    if any(_version_heading_re(version).match(line) for line in lines):
+        raise ChangelogError(f"Changelog already has a [{version}] section")
 
     tail = lines[end:]
     out = (
@@ -125,6 +128,22 @@ def _self_test() -> int:
 
     empty = "# Changelog\n\n## [Unreleased]\n\n## [1.0.0] - 2026-12-03\n"
     check("no-op", move_unreleased(empty, "1.0.1", "2026-12-22") == empty)
+    check(
+        "empty no-op before duplicate check",
+        move_unreleased(empty, "1.0.0", "2026-12-22") == empty,
+    )
+    check(
+        "empty heading with trailing whitespace",
+        move_unreleased(
+            "## [Unreleased]   \n\n## [1.0.0] - 2026-12-03\n", "1.0.0", "2026-12-22"
+        )
+        == "## [Unreleased]   \n\n## [1.0.0] - 2026-12-03\n",
+    )
+    check(
+        "heading with trailing whitespace moves",
+        move_unreleased("## [Unreleased]   \n\n- wip\n", "2.0.0", "2027-01-01")
+        == "## [Unreleased]   \n\n## [2.0.0] - 2027-01-01\n\n- wip\n",
+    )
 
     try:
         move_unreleased(sample, "1.0.0", "2026-12-22")
@@ -138,7 +157,7 @@ def _self_test() -> int:
     except ChangelogError:
         check("missing Unreleased rejected", True)
 
-    # File-level behaviour, plus the CLI exit codes on a copy of the file.
+    # File-level behaviour, plus the CLI exit codes on copies of the file.
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "CHANGELOG.md"
         path.write_text(sample)
@@ -146,21 +165,41 @@ def _self_test() -> int:
         check("file move content", "## [1.0.1] - 2026-12-22" in path.read_text())
         check("file no-op after move", not bump_changelog(path, "1.0.2", "2026-12-23"))
 
+        # The file now has an empty [Unreleased] and a [1.0.1] heading: the
+        # empty body wins, so the duplicate version is a no-op, exit zero.
         env = {**os.environ, "HOOCODE_CHANGELOG_PATH": str(path)}
-        dup = subprocess.run(
+        noop = subprocess.run(
             [sys.executable, str(Path(__file__).resolve()), "1.0.1", "2026-12-22"],
             capture_output=True,
             text=True,
             env=env,
         )
-        check("cli duplicate exits non-zero", dup.returncode != 0)
-        noop = subprocess.run(
-            [sys.executable, str(Path(__file__).resolve()), "1.0.2", "2026-12-23"],
+        check("cli empty no-op exits zero despite duplicate", noop.returncode == 0)
+
+        dup_path = Path(tmp) / "DUP.md"
+        dup_path.write_text(sample)
+        dup_env = {**os.environ, "HOOCODE_CHANGELOG_PATH": str(dup_path)}
+        dup = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), "1.0.0", "2026-12-22"],
             capture_output=True,
             text=True,
-            env=env,
+            env=dup_env,
         )
-        check("cli no-op exits zero", noop.returncode == 0)
+        check("cli duplicate exits non-zero", dup.returncode != 0)
+        spaced_path = Path(tmp) / "SPACED.md"
+        spaced_path.write_text("## [Unreleased]   \n\n- wip\n")
+        spaced_env = {**os.environ, "HOOCODE_CHANGELOG_PATH": str(spaced_path)}
+        spaced = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), "2.0.0", "2027-01-01"],
+            capture_output=True,
+            text=True,
+            env=spaced_env,
+        )
+        check(
+            "cli trailing whitespace on heading moves",
+            spaced.returncode == 0
+            and "## [2.0.0] - 2027-01-01" in spaced_path.read_text(),
+        )
 
     if failures:
         print(f"bump_changelog self-test FAILED: {failures}", file=sys.stderr)
