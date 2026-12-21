@@ -28,6 +28,7 @@ pub mod tree;
 
 pub use auto_name::{parse_name_reply, pick_naming_model, AutoNameMode};
 pub use compaction::{CompactionPlan, CompactionReason};
+pub use hoocode_agent_types::JOB_WAKE_MESSAGE;
 pub use hooks::{
     CommandFuture, ExpandedInput, ExtensionCommandInfo, ExtensionError, ExtensionHooks,
     ExtensionSummary, ExtensionUiRequest, ForkPosition, NoExtensions, NotifyLevel, ResourceLoader,
@@ -45,7 +46,7 @@ pub use runtime::{
 pub use services::{
     create_agent_session, create_agent_session_services, default_base_tools,
     AgentSessionRuntimeDiagnostic, AgentSessionServices, CreateAgentSessionOptions,
-    CreatedAgentSession, DiagnosticKind, NoTools, JOB_WAKE_MESSAGE,
+    CreatedAgentSession, DiagnosticKind, NoTools,
 };
 pub use session::{
     compaction_result_json, AgentSession, AgentSessionConfig, AgentSessionError, AgentSessionEvent,

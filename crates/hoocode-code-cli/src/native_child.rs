@@ -750,6 +750,20 @@ mod tests {
             out.sort();
             out
         }
+
+        /// Wait, bounded, for `count` agent-started receipts: `agentStarted`
+        /// is a notification, so the helper writes its receipt after
+        /// `register_child` returns.
+        async fn wait_for_agent_started_receipts(&self, count: usize) -> Vec<PathBuf> {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let receipts = self.agent_started_receipts();
+                if receipts.len() >= count || std::time::Instant::now() >= deadline {
+                    return receipts;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
     }
 
     /// Only pre-send failures are recoverable: a connect failure or an auth
@@ -895,7 +909,7 @@ mod tests {
             .expect("first ensure registers");
         let supervisor = fixture.holder.supervisor().expect("supervisor");
         assert_eq!(supervisor.spawn_count("demo"), 1);
-        assert_eq!(fixture.agent_started_receipts().len(), 1);
+        assert_eq!(fixture.wait_for_agent_started_receipts(1).await.len(), 1);
         // The retry mints a fresh token under the same task id.
         host.child_ended("t1").await;
         // Delete the announcement: the retry must announce the fresh token
@@ -909,7 +923,7 @@ mod tests {
             .expect("the retry registers again");
         assert_eq!(supervisor.spawn_count("demo"), 1, "no restart");
         assert_eq!(
-            fixture.agent_started_receipts().len(),
+            fixture.wait_for_agent_started_receipts(1).await.len(),
             1,
             "the fresh token is announced again"
         );

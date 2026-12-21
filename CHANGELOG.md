@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: app-server threads keep one turn when a background result arrives (2026-12-21)
+- **A background result no longer splits an app-server thread into a second turn.** `thread/read` and `thread/resume` rebuilt a turn for every user message in the saved session, including the notices the agent loop injects on its own (a background subagent's result, a finished shell job's wake, a failed background tool). Those messages now stay in the turn they arrived in and are not items; the rebuild shares one detector with the TUI (`hoocode-agent-types`). A typed prompt still starts a new turn. A steer (`turn/steer`) still splits the turn on rebuild.
+
+### Fixed: the in-app changelog shows 1.0.x releases again (2026-12-21)
+- **Releases 1.0.9 to 1.0.21 now have their own `## [x.y.z]` sections.** Their entries sat under `[Unreleased]`, which the in-app changelog skips, so the startup "what's new" notice named 1.0.0 and `/changelog` showed none of them. Each entry now sits under the first release that contained its change.
+- **A release moves `[Unreleased]` into its own version section.** `scripts/bump_changelog.py` runs in `release.yml` at bump time, so a new release's entries leave `[Unreleased]` empty for the next cycle. `/changelog` now lists the newest version first, like the file and the startup notice.
+
+## [1.0.21] - 2026-12-20
+
 ### Fixed: injected results draw one dim row (2026-12-20)
 - **A background tool's result or failure is no longer a typed prompt.** Its result with no run handle drew as a `›` prompt with the raw header. Now it is one dim row, ` ● <tool> finished`, and a failure is ` ⊗ <tool> failed`, or ` ⊗ background tool failed: <reason>` for an unexpected one. It stays out of the prompt history, and mid-run it folds into the running turn, as a notice does.
 - **A background resume that fails is answered like a fresh one.** Its failure is a notification with the run's own id, not an error result.
@@ -25,13 +34,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A notice whose answer AgentOutput already showed draws nothing.** The AgentOutput row above holds the result, so the notice was a duplicate. Its turn still opens, so the outline and the turn's landing are unchanged. A notice with an answer, and a failed or cancelled one, draw as before.
 - **The notice lines up with the tool rows.** Its `●` sits one column in, under the tool rows' mark, and its opened rows (the Markdown answer and the model line) start at column 4, the column a tool body uses.
 
+## [1.0.20] - 2026-12-20
+
 ### Fixed: a finished background run shows once in the transcript (2026-12-20)
 - **A background subagent's result no longer draws twice.** It was a `› ●` header with the raw result text, then the notice row. Now it is the notice alone: one line, collapsed by default (`● explore#1  Scout perf · 5m20s · deepseek-v4.1-flash`). Opened (click, Enter or `ctrl+x o`), it shows the subagent's full answer rendered as Markdown, then its model line. The text the model receives is unchanged.
+
+## [1.0.19] - 2026-12-18
 
 ### Changed: subscription model lists match Claude, Codex and Gemini CLI (2026-12-18)
 - **Codex (ChatGPT plan):** adds `openai-codex/gpt-6.1-terra`, `gpt-6.2-astra`, `gpt-6.2-sol` and `gpt-6.3-astra`, and removes the 10 models that the Codex CLI and models.dev no longer list (`gpt-5.1`, `gpt-5.1-codex-max`, `gpt-5.1-codex-mini`, `gpt-5.2`, `gpt-5.2-codex`, `gpt-5.3-codex`, `gpt-5.3-codex-spark`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.6`). `gpt-6.1-sol`, `gpt-6.1-terra` and `gpt-6.2-sol` get the 500K context that Codex gives them.
 - **Gemini CLI (Cloud Code Assist):** adds `google-gemini-cli/gemini-3.1-flash-lite` (now GA) and `gemini-3.5-flash-lite`, and removes `gemini-3.1-flash-lite-preview` and `gemini-3.7-flash`, which Gemini CLI no longer offers.
 - **Claude:** removes `anthropic/claude-sonnet-4-5`, retired by Anthropic on 2026-11-30. `claude-opus-4-5` stays until its retirement on 2027-01-22.
+
+## [1.0.18] - 2026-12-18
 
 ### Changed: model catalog refresh and retired OpenCode models removed (2026-12-18)
 - **New OpenCode Go models.** `opencode-go/muse-ember-1.1`, `opencode-go/subq-savant-1.4-free` and `opencode-go/deepseek-v4.1-flash-fast`, from the models.dev sync of 2026-12-18 (57 models added across providers, 27 price changes).
@@ -40,23 +55,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Muse Ember and SubQ Savant send valid reasoning efforts.** Neither accepts `none`, so Off is not offered for them; Savant offers low, high and max (xhigh).
 - **Dependencies:** the cargo minor/patch group, process-wrap 11, jsonschema 0.66, fancy-regex 0.21, windows-sys 0.61 and sccache-action 0.0.11.
 
+## [1.0.17] - 2026-12-17
+
 ### Fixed: subagents get a final summary at their token limit (2026-12-17)
 - **A subagent that hits its token limit still reports.** At 80% it is asked to wrap up, as before. A turn that jumps from below 80% past 100% now gets the limit steer too; before, it was stopped with no steer and an empty report. At 100% the run is asked for its summary with no more tool calls, and is stopped only two turns after the turn that crossed the limit, so the model can answer. A run that ends on its own in that time keeps its final text. While the token limit speaks (its steer turn and the grace turns), the repeated-call check stays quiet, so the model gets one instruction.
 
 ### Fixed: context GC keeps the prompt cache (2026-12-17)
 - **Context GC no longer rewrites earlier tool results on every call.** Stubs land in batches when context pressure crosses 60% or 80%, or drops after a compaction, and their text is fixed from then on. Between those points the earlier messages are sent unchanged, so the provider's prompt cache stays valid. Subagents were hitting their token limit through cache rewrites. Below 60% context, superseded reads stay in context (Edit still fails on stale text). A provider that reuses tool call ids (`call_0`) no longer gets a stub on the wrong result: each result is matched to its own call.
 
+## [1.0.16] - 2026-12-17
+
 ### Changed: app-server keeps each turn's plan (2026-12-17)
 - **`thread/resume` replays the plans of earlier turns.** A client that resumes a thread gets one `turn/plan/updated` for each of the last 20 turns that set a plan with `TodoWrite`, oldest first, each with its own `turnId` (the id the turn has in `thread.turns`); a running turn's latest plan comes last. Before, only a running turn's plan was replayed, so an idle thread showed none. A later `TodoWrite` in the same turn still replaces that turn's plan. Plans are rebuilt from the saved session, so they survive a restart. The TUI is unchanged.
+
+## [1.0.15] - 2026-12-15
 
 ### Fixed: app-server threads use `developerInstructions` (2026-12-15)
 - **`thread/start` and `thread/resume` take `developerInstructions`.** The text is added to the thread's system prompt. Before, it was accepted and dropped, so the model never saw it. On `thread/resume` it replaces the thread's instructions between turns; a thread opened from disk has none until a resume gives them.
 
+## [1.0.14] - 2026-12-15
+
 ### Added: "ask once" approval policy for app-server threads (2026-12-15)
 - **`approvalPolicy: "on-first-request"`.** A thread asks as `on-request` does until the person accepts one request; after that it runs what the workspace's mode would ask about without asking again. A change to hoocode's own project config still asks, a decline does not count, and a reloaded thread starts asking again. hoomate uses it for "Ask once per task".
 
-### Added: app-server threads take an approval policy and a sandbox (2026-12-13)
-- **`approvalPolicy` and `sandbox` on `thread/start` and `thread/resume`.** `untrusted` asks before every tool that can act, even a read-only shell command; `never` asks nothing (a change to hoocode's own project config is still blocked); `on-request`, the default, keeps the workspace's mode. `read-only` blocks file writes and `workspace-write` keeps them inside the thread's folder; shell commands are not sandboxed. The thread's response reports the values it runs with, instead of fixed ones.
+## [1.0.13] - 2026-12-14
+
+### Added: app-server plan updates and result files (2026-12-13)
+- **`turn/plan/updated`.** Each time the model updates its plan with `TodoWrite`, app-server clients get the whole list (`step`, and `status` of `pending`, `inProgress` or `completed`). A client that resumes a thread during a turn gets the latest plan.
+- **`resultFile` items.** When a turn ends, it lists each file that `Write` or `Edit` changed, once, with its absolute path, a `kind` (`markdown`, `html`, `image`, `pdf`, `code`, `other`) and a `title` (a Markdown file's first heading, else its name). `thread/read` and `thread/resume` show them too. Files written by shell commands are not listed.
+
+## [1.0.12] - 2026-12-13
 
 ### Added: app-server threads and tool items carry a run state (2026-12-13)
 - **`state` on threads and tool items.** One word a client can show without working it out: `todo`, `running`, `waiting` (an approval or a question is open), `failed` (an error ended it), `stopped` (an interrupt or a declined approval) or `done`. Threads send it on `thread/start`, `thread/resume`, `thread/read` and every `thread/status/changed`; `thread/list` leaves it `null` for threads it has not loaded. The existing `status` fields are unchanged.
@@ -65,15 +93,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`◌` means waiting on you.** It joins `●` `◉` `○` `⊗` in the TUI glyph set.
 - **Subagent results use the same marks.** A background run now reads `finished ●`, `failed ⊗` or `cancelled ⊗` (was `✓`, `✗`, `⊘`). Saved sessions with the old marks still show correctly.
 
+## [1.0.11] - 2026-12-13
+
+### Added: app-server threads take an approval policy and a sandbox (2026-12-13)
+- **`approvalPolicy` and `sandbox` on `thread/start` and `thread/resume`.** `untrusted` asks before every tool that can act, even a read-only shell command; `never` asks nothing (a change to hoocode's own project config is still blocked); `on-request`, the default, keeps the workspace's mode. `read-only` blocks file writes and `workspace-write` keeps them inside the thread's folder; shell commands are not sandboxed. The thread's response reports the values it runs with, instead of fixed ones.
+
 ### Added: app-server clients can answer the model's questions (2026-12-13)
 - **`AskUserQuestion` over app-server.** A client that sends `capabilities.requestUserInput: true` in `initialize` gets the model's questions as the `item/tool/requestUserInput` server request, with each question's options, the recommended one and whether a free answer is allowed. The turn waits for the answer, and the thread shows `waitingOnUserInput` meanwhile. Other clients see no change: the model is told there is no screen to ask on.
+
+## [1.0.10] - 2026-12-13
 
 ### Added: app-server clients can register their own tools (2026-12-13)
 - **`dynamicTools` on `thread/start` and `thread/resume`.** A client lists tools (`name`, `description`, `inputSchema`) that it runs itself. The model calls them like any other tool; each call reaches the client as the `item/tool/call` server request, and the turn waits for its `contentItems` and `success`. They are not gated, their items are `dynamicToolCall` with origin `client`, and an invalid or taken name rejects the request. Clients that send no `dynamicTools` see no change.
 
-### Added: app-server plan updates and result files (2026-12-13)
-- **`turn/plan/updated`.** Each time the model updates its plan with `TodoWrite`, app-server clients get the whole list (`step`, and `status` of `pending`, `inProgress` or `completed`). A client that resumes a thread during a turn gets the latest plan.
-- **`resultFile` items.** When a turn ends, it lists each file that `Write` or `Edit` changed, once, with its absolute path, a `kind` (`markdown`, `html`, `image`, `pdf`, `code`, `other`) and a `title` (a Markdown file's first heading, else its name). `thread/read` and `thread/resume` show them too. Files written by shell commands are not listed.
+## [1.0.9] - 2026-12-11
 
 ### Fixed: `/update` and `hoocode update` (2026-12-11)
 - **macOS: an update started as `hoo` now updates `hoocode`.** macOS names the link a binary was started through, so the update replaced the `hoo` link with a copy and left `hoocode` on the old release. The update now resolves links first, and a curl install's `hoo` copy left by an earlier update is linked back to `hoocode`.

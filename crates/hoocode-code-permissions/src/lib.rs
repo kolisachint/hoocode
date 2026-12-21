@@ -1517,6 +1517,41 @@ mod tests {
         tempfile::tempdir().unwrap()
     }
 
+    /// Serializes tests that redirect the agent dir: it is process-global.
+    static AGENT_DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Points `HOOCODE_CODING_AGENT_DIR` at an empty temp dir, restoring it on
+    /// drop, so a developer's global `hoo-config.json` (for example
+    /// `skip_permissions: true`) cannot decide a gate result.
+    struct EmptyAgentDir {
+        _guard: std::sync::MutexGuard<'static, ()>,
+        saved: Option<std::ffi::OsString>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl EmptyAgentDir {
+        fn new() -> Self {
+            let guard = AGENT_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let dir = tempfile::tempdir().unwrap();
+            let saved = std::env::var_os("HOOCODE_CODING_AGENT_DIR");
+            std::env::set_var("HOOCODE_CODING_AGENT_DIR", dir.path());
+            Self {
+                _guard: guard,
+                saved,
+                _dir: dir,
+            }
+        }
+    }
+
+    impl Drop for EmptyAgentDir {
+        fn drop(&mut self) {
+            match &self.saved {
+                Some(value) => std::env::set_var("HOOCODE_CODING_AGENT_DIR", value),
+                None => std::env::remove_var("HOOCODE_CODING_AGENT_DIR"),
+            }
+        }
+    }
+
     fn build_config() -> HooConfig {
         json!({"active_mode": "build", "modes": {"build": {}}})
             .as_object()
@@ -1656,6 +1691,7 @@ mod tests {
 
     #[test]
     fn detached_in_tool_request_is_denied_and_never_parks() {
+        let _agent = EmptyAgentDir::new();
         let dir = fresh_cwd();
         let gate =
             HooPermissionGate::new(dir.path().to_path_buf(), ApprovalChannel::Detached, None);

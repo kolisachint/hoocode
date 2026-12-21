@@ -129,7 +129,6 @@ hoocode-agent-mcp = { path = "crates/hoocode-agent-mcp" }
 hoocode-agent-session = { path = "crates/hoocode-agent-session" }
 hoocode-agent-types = { path = "crates/hoocode-agent-types" }
 
-hoocode-code-capabilities = { path = "crates/hoocode-code-capabilities" }
 hoocode-code-cli = { path = "crates/hoocode-code-cli" }
 hoocode-code-paths = { path = "crates/hoocode-code-paths" }
 hoocode-code-update = { path = "crates/hoocode-code-update" }
@@ -139,7 +138,6 @@ hoocode-code-tool-search = { path = "crates/hoocode-code-tool-search" }
 hoocode-code-scheduler = { path = "crates/hoocode-code-scheduler" }
 hoocode-code-task-store = { path = "crates/hoocode-code-task-store" }
 hoocode-code-tools-optin = { path = "crates/hoocode-code-tools-optin" }
-hoocode-code-main = { path = "crates/hoocode-code-main" }
 hoocode-code-media = { path = "crates/hoocode-code-media" }
 hoocode-code-models = { path = "crates/hoocode-code-models" }
 hoocode-code-auth = { path = "crates/hoocode-code-auth" }

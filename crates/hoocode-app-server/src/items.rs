@@ -1,6 +1,8 @@
 //! hoocode messages and tool calls → Codex thread items. Pure functions.
 
-use hoocode_agent_types::{AgentMessage, AgentToolResult, ToolOrigin};
+use std::borrow::Cow;
+
+use hoocode_agent_types::{is_injected_message, AgentMessage, AgentToolResult, ToolOrigin};
 use hoocode_ai_types::{Content, UserContent};
 use hoocode_app_server_protocol::{
     DynamicToolCallStatus, FileUpdateChange, ItemStatus, PatchChangeKind, ResultFileKind, RunState,
@@ -237,32 +239,88 @@ pub fn user_message_item(id: &str, content: &UserContent) -> ThreadItem {
     }
 }
 
+/// The text of a user message: its text blocks, joined as the transcript reads them.
+fn user_text(user: &hoocode_ai_types::UserMessage) -> Cow<'_, str> {
+    match &user.content {
+        UserContent::Text(text) => Cow::Borrowed(text.as_str()),
+        UserContent::Blocks(blocks) => Cow::Owned(content_text(blocks)),
+    }
+}
+
+/// Tracks whether a rebuilt turn is open as a saved session is scanned, so the
+/// four functions below cannot disagree on where a turn starts.
+#[derive(Default)]
+struct TurnTracker {
+    open: bool,
+}
+
+impl TurnTracker {
+    /// Whether `m` starts a turn: a message the person typed always does; a
+    /// message the agent loop injected itself (a background result, a shell
+    /// wake, a failure) starts one only when no turn is open (a session that
+    /// begins with a notice, or a wake after the previous reply). Also updates
+    /// the open state: a turn opens with its starting message, tool use keeps
+    /// it open, and an assistant's final reply closes it.
+    fn starts_turn(&mut self, m: &AgentMessage) -> bool {
+        match m {
+            AgentMessage::User(user) => {
+                let starts = !is_injected_message(&user_text(user)) || !self.open;
+                if starts {
+                    self.open = true;
+                }
+                starts
+            }
+            AgentMessage::Assistant(assistant) => {
+                if self.open {
+                    self.open =
+                        matches!(assistant.stop_reason, hoocode_ai_types::StopReason::ToolUse);
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+}
+
 /// Rebuild turns from a saved session's messages. A turn starts at each user
-/// message; item ids are derived from positions so they are stable across reads.
+/// message the person typed, and at an injected message when no turn is open;
+/// item ids are derived from positions so they are stable across reads. A
+/// message the agent loop injected is not an item (no protocol item represents
+/// it): it only opens its turn and stays in it.
 pub fn turns_from_messages(messages: &[AgentMessage], cwd: &str) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
+    let mut tracker = TurnTracker::default();
     let mut pending_tools: Vec<(String, String, Value, usize)> = Vec::new();
     // Files the current turn wrote, for its `resultFile` items.
     let mut written: Vec<String> = Vec::new();
     for (index, message) in messages.iter().enumerate() {
-        match message {
-            AgentMessage::User(user) => {
-                if let Some(turn) = turns.last_mut() {
-                    let files = result_file_items(&turn.id, &std::mem::take(&mut written));
-                    turn.items.extend(files);
-                }
-                let turn_id = rebuilt_turn_id(index);
-                turns.push(Turn {
-                    id: turn_id.clone(),
-                    items: vec![user_message_item(&format!("{turn_id}-user"), &user.content)],
-                    status: TurnStatus::Completed,
-                    error: None,
-                    started_at: Some(user.timestamp / 1000),
-                    completed_at: None,
-                    duration_ms: None,
-                });
-                pending_tools.clear();
+        if tracker.starts_turn(message) {
+            let AgentMessage::User(user) = message else {
+                continue;
+            };
+            if let Some(turn) = turns.last_mut() {
+                let files = result_file_items(&turn.id, &std::mem::take(&mut written));
+                turn.items.extend(files);
             }
+            let turn_id = rebuilt_turn_id(index);
+            let items = if is_injected_message(&user_text(user)) {
+                Vec::new()
+            } else {
+                vec![user_message_item(&format!("{turn_id}-user"), &user.content)]
+            };
+            turns.push(Turn {
+                id: turn_id,
+                items,
+                status: TurnStatus::Completed,
+                error: None,
+                started_at: Some(user.timestamp / 1000),
+                completed_at: None,
+                duration_ms: None,
+            });
+            pending_tools.clear();
+            continue;
+        }
+        match message {
             AgentMessage::Assistant(assistant) => {
                 let Some(turn) = turns.last_mut() else {
                     continue;
@@ -368,10 +426,14 @@ fn rebuilt_turn_id(index: usize) -> String {
 
 /// The id of the last turn [`turns_from_messages`] rebuilds (`None`: no turn yet).
 pub fn last_turn_id(messages: &[AgentMessage]) -> Option<String> {
-    messages
-        .iter()
-        .rposition(|m| matches!(m, AgentMessage::User(_)))
-        .map(rebuilt_turn_id)
+    let mut tracker = TurnTracker::default();
+    let mut last = None;
+    for (index, message) in messages.iter().enumerate() {
+        if tracker.starts_turn(message) {
+            last = Some(rebuilt_turn_id(index));
+        }
+    }
+    last
 }
 
 /// How many turns' plans a `thread/resume` replays: the most recent ones.
@@ -383,15 +445,17 @@ pub const KEPT_PLANS: usize = 20;
 /// origin, so every saved `TodoWrite` counts as the built-in one, as in the rebuilt items.
 pub fn plans_from_messages(messages: &[AgentMessage]) -> Vec<(String, Vec<TurnPlanStep>)> {
     let mut plans: Vec<(String, Vec<TurnPlanStep>)> = Vec::new();
+    let mut tracker = TurnTracker::default();
     let mut turn_id: Option<String> = None;
     // TodoWrite call id → its arguments, for its result.
     let mut calls: Vec<(String, Value)> = Vec::new();
     for (index, message) in messages.iter().enumerate() {
+        if tracker.starts_turn(message) {
+            turn_id = Some(rebuilt_turn_id(index));
+            calls.clear();
+            continue;
+        }
         match message {
-            AgentMessage::User(_) => {
-                turn_id = Some(rebuilt_turn_id(index));
-                calls.clear();
-            }
             AgentMessage::Assistant(assistant) if turn_id.is_some() => {
                 for block in &assistant.content {
                     if let Content::ToolCall(call) = block {
@@ -424,12 +488,18 @@ pub fn plans_from_messages(messages: &[AgentMessage]) -> Vec<(String, Vec<TurnPl
 }
 
 /// The last turn's status, read from the end of a saved session (`None`: no turn yet). A turn
-/// whose user message has no assistant reply after it was cut off, so it reads `inProgress`;
-/// on an idle thread [`RunState::of_thread`] calls that `stopped`.
+/// with no assistant reply after its start was cut off, so it reads `inProgress`; on an idle
+/// thread [`RunState::of_thread`] calls that `stopped`. An injected wake message starts such a
+/// turn when the reply before it closed the previous one.
 pub fn last_turn_status(messages: &[AgentMessage]) -> Option<TurnStatus> {
-    let start = messages
-        .iter()
-        .rposition(|m| matches!(m, AgentMessage::User(_)))?;
+    let mut tracker = TurnTracker::default();
+    let mut start = None;
+    for (index, message) in messages.iter().enumerate() {
+        if tracker.starts_turn(message) {
+            start = Some(index);
+        }
+    }
+    let start = start?;
     let last_reply = messages[start..].iter().rev().find_map(|m| match m {
         AgentMessage::Assistant(a) => Some(a.stop_reason),
         _ => None,
@@ -730,6 +800,150 @@ mod tests {
         ));
     }
 
+    /// A background subagent's notice as the loop writes it.
+    const GLANCE_NOTICE: &str = "› ● explore#1  audit the db layer · done · haiku-5-5\n  toolu_01Hx7 · resume_task_id: explore#1 · full result below\nexplore#1 (\"audit the db layer\") finished ● — Mapped it.";
+
+    fn todo_turn() -> Vec<AgentMessage> {
+        vec![
+            AgentMessage::Assistant(AssistantMessage {
+                content: vec![Content::ToolCall(ToolCallContent {
+                    id: "todo-1".into(),
+                    name: "TodoWrite".into(),
+                    arguments: json!({"todos": [{"content": "Audit the db layer", "status": "in_progress"}]}),
+                    thought_signature: None,
+                })],
+                stop_reason: hoocode_ai_types::StopReason::ToolUse,
+                timestamp: 2_000,
+                ..Default::default()
+            }),
+            AgentMessage::ToolResult(ToolResultMessage {
+                duration_ms: None,
+                tool_call_id: "todo-1".into(),
+                tool_name: "TodoWrite".into(),
+                content: vec![],
+                details: None,
+                is_error: false,
+                timestamp: 3_000,
+            }),
+        ]
+    }
+
+    #[test]
+    fn a_background_notice_mid_run_keeps_one_turn_and_its_plan() {
+        let mut messages = vec![user("audit the db layer")];
+        messages.extend(todo_turn());
+        messages.push(user(GLANCE_NOTICE));
+        messages.push(AgentMessage::Assistant(AssistantMessage {
+            content: vec![Content::text("done")],
+            stop_reason: hoocode_ai_types::StopReason::Stop,
+            timestamp: 5_000,
+            ..Default::default()
+        }));
+        let turns = turns_from_messages(&messages, "/w");
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].id, "turn-0");
+        // The notice is not an item, and the person's prompt is the only user item.
+        assert_eq!(
+            turns[0]
+                .items
+                .iter()
+                .filter(|i| matches!(i, ThreadItem::UserMessage { .. }))
+                .count(),
+            1
+        );
+        assert!(matches!(
+            turns[0].items.last(),
+            Some(ThreadItem::AgentMessage { text, .. }) if text == "done"
+        ));
+        // The plan is rebuilt once, under the one turn's id.
+        let plans = plans_from_messages(&messages);
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].0, "turn-0");
+        assert_eq!(plans[0].1[0].step, "Audit the db layer");
+        assert_eq!(last_turn_id(&messages).as_deref(), Some("turn-0"));
+        assert_eq!(last_turn_status(&messages), Some(TurnStatus::Completed));
+    }
+
+    #[test]
+    fn a_notice_at_the_start_of_a_run_starts_no_turn_of_its_own() {
+        let reply = AgentMessage::Assistant(AssistantMessage {
+            content: vec![Content::text("ok")],
+            stop_reason: hoocode_ai_types::StopReason::Stop,
+            ..Default::default()
+        });
+        let messages = vec![user("start"), user(GLANCE_NOTICE), reply.clone()];
+        let turns = turns_from_messages(&messages, "/w");
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].id, "turn-0");
+        assert_eq!(last_turn_id(&messages).as_deref(), Some("turn-0"));
+        assert_eq!(last_turn_status(&messages), Some(TurnStatus::Completed));
+        // A notice before any prompt opens the turn it starts, with the reply
+        // in it and no user item of its own.
+        let lead_in = vec![user(GLANCE_NOTICE), reply.clone()];
+        let turns = turns_from_messages(&lead_in, "/w");
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].id, "turn-0");
+        assert!(turns[0]
+            .items
+            .iter()
+            .all(|item| !matches!(item, ThreadItem::UserMessage { .. })));
+        assert!(matches!(
+            turns[0].items.last(),
+            Some(ThreadItem::AgentMessage { text, .. }) if text == "ok"
+        ));
+        assert_eq!(last_turn_id(&lead_in).as_deref(), Some("turn-0"));
+        assert_eq!(last_turn_status(&lead_in), Some(TurnStatus::Completed));
+        assert!(plans_from_messages(&lead_in).is_empty());
+    }
+
+    #[test]
+    fn a_notice_after_compaction_starts_the_run_turn() {
+        let reply = AgentMessage::Assistant(AssistantMessage {
+            content: vec![Content::text("ok")],
+            stop_reason: hoocode_ai_types::StopReason::Stop,
+            ..Default::default()
+        });
+        let compaction =
+            AgentMessage::CompactionSummary(hoocode_agent_types::CompactionSummaryMessage {
+                summary: "earlier work".into(),
+                tokens_before: 1_000,
+                timestamp: 500,
+                ..Default::default()
+            });
+        for (messages, turn_id) in [
+            (
+                vec![compaction, user(GLANCE_NOTICE), reply.clone()],
+                "turn-1",
+            ),
+            (vec![user(GLANCE_NOTICE), reply], "turn-0"),
+        ] {
+            let turns = turns_from_messages(&messages, "/w");
+            assert_eq!(turns.len(), 1);
+            assert_eq!(turns[0].id, turn_id);
+            assert!(matches!(
+                turns[0].items.last(),
+                Some(ThreadItem::AgentMessage { text, .. }) if text == "ok"
+            ));
+            assert_eq!(last_turn_id(&messages).as_deref(), Some(turn_id));
+            assert_eq!(last_turn_status(&messages), Some(TurnStatus::Completed));
+        }
+    }
+
+    #[test]
+    fn a_typed_second_prompt_still_starts_a_second_turn() {
+        let mut messages = vec![user("first")];
+        messages.extend(todo_turn());
+        messages.push(user(GLANCE_NOTICE));
+        messages.push(user("second"));
+        let turns = turns_from_messages(&messages, "/w");
+        assert_eq!(turns.len(), 2);
+        assert_eq!(
+            turns.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["turn-0", "turn-4"]
+        );
+        assert_eq!(last_turn_id(&messages).as_deref(), Some("turn-4"));
+    }
+
     #[test]
     fn rebuilds_turns_from_messages() {
         let messages = vec![
@@ -780,6 +994,21 @@ mod tests {
             turns,
             "ids are stable"
         );
+    }
+
+    #[test]
+    fn a_cut_off_wake_run_reads_in_progress() {
+        // The reply closed the typed turn; the wake's notice opened a new one and the process
+        // crashed before its answer. It must not read as the completed turn before it.
+        let reply = AgentMessage::Assistant(AssistantMessage {
+            content: vec![Content::text("done")],
+            stop_reason: hoocode_ai_types::StopReason::Stop,
+            timestamp: 2_000,
+            ..Default::default()
+        });
+        let messages = vec![user("start"), reply, user(GLANCE_NOTICE)];
+        assert_eq!(last_turn_id(&messages).as_deref(), Some("turn-2"));
+        assert_eq!(last_turn_status(&messages), Some(TurnStatus::InProgress));
     }
 
     #[test]

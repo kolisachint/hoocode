@@ -9,7 +9,7 @@
 //! clock every elapsed display reads.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, Once};
+use std::sync::{MutexGuard, Once};
 
 use hoocode_agent_types::AgentToolResult;
 use hoocode_ai_types::Content;
@@ -34,10 +34,11 @@ use hoocode_code_tui_widgets::tools::subagent::{
 use hoocode_tui_render::Component;
 use serde_json::{json, Value};
 
-/// One test at a time: the store, inbox, pool and clock are process-wide.
+/// One test at a time: the store, inbox, pool, clock and theme are
+/// process-wide and shared with every other test module, so take the common
+/// `support` lock.
 fn lock() -> MutexGuard<'static, ()> {
-    static LOCK: Mutex<()> = Mutex::new(());
-    let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let guard = crate::support::state_lock();
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let dir = std::env::temp_dir().join(format!("hoocode-visual-tie-{}", std::process::id()));

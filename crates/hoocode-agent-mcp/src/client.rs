@@ -71,6 +71,9 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 pub struct ClientOptions {
     /// Deadline for one request, including the wait for a permit and connecting.
     pub request_timeout: Duration,
+    /// Deadline for starting the server and initializing the session. `None`
+    /// uses `request_timeout`.
+    pub connect_timeout: Option<Duration>,
     /// Requests in flight at once (at least 1).
     pub max_in_flight: usize,
     /// Largest response accepted, in bytes.
@@ -81,6 +84,7 @@ impl Default for ClientOptions {
     fn default() -> Self {
         Self {
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
+            connect_timeout: None,
             max_in_flight: MAX_IN_FLIGHT_REQUESTS,
             max_response_bytes: MAX_RESPONSE_BYTES,
         }
@@ -296,7 +300,8 @@ impl std::fmt::Debug for McpClient {
 
 impl McpClient {
     /// Starts the server and initializes the session, within
-    /// `options.request_timeout`. `server` is the name used in tool names.
+    /// `options.connect_timeout` (else `options.request_timeout`). `server` is the name used in
+    /// tool names.
     ///
     /// A Streamable HTTP server that answers 401 with no stored token gives
     /// [`McpError::AuthRequired`]; see [`connect_oauth`](Self::connect_oauth).
@@ -389,7 +394,8 @@ impl McpClient {
         let own_auth = has_own_authorization(&config);
         let oauth_dir = if own_auth { None } else { oauth_dir };
         let handler = Handler::new(&server, elicitation);
-        let service = bounded_by(options.request_timeout, async {
+        let connect_timeout = options.connect_timeout.unwrap_or(options.request_timeout);
+        let service = bounded_by(connect_timeout, async {
             start(
                 &server,
                 &config,

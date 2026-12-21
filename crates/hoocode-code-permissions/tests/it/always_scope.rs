@@ -5,53 +5,17 @@
 //! scratch dir here and restored afterwards.
 
 use std::collections::VecDeque;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 use hoocode_code_permissions::{
     always_allows, evaluate, is_always_wrapper, shell_program, ApprovalChannel, ClearanceChoice,
     ClearanceInfo, HooPermissionGate, PermissionUi, Verdict,
 };
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
-static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-/// Redirects the agent dir at `HOOCODE_CODING_AGENT_DIR`, restoring it on
-/// drop. Only the non-Shell (`auto_allow`) path writes config; the Shell
-/// path must never touch it.
-struct AgentHome {
-    _guard: MutexGuard<'static, ()>,
-    saved: Option<std::ffi::OsString>,
-    dir: tempfile::TempDir,
-}
-
-impl AgentHome {
-    fn new() -> Self {
-        let guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = tempfile::tempdir().unwrap();
-        let saved = std::env::var_os("HOOCODE_CODING_AGENT_DIR");
-        std::env::set_var("HOOCODE_CODING_AGENT_DIR", dir.path());
-        Self {
-            _guard: guard,
-            saved,
-            dir,
-        }
-    }
-
-    fn path(&self) -> PathBuf {
-        self.dir.path().join("hoo-config.json")
-    }
-}
-
-impl Drop for AgentHome {
-    fn drop(&mut self) {
-        match &self.saved {
-            Some(value) => std::env::set_var("HOOCODE_CODING_AGENT_DIR", value),
-            None => std::env::remove_var("HOOCODE_CODING_AGENT_DIR"),
-        }
-    }
-}
+use crate::support::EmptyAgentDir;
 
 /// A UI answering scripted clearance choices, counting prompts and notices.
 struct ScriptedUi {
@@ -238,7 +202,7 @@ fn project_config_cannot_seed_always() {
 
 #[test]
 fn always_is_session_only_and_scoped() {
-    let _home = AgentHome::new();
+    let home = EmptyAgentDir::new();
     let dir = fresh_cwd();
     let ui = Arc::new(ScriptedUi::new(vec![ClearanceChoice::Always]));
     // `a` on `make x | sort`: allowed, remembered, nothing written.
@@ -254,7 +218,7 @@ fn always_is_session_only_and_scoped() {
         ui.notices(),
         vec!["\"make\" always allowed in this session".to_string()]
     );
-    assert!(!_home.path().exists());
+    assert!(!home.config_path().exists());
 
     // A later `make` runs free; `rm`, `makeoo` and chained `rm` prompt
     // (and are denied by the scripted UI).
@@ -299,7 +263,7 @@ fn always_is_session_only_and_scoped() {
 
 #[test]
 fn always_on_a_wrapper_runs_once_without_storing() {
-    let _home = AgentHome::new();
+    let home = EmptyAgentDir::new();
     let dir = fresh_cwd();
     let ui = Arc::new(ScriptedUi::new(vec![ClearanceChoice::Always]));
     // `a` on a wrapper: allowed once, nothing stored, notice explains.
@@ -311,7 +275,7 @@ fn always_on_a_wrapper_runs_once_without_storing() {
         ),
         None
     );
-    assert!(!_home.path().exists());
+    assert!(!home.config_path().exists());
     assert_eq!(
         ui.notices(),
         vec!["\"always\" isn't offered here; ran once".to_string()]
@@ -332,7 +296,7 @@ fn always_on_a_wrapper_runs_once_without_storing() {
 
 #[test]
 fn always_scopes_other_tools_by_name() {
-    let _home = AgentHome::new();
+    let home = EmptyAgentDir::new();
     let dir = fresh_cwd();
     let ui = Arc::new(ScriptedUi::new(vec![ClearanceChoice::Always]));
     assert_eq!(
@@ -343,7 +307,7 @@ fn always_scopes_other_tools_by_name() {
         ),
         None
     );
-    let stored = std::fs::read_to_string(_home.path()).unwrap();
+    let stored = std::fs::read_to_string(home.config_path()).unwrap();
     assert!(stored.contains("\"auto_allow\""), "{stored}");
     assert!(stored.contains("\"Edit\""), "{stored}");
     // A later Edit runs free without prompting.

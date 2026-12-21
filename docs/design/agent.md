@@ -308,6 +308,7 @@ rpc (`--mode rpc`):
 | 2026-12-15 | `developerInstructions` on `thread/start` and `thread/resume` is added to the thread's system prompt. Before this it was accepted and dropped, so hoomate's workers never saw their instructions (found by hoomate's live end-to-end run). `baseInstructions` stays unused. |
 | 2026-12-17 | `thread/resume` replays the last plan of each of the last 20 turns that set one, oldest first, not only the running turn's, so a client (hoomate) can keep plan history. Plans are rebuilt from the saved session, keyed by the turn ids `thread.turns` gives; an in-memory list per thread was the other option, but its live turn ids do not match the rebuilt `turn-N` ids of finished turns and it is lost on restart. The TUI still shows only the current plan. |
 | 2026-12-17 | Context GC is cache-aware: stubs land in one batch per pressure tier (60%/80%) and are frozen, keyed by call id + content fingerprint, each result paired with the nearest earlier call of its id (providers reuse `call_0`); below 60% nothing already sent changes. Why: 34 of 35 subagent cache misses came from per-call stubbing. |
+| 2026-12-21 | The TUI and the app-server rebuild share one injected-message detector in `hoocode-agent-types` (`is_injected_message`), matched on the loop's message headers. A typed message that starts with an exact header (for example a pasted `A background tool failed unexpectedly: …`) is therefore treated as injected. Known limitation: the real fix is a structural marker on the saved message, not more header matching. |
 
 ## Open
 

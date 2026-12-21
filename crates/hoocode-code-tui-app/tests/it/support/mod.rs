@@ -8,10 +8,16 @@ use hoocode_code_tui_theme::init_theme;
 
 static LOCK: Mutex<()> = Mutex::new(());
 
+/// Serialize on the process-wide state (theme, task store, subagent inbox):
+/// every test module that touches it takes this one lock.
+pub fn state_lock() -> MutexGuard<'static, ()> {
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Serialize on the process-wide state, with `theme` loaded and the
 /// startup-progress store empty.
 pub fn lock(theme: Option<&str>) -> MutexGuard<'static, ()> {
-    let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let guard = state_lock();
     // Goldens were captured in truecolor.
     std::env::set_var("COLORTERM", "truecolor");
     init_theme(theme, false);

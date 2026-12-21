@@ -11,7 +11,7 @@
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, Once};
+use std::sync::{MutexGuard, Once};
 use std::time::Duration;
 
 use hoocode_code_subagents::inbox::subagent_inbox;
@@ -31,8 +31,7 @@ use serde_json::json;
 const DIR: &str = hoocode_code_paths::CONFIG_DIR_NAME;
 
 fn lock() -> MutexGuard<'static, ()> {
-    static LOCK: Mutex<()> = Mutex::new(());
-    let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let guard = crate::support::state_lock();
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let dir =
