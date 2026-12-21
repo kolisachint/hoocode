@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.23] - 2026-12-21
+
 ### Added: Claude Opus 5.6 and Sonnet 5.6 (2026-12-21)
 - **`anthropic/claude-opus-5-6` and `anthropic/claude-sonnet-5-6`**, for subscription logins and API keys. Subscription requests now identify as Claude Code 2.1.354, the first version that has these models.
 - **Compaction on the newest models.** Opus 5.6, Sonnet 5.6 and Fable 5.2 reject replayed thinking after earlier history changes. hoocode asks the API to drop those blocks instead.
