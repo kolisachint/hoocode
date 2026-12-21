@@ -101,7 +101,7 @@ To finish on a machine with a browser and the accounts:
 3. Gemini: `/login` → Google (bundled client works; optionally set `HOOCODE_GEMINI_CLI_CLIENT_ID` and `HOOCODE_GEMINI_CLI_CLIENT_SECRET` for your own client), send one prompt with a `gemini-*` model. Paid tiers also need `GOOGLE_CLOUD_PROJECT`.
 4. For each: restart hoocode and send a prompt again. After the token's expiry, send again.
 
-Open auth notes: the pinned Claude Code version is `2.1.322`, the one published on 2026-11-11 (refresh rule in `agent.md`). Anthropic gates new models on it: Fable 5.2 needs 2.1.290 or newer. `docs/user/login.md` is not in the site's sidebar until the site repo adds it. The ChatGPT retry loop still retries other 4xx errors such as 400.
+Open auth notes: the pinned Claude Code version is `2.1.354`, the latest on 2026-12-21 (refresh rule in `agent.md`). Anthropic gates new models on it: Opus 5.6 and Sonnet 5.6 need 2.1.354 or newer. Not checked live: the two 5.6 models and the `thinking-binding-controls-2026-08-01` header on a subscription login. `docs/user/login.md` is not in the site's sidebar until the site repo adds it. The ChatGPT retry loop still retries other 4xx errors such as 400.
 
 ## Branches the user can delete
 

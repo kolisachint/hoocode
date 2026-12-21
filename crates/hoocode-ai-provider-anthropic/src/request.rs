@@ -17,7 +17,7 @@ use hoocode_ai_util::{
 use serde_json::{json, Value};
 
 /// Claude Code version mimicked on OAuth requests (`claudeCodeVersion`).
-pub(crate) const CLAUDE_CODE_VERSION: &str = "2.1.322";
+pub(crate) const CLAUDE_CODE_VERSION: &str = "2.1.354";
 
 /// Claude Code 2.x tool names in canonical casing (`claudeCodeTools`).
 const CLAUDE_CODE_TOOLS: &[&str] = &[
@@ -42,6 +42,7 @@ const CLAUDE_CODE_TOOLS: &[&str] = &[
 
 const FINE_GRAINED_TOOL_STREAMING_BETA: &str = "fine-grained-tool-streaming-2025-05-14";
 const INTERLEAVED_THINKING_BETA: &str = "interleaved-thinking-2025-05-14";
+const THINKING_BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 
 /// `TOOL_SEARCH_TOOL`: the BM25 server-side tool-search tool.
 const TOOL_SEARCH_TOOL_TYPE: &str = "tool_search_tool_bm25_20251119";
@@ -212,9 +213,39 @@ pub fn supports_adaptive_thinking(model_id: &str) -> bool {
 /// `isThinkingAlwaysOn`: models that reject `thinking: {type: "disabled"}`.
 /// Haiku 5.5 accepts `disabled` at effort high or below, so it is not listed.
 fn is_thinking_always_on(model_id: &str) -> bool {
-    ["fable-5", "mythos-5", "opus-5-5", "opus-5.5"]
-        .iter()
-        .any(|family| model_id.contains(family))
+    [
+        "fable-5",
+        "mythos-5",
+        "opus-5-5",
+        "opus-5.5",
+        "opus-5-6",
+        "opus-5.6",
+        "sonnet-5-5",
+        "sonnet-5.5",
+        "sonnet-5-6",
+        "sonnet-5.6",
+    ]
+    .iter()
+    .any(|family| model_id.contains(family))
+}
+
+/// Models that answer 400 when history before a replayed thinking block has
+/// changed (compaction keeps recent turns). hoocode asks the API to drop the
+/// stale blocks instead. Direct Anthropic only: the beta is Anthropic's.
+fn drops_stale_thinking(model: &Model) -> bool {
+    model.provider == "anthropic"
+        && ["opus-5-6", "sonnet-5-6", "fable-5-2"]
+            .iter()
+            .any(|family| model.id.contains(family))
+}
+
+/// Adaptive `thinking`, with the stale-block drop where the model needs it.
+fn adaptive_thinking(model: &Model, display: &str) -> Value {
+    let mut thinking = json!({"type": "adaptive", "display": display});
+    if drops_stale_thinking(model) {
+        thinking["block_binding"] = json!({"prefix_mismatch_behavior": "drop_block"});
+    }
+    thinking
 }
 
 /// Models that return HTTP 400 for a non-default `temperature` (Haiku 5.5 also
@@ -331,6 +362,9 @@ pub fn build_headers(
     }
     if needs_interleaved_beta {
         betas.push(INTERLEAVED_THINKING_BETA);
+    }
+    if drops_stale_thinking(model) {
+        betas.push(THINKING_BINDING_BETA);
     }
 
     let copilot = model.provider == "github-copilot";
@@ -480,7 +514,7 @@ pub fn build_params(
                     None => default_thinking_display(&model.id),
                 };
                 if supports_adaptive_thinking(&model.id) {
-                    params["thinking"] = json!({"type": "adaptive", "display": display});
+                    params["thinking"] = adaptive_thinking(model, display);
                     if let Some(effort) = &options.effort {
                         params["output_config"] = json!({"effort": effort});
                     }
@@ -496,6 +530,10 @@ pub fn build_params(
             Some(false) => {
                 if is_thinking_always_on(&model.id) {
                     // "disabled" is a 400 here: omit `thinking`, think as little as allowed.
+                    if drops_stale_thinking(model) {
+                        let display = default_thinking_display(&model.id);
+                        params["thinking"] = adaptive_thinking(model, display);
+                    }
                     params["output_config"] = json!({"effort": "low"});
                 } else {
                     params["thinking"] = json!({"type": "disabled"});
