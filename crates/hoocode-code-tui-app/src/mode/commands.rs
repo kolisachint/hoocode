@@ -13,7 +13,7 @@ use hoocode_tui_components::{Spacer, Text};
 use hoocode_tui_render::{Tui, TuiEvent};
 use hoocode_tui_util::visible_width;
 
-use crate::changelog::{changelog_path, parse_changelog};
+use crate::changelog::{changelog_markdown, changelog_path, parse_changelog};
 use crate::suspend::{suspend_to_background, SuspendOps, SuspendOutcome};
 
 use super::*;
@@ -221,7 +221,7 @@ impl Mode {
         }
     }
 
-    /// `handleChangelog`: every entry, oldest first.
+    /// `handleChangelog`: every entry, newest first.
     fn handle_changelog_command(&mut self) {
         let entries = parse_changelog(&changelog_path());
         if entries.is_empty() {
@@ -233,12 +233,7 @@ impl Mode {
             ))));
             return;
         }
-        let markdown = entries
-            .iter()
-            .rev()
-            .map(|e| e.content.as_str())
-            .collect::<Vec<_>>()
-            .join("\n\n");
+        let markdown = changelog_markdown(&entries);
         self.show_bordered_markdown("What's New", &markdown);
     }
 
