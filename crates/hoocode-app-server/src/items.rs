@@ -1,5 +1,7 @@
 //! hoocode messages and tool calls → Codex thread items. Pure functions.
 
+use std::borrow::Cow;
+
 use hoocode_agent_types::{is_injected_message, AgentMessage, AgentToolResult, ToolOrigin};
 use hoocode_ai_types::{Content, UserContent};
 use hoocode_app_server_protocol::{
@@ -238,10 +240,10 @@ pub fn user_message_item(id: &str, content: &UserContent) -> ThreadItem {
 }
 
 /// The text of a user message: its text blocks, joined as the transcript reads them.
-fn user_text(user: &hoocode_ai_types::UserMessage) -> String {
+fn user_text(user: &hoocode_ai_types::UserMessage) -> Cow<'_, str> {
     match &user.content {
-        UserContent::Text(text) => text.clone(),
-        UserContent::Blocks(blocks) => content_text(blocks),
+        UserContent::Text(text) => Cow::Borrowed(text.as_str()),
+        UserContent::Blocks(blocks) => Cow::Owned(content_text(blocks)),
     }
 }
 
