@@ -921,7 +921,7 @@ fn task_parameters() -> Value {
             "prompt": {"type": "string", "description": "The full, self-contained task for the subagent. It cannot see this conversation, so include all needed context, files, and constraints."},
             "subagent_type": {"type": "string", "description": "The name of the specialized agent to delegate to. Must be one of the available agents."},
             "model": {"type": "string", "description": "Which model the subagent runs on: a category (cheap, fast, standard, capable), or the alias or id of a scoped model (listed in the system prompt when scoped models are set). Omit to use the agent's default model. An explicit model overrides the agent's own `model:`. When scoped models are set, a subagent can only use one of them."},
-            "effort": {"type": "string", "enum": ["off", "minimal", "low", "medium", "high", "xhigh"], "description": "Thinking level for the subagent. Overrides the effort of the chosen scoped model; omit to use that model's effort."},
+            "effort": {"type": "string", "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "description": "Thinking level for the subagent. Overrides the effort of the chosen scoped model; omit to use that model's effort."},
             "background": {"type": "boolean", "description": "Set true to run non-blocking: you get a short notification when it finishes and pull the full result with AgentOutput; set false to wait and get the answer inline. Defaults to background, unless the agent's definition sets background: false."},
             "resume_task_id": {"type": "string", "description": "Optional. To continue a previous subagent run, pass the label from its result's `resume_task_id:` line (e.g. \"explore#1\"). A raw task_id from an earlier Agent or AgentOutput call also works. The subagent resumes with its full prior transcript and `prompt` is your follow-up instruction."}
         }
@@ -1103,7 +1103,7 @@ async fn execute_task_inner(
     if let Some(raw) = &effort {
         if hoocode_code_models::parse_thinking_level(raw).is_none() {
             return Err(format!(
-                "Unknown effort \"{raw}\". Use one of: off, minimal, low, medium, high, xhigh."
+                "Unknown effort \"{raw}\". Use one of: off, minimal, low, medium, high, xhigh, max."
             )
             .into());
         }

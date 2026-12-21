@@ -42,7 +42,7 @@ and does not open the picker.
 | `--session <path or id>` | Open that session. One process writes a session at a time: a session another process has open is refused with its process id |
 | `--no-session` | Don't save this run |
 | `-t`, `--tools <list>` | Only these tools, e.g. `Read,CodeSearch` for a read-only run |
-| `--thinking <level>` | `off`, `minimal`, `low`, `medium`, `high` or `xhigh` |
+| `--thinking <level>` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max` |
 | `--skip-permissions` | Run every tool without asking for approval (mode rules still apply). Same as `HOOCODE_SKIP_PERMISSIONS=1` |
 | `--light` | Minimal low-token preset for small or local models |
 | `--list-models [search]` | List the models hoocode knows |

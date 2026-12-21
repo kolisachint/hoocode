@@ -7,7 +7,8 @@
   "baseUrl": "https://api.anthropic.com",
   "reasoning": true,
   "thinkingLevelMap": {
-   "xhigh": "xhigh"
+   "xhigh": "xhigh",
+   "max": "max"
   },
   "input": [
    "text",
@@ -30,7 +31,8 @@
   "baseUrl": "https://api.anthropic.com",
   "reasoning": true,
   "thinkingLevelMap": {
-   "xhigh": "xhigh"
+   "xhigh": "xhigh",
+   "max": "max"
   },
   "input": [
    "text",
@@ -53,7 +55,8 @@
   "baseUrl": "https://api.anthropic.com",
   "reasoning": true,
   "thinkingLevelMap": {
-   "xhigh": "xhigh"
+   "xhigh": "xhigh",
+   "max": "max"
   },
   "input": [
    "text",
@@ -156,7 +159,8 @@
   "baseUrl": "https://api.anthropic.com",
   "reasoning": true,
   "thinkingLevelMap": {
-   "xhigh": "max"
+   "xhigh": "max",
+   "max": "max"
   },
   "input": [
    "text",
@@ -179,7 +183,8 @@
   "baseUrl": "https://api.anthropic.com",
   "reasoning": true,
   "thinkingLevelMap": {
-   "xhigh": "xhigh"
+   "xhigh": "xhigh",
+   "max": "max"
   },
   "input": [
    "text",
@@ -202,7 +207,8 @@
   "baseUrl": "https://api.anthropic.com",
   "reasoning": true,
   "thinkingLevelMap": {
-   "xhigh": "xhigh"
+   "xhigh": "xhigh",
+   "max": "max"
   },
   "input": [
    "text",
@@ -225,7 +231,8 @@
   "baseUrl": "https://api.anthropic.com",
   "reasoning": true,
   "thinkingLevelMap": {
-   "xhigh": "xhigh"
+   "xhigh": "xhigh",
+   "max": "max"
   },
   "input": [
    "text",
@@ -248,7 +255,32 @@
   "baseUrl": "https://api.anthropic.com",
   "reasoning": true,
   "thinkingLevelMap": {
-   "xhigh": "xhigh"
+   "xhigh": "xhigh",
+   "max": "max"
+  },
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 4,
+   "output": 20,
+   "cacheRead": 0.2,
+   "cacheWrite": 5
+  },
+  "contextWindow": 1000000,
+  "maxTokens": 128000
+ },
+ {
+  "id": "claude-opus-5-6",
+  "name": "Claude Opus 5.6",
+  "api": "anthropic-messages",
+  "provider": "anthropic",
+  "baseUrl": "https://api.anthropic.com",
+  "reasoning": true,
+  "thinkingLevelMap": {
+   "xhigh": "xhigh",
+   "max": "max"
   },
   "input": [
    "text",
@@ -270,6 +302,9 @@
   "provider": "anthropic",
   "baseUrl": "https://api.anthropic.com",
   "reasoning": true,
+  "thinkingLevelMap": {
+   "max": "max"
+  },
   "input": [
    "text",
    "image"
@@ -291,7 +326,8 @@
   "baseUrl": "https://api.anthropic.com",
   "reasoning": true,
   "thinkingLevelMap": {
-   "xhigh": "xhigh"
+   "xhigh": "xhigh",
+   "max": "max"
   },
   "input": [
    "text",
@@ -314,7 +350,32 @@
   "baseUrl": "https://api.anthropic.com",
   "reasoning": true,
   "thinkingLevelMap": {
-   "xhigh": "xhigh"
+   "xhigh": "xhigh",
+   "max": "max"
+  },
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 2,
+   "output": 10,
+   "cacheRead": 0.1,
+   "cacheWrite": 2.5
+  },
+  "contextWindow": 1000000,
+  "maxTokens": 128000
+ },
+ {
+  "id": "claude-sonnet-5-6",
+  "name": "Claude Sonnet 5.6",
+  "api": "anthropic-messages",
+  "provider": "anthropic",
+  "baseUrl": "https://api.anthropic.com",
+  "reasoning": true,
+  "thinkingLevelMap": {
+   "xhigh": "xhigh",
+   "max": "max"
   },
   "input": [
    "text",
@@ -337,7 +398,8 @@
   "baseUrl": "https://api.anthropic.com",
   "reasoning": true,
   "thinkingLevelMap": {
-   "xhigh": "xhigh"
+   "xhigh": "xhigh",
+   "max": "max"
   },
   "input": [
    "text",

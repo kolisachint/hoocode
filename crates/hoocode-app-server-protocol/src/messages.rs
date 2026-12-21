@@ -112,7 +112,7 @@ pub struct ThreadStartParams {
     /// Standing instructions for the thread, added to its system prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub developer_instructions: Option<String>,
-    /// Reasoning effort (`off` … `xhigh`) for the new thread. Must be one the
+    /// Reasoning effort (`off` … `max`) for the new thread. Must be one the
     /// model supports; without it the scoped model's own effort applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,

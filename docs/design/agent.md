@@ -73,7 +73,7 @@ Settings key `scopedModels` in `~/.hoocode/settings.json` (or the project file).
 
 - Agent tool params: `model` (a category or a scoped reference) and `effort` (overrides the scoped effort). `complexity` is removed. Each result starts with `[model: ...]`.
 - Keys in `/scoped-models`: `tab` cycles effort. `c` cycles category (bare letter, `scoped_models_selector.rs`). `alt+m` and `shift+alt+m` cycle scoped models and apply their saved effort.
-- Effort names accepted over app-server: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`.
+- Effort names accepted over app-server: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.
 
 ### Scheduler and `/loop`
 
@@ -157,7 +157,7 @@ Logins for Claude (`anthropic`), ChatGPT (`openai-codex`) and Gemini (`google-ge
 
 | Constant or header | File | Value | Sent as |
 |---|---|---|---|
-| `CLAUDE_CODE_VERSION` | `crates/hoocode-ai-provider-anthropic/src/request.rs:20` | `2.1.322` | `user-agent: claude-cli/<version>` on OAuth requests |
+| `CLAUDE_CODE_VERSION` | `crates/hoocode-ai-provider-anthropic/src/request.rs:20` | `2.1.354` | `user-agent: claude-cli/<version>` on OAuth requests |
 | `DEFAULT_ANTIGRAVITY_VERSION` | `crates/hoocode-ai-provider-google-gemini-cli/src/lib.rs:41` | `2.38.0` | Antigravity `User-Agent`. Env `HOOCODE_ANTIGRAVITY_VERSION` overrides it (existing, not added) |
 | Gemini CLI headers | `crates/hoocode-ai-provider-google-gemini-cli/src/lib.rs` (`provider_headers`) | `google-cloud-sdk vscode_cloudshelleditor/0.1`, `gl-node/22.17.0` | `User-Agent`, `X-Goog-Api-Client` |
 | Google OAuth `User-Agent` | `crates/hoocode-ai-oauth-google/src/gemini_cli.rs:104`, `antigravity.rs:145` | `google-api-nodejs-client/9.15.1` | token and login requests |
@@ -259,7 +259,7 @@ Model scope and effort over app-server:
 | `model` not in scope | `model {name} is not in your scoped models ({list})` |
 | `model` matches several entries | `"{name}" matches more than one scoped model: {list}. Use an alias or the full provider/id.` |
 | `model` unknown or without auth (no scope) | `unknown or unavailable model {name}` |
-| Bad effort name | `unknown effort {name}; use one of off, minimal, low, medium, high, xhigh` |
+| Bad effort name | `unknown effort {name}; use one of off, minimal, low, medium, high, xhigh, max` |
 | Effort not supported | `effort {name} is not supported by {id}; supported efforts: {list}` |
 
 Mapping: session = thread. One agent run = turn. User prompt = `userMessage`. Shell = `commandExecution`. Edit and Write = `fileChange`. Other tools = `dynamicToolCall`. A plugin or MCP tool is `dynamicToolCall` whatever its name. Tool items carry `origin` (the tool event's origin, as the JSON event gives it) and `render` (the plugin's hint), each written only when present (2026-11-19, PL-17 P5). Denied = `declined` (or `failed` for dynamic tools). `approvalPolicy` and `sandbox` report the thread's own values (below); `approvalsReviewer` is always `"user"`.

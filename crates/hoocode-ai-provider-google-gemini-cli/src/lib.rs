@@ -121,7 +121,7 @@ pub fn simple_options(
             }
         }
         // `clampReasoning`.
-        Some(ThinkingLevel::XHigh) => ThinkingLevel::High,
+        Some(ThinkingLevel::XHigh | ThinkingLevel::Max) => ThinkingLevel::High,
         Some(level) => level,
     };
     if is_gemini3_model(&model.id) || is_gemini4_model(&model.id) {

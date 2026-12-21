@@ -8,7 +8,8 @@
    "baseUrl": "https://api.anthropic.com",
    "reasoning": true,
    "thinkingLevelMap": {
-    "xhigh": "xhigh"
+    "xhigh": "xhigh",
+    "max": "max"
    },
    "input": [
     "text",

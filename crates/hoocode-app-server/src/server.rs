@@ -2208,7 +2208,8 @@ fn effort_description(level: &ThinkingLevel) -> &'static str {
         ThinkingLevel::Low => "Light reasoning",
         ThinkingLevel::Medium => "Balanced reasoning (default)",
         ThinkingLevel::High => "Deep reasoning",
-        ThinkingLevel::XHigh => "Maximum reasoning",
+        ThinkingLevel::XHigh => "Extra deep reasoning",
+        ThinkingLevel::Max => "Maximum reasoning",
     }
 }
 
@@ -2221,6 +2222,7 @@ fn all_efforts() -> Vec<ThinkingLevel> {
         ThinkingLevel::Medium,
         ThinkingLevel::High,
         ThinkingLevel::XHigh,
+        ThinkingLevel::Max,
     ]
 }
 

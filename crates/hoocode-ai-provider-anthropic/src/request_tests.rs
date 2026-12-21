@@ -192,10 +192,30 @@ fn thinking_off_sends_disabled_for_budget_and_adaptive_models() {
 }
 
 #[test]
+fn history_checking_models_drop_stale_thinking_blocks() {
+    for id in ["claude-opus-5-6", "claude-sonnet-5-6", "claude-fable-5-2"] {
+        for options in [reasoning(ThinkingLevel::High), Default::default()] {
+            let mut model = catalog("anthropic", id);
+            model.base_url = "http://127.0.0.1:9".into();
+            let (headers, params) = simple_request(&model, &hello(), "fake-key", options);
+            assert_eq!(
+                params["thinking"]["block_binding"],
+                json!({"prefix_mismatch_behavior": "drop_block"}),
+                "{id}"
+            );
+            assert!(header(&headers, "anthropic-beta")
+                .unwrap()
+                .contains("thinking-binding-controls-2026-08-01"));
+        }
+    }
+}
+
+#[test]
 fn thinking_off_omits_thinking_and_asks_for_low_effort_on_opus_5_5() {
     for (provider, id) in [
         ("anthropic", "claude-opus-5-5"),
         ("github-copilot", "claude-opus-5.5"),
+        ("anthropic", "claude-sonnet-5-5"),
     ] {
         let payload = thinking_payload(provider, id, Default::default());
         assert!(payload.get("thinking").is_none(), "{provider}/{id}");
@@ -341,7 +361,7 @@ fn oauth_tokens_get_claude_code_identity_and_tool_names() {
         header(&headers, "anthropic-beta"),
         Some("claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14")
     );
-    assert_eq!(header(&headers, "user-agent"), Some("claude-cli/2.1.322"));
+    assert_eq!(header(&headers, "user-agent"), Some("claude-cli/2.1.354"));
     assert_eq!(header(&headers, "x-app"), Some("cli"));
     assert_eq!(
         params["system"],

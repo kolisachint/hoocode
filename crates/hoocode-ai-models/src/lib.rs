@@ -111,6 +111,7 @@ const EXTENDED_THINKING_LEVELS: &[hoocode_ai_types::ThinkingLevel] = &[
     hoocode_ai_types::ThinkingLevel::Medium,
     hoocode_ai_types::ThinkingLevel::High,
     hoocode_ai_types::ThinkingLevel::XHigh,
+    hoocode_ai_types::ThinkingLevel::Max,
 ];
 
 /// Get the thinking levels supported by a given model.
@@ -136,9 +137,9 @@ pub fn get_supported_thinking_levels(model: &Model) -> Vec<hoocode_ai_types::Thi
                 return !val.is_null();
             }
 
-            // xhigh requires an explicit mapping to be considered supported.
+            // xhigh and max require an explicit mapping to be considered supported.
             // All other levels are supported by default.
-            level_str != "xhigh"
+            !matches!(level_str, "xhigh" | "max")
         })
         .cloned()
         .collect()
@@ -208,6 +209,7 @@ fn level_to_str(level: &hoocode_ai_types::ThinkingLevel) -> &'static str {
         Medium => "medium",
         High => "high",
         XHigh => "xhigh",
+        Max => "max",
     }
 }
 

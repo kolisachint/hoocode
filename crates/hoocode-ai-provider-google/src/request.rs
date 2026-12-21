@@ -71,7 +71,7 @@ fn base_options(
 /// The clamped effort; `off` after clamping means `high`.
 fn effort(model: &Model, level: &ThinkingLevel) -> ThinkingLevel {
     match hoocode_ai_models::clamp_thinking_level(model, level) {
-        ThinkingLevel::Off | ThinkingLevel::XHigh => ThinkingLevel::High,
+        ThinkingLevel::Off | ThinkingLevel::XHigh | ThinkingLevel::Max => ThinkingLevel::High,
         other => other,
     }
 }

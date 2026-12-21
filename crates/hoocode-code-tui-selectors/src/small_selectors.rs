@@ -22,7 +22,8 @@ pub fn thinking_level_description(level: &str) -> Option<&'static str> {
         "low" => "Light reasoning (~2k tokens)",
         "medium" => "Moderate reasoning (~8k tokens)",
         "high" => "Deep reasoning (~16k tokens)",
-        "xhigh" => "Maximum reasoning (~32k tokens)",
+        "xhigh" => "Extra deep reasoning (~32k tokens)",
+        "max" => "Maximum reasoning",
         _ => return None,
     })
 }

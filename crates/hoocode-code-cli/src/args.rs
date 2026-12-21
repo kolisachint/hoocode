@@ -148,7 +148,8 @@ impl Args {
     }
 }
 
-pub const VALID_THINKING_LEVELS: [&str; 6] = ["off", "minimal", "low", "medium", "high", "xhigh"];
+pub const VALID_THINKING_LEVELS: [&str; 7] =
+    ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /// Parse a thinking level name (`isValidThinkingLevel`).
 pub fn parse_thinking_level(level: &str) -> Option<ThinkingLevel> {
@@ -159,6 +160,7 @@ pub fn parse_thinking_level(level: &str) -> Option<ThinkingLevel> {
         "medium" => Some(ThinkingLevel::Medium),
         "high" => Some(ThinkingLevel::High),
         "xhigh" => Some(ThinkingLevel::XHigh),
+        "max" => Some(ThinkingLevel::Max),
         _ => None,
     }
 }
@@ -1063,11 +1065,11 @@ mod tests {
     }
     #[test]
     fn invalid_thinking_level_warns() {
-        let r = parse(&["--thinking", "max"]);
+        let r = parse(&["--thinking", "ultra"]);
         assert_eq!(r.thinking, None);
         assert_eq!(
             r.diagnostics[0].message,
-            "Invalid thinking level \"max\". Valid values: off, minimal, low, medium, high, xhigh"
+            "Invalid thinking level \"ultra\". Valid values: off, minimal, low, medium, high, xhigh, max"
         );
         assert_eq!(r.diagnostics[0].kind, DiagnosticKind::Warning);
     }
