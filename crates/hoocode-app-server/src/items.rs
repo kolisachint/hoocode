@@ -486,8 +486,9 @@ pub fn plans_from_messages(messages: &[AgentMessage]) -> Vec<(String, Vec<TurnPl
 }
 
 /// The last turn's status, read from the end of a saved session (`None`: no turn yet). A turn
-/// whose user message has no assistant reply after it was cut off, so it reads `inProgress`;
-/// on an idle thread [`RunState::of_thread`] calls that `stopped`.
+/// with no assistant reply after its start was cut off, so it reads `inProgress`; on an idle
+/// thread [`RunState::of_thread`] calls that `stopped`. An injected wake message starts such a
+/// turn when the reply before it closed the previous one.
 pub fn last_turn_status(messages: &[AgentMessage]) -> Option<TurnStatus> {
     let mut tracker = TurnTracker::default();
     let mut start = None;
@@ -991,6 +992,21 @@ mod tests {
             turns,
             "ids are stable"
         );
+    }
+
+    #[test]
+    fn a_cut_off_wake_run_reads_in_progress() {
+        // The reply closed the typed turn; the wake's notice opened a new one and the process
+        // crashed before its answer. It must not read as the completed turn before it.
+        let reply = AgentMessage::Assistant(AssistantMessage {
+            content: vec![Content::text("done")],
+            stop_reason: hoocode_ai_types::StopReason::Stop,
+            timestamp: 2_000,
+            ..Default::default()
+        });
+        let messages = vec![user("start"), reply, user(GLANCE_NOTICE)];
+        assert_eq!(last_turn_id(&messages).as_deref(), Some("turn-2"));
+        assert_eq!(last_turn_status(&messages), Some(TurnStatus::InProgress));
     }
 
     #[test]
