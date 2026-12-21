@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.22] - 2026-12-21
+
 ### Fixed: app-server threads keep one turn when a background result arrives (2026-12-21)
 - **A background result no longer splits an app-server thread into a second turn.** `thread/read` and `thread/resume` rebuilt a turn for every user message in the saved session, including the notices the agent loop injects on its own (a background subagent's result, a finished shell job's wake, a failed background tool). Those messages now stay in the turn they arrived in and are not items; the rebuild shares one detector with the TUI (`hoocode-agent-types`). A typed prompt still starts a new turn. A steer (`turn/steer`) still splits the turn on rebuild.
 
