@@ -391,6 +391,7 @@ pub enum ThinkingLevel {
     Medium,
     High,
     XHigh,
+    Max,
 }
 
 impl ThinkingLevel {
@@ -403,6 +404,7 @@ impl ThinkingLevel {
             ThinkingLevel::Medium => "medium",
             ThinkingLevel::High => "high",
             ThinkingLevel::XHigh => "xhigh",
+            ThinkingLevel::Max => "max",
         }
     }
 }

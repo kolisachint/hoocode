@@ -81,7 +81,7 @@ fn the_agent_schema_has_model_and_effort_and_no_complexity() {
     );
     assert_eq!(
         props["effort"]["enum"],
-        json!(["off", "minimal", "low", "medium", "high", "xhigh"])
+        json!(["off", "minimal", "low", "medium", "high", "xhigh", "max"])
     );
 }
 

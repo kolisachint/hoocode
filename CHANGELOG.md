@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added: Claude Opus 5.6 and Sonnet 5.6 (2026-12-21)
 - **`anthropic/claude-opus-5-6` and `anthropic/claude-sonnet-5-6`**, for subscription logins and API keys. Subscription requests now identify as Claude Code 2.1.354, the first version that has these models.
 - **Compaction on the newest models.** Opus 5.6, Sonnet 5.6 and Fable 5.2 reject replayed thinking after earlier history changes. hoocode asks the API to drop those blocks instead.
+- **`max` thinking level** for Claude models that support it: `--thinking max`, settings, the pickers, subagent `effort`, rpc and app-server.
+- **The default Anthropic model is now `claude-opus-5-6`** (was `claude-opus-4-7`).
 - **Fixed: thinking off on Sonnet 5.5** no longer sends `thinking: disabled`, which the API rejects.
 
 ## [1.0.22] - 2026-12-21

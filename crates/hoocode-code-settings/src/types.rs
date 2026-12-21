@@ -64,6 +64,7 @@ str_enum!(
         Medium => "medium",
         High => "high",
         XHigh => "xhigh",
+        Max => "max",
     }
 );
 
@@ -77,6 +78,7 @@ impl From<ThinkingLevelSetting> for hoocode_ai_types::ThinkingLevel {
             ThinkingLevelSetting::Medium => T::Medium,
             ThinkingLevelSetting::High => T::High,
             ThinkingLevelSetting::XHigh => T::XHigh,
+            ThinkingLevelSetting::Max => T::Max,
         }
     }
 }
@@ -91,6 +93,7 @@ impl From<hoocode_ai_types::ThinkingLevel> for ThinkingLevelSetting {
             T::Medium => Self::Medium,
             T::High => Self::High,
             T::XHigh => Self::XHigh,
+            T::Max => Self::Max,
         }
     }
 }
@@ -277,7 +280,7 @@ impl std::fmt::Display for ModelCategoryName {
 pub struct ScopedModel {
     /// `provider/id`, or a glob pattern.
     pub model: String,
-    /// A thinking level name (`off` ... `xhigh`), kept as written.
+    /// A thinking level name (`off` ... `max`), kept as written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

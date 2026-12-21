@@ -1434,7 +1434,7 @@ async fn an_unsupported_or_unknown_effort_is_rejected() {
     assert_eq!(r["error"]["code"], json!(-32602));
     assert_eq!(
         r["error"]["message"],
-        json!("unknown effort turbo; use one of off, minimal, low, medium, high, xhigh")
+        json!("unknown effort turbo; use one of off, minimal, low, medium, high, xhigh, max")
     );
 
     let started = c.ok("thread/start", json!({"effort": "low"})).await;

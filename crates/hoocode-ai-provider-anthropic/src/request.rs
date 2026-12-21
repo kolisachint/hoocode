@@ -178,7 +178,7 @@ fn adjust_max_tokens_for_thinking(
         ThinkingLevel::Minimal => custom(|b| b.minimal).unwrap_or(1024),
         ThinkingLevel::Low => custom(|b| b.low).unwrap_or(2048),
         ThinkingLevel::Medium => custom(|b| b.medium).unwrap_or(8192),
-        ThinkingLevel::High | ThinkingLevel::XHigh | ThinkingLevel::Off => {
+        ThinkingLevel::High | ThinkingLevel::XHigh | ThinkingLevel::Max | ThinkingLevel::Off => {
             custom(|b| b.high).unwrap_or(16384)
         }
     };
@@ -272,6 +272,7 @@ fn level_key(level: &ThinkingLevel) -> &'static str {
         ThinkingLevel::Medium => "medium",
         ThinkingLevel::High => "high",
         ThinkingLevel::XHigh => "xhigh",
+        ThinkingLevel::Max => "max",
     }
 }
 

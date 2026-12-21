@@ -252,6 +252,7 @@ fn parse_thinking_level(level: &str) -> Result<ThinkingLevel, String> {
         "medium" => ThinkingLevel::Medium,
         "high" => ThinkingLevel::High,
         "xhigh" => ThinkingLevel::XHigh,
+        "max" => ThinkingLevel::Max,
         other => return Err(format!("Invalid thinking level: {other}")),
     })
 }

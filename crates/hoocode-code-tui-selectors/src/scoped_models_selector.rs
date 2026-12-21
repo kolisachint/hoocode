@@ -132,6 +132,7 @@ fn clamp_saved_effort(effort: &str, model: &Model) -> Option<String> {
         "medium" => ThinkingLevel::Medium,
         "high" => ThinkingLevel::High,
         "xhigh" => ThinkingLevel::XHigh,
+        "max" => ThinkingLevel::Max,
         _ => return None,
     };
     Some(clamp_thinking_level(model, &level).as_str().to_string())

@@ -73,7 +73,7 @@ Settings key `scopedModels` in `~/.hoocode/settings.json` (or the project file).
 
 - Agent tool params: `model` (a category or a scoped reference) and `effort` (overrides the scoped effort). `complexity` is removed. Each result starts with `[model: ...]`.
 - Keys in `/scoped-models`: `tab` cycles effort. `c` cycles category (bare letter, `scoped_models_selector.rs`). `alt+m` and `shift+alt+m` cycle scoped models and apply their saved effort.
-- Effort names accepted over app-server: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`.
+- Effort names accepted over app-server: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.
 
 ### Scheduler and `/loop`
 
@@ -259,7 +259,7 @@ Model scope and effort over app-server:
 | `model` not in scope | `model {name} is not in your scoped models ({list})` |
 | `model` matches several entries | `"{name}" matches more than one scoped model: {list}. Use an alias or the full provider/id.` |
 | `model` unknown or without auth (no scope) | `unknown or unavailable model {name}` |
-| Bad effort name | `unknown effort {name}; use one of off, minimal, low, medium, high, xhigh` |
+| Bad effort name | `unknown effort {name}; use one of off, minimal, low, medium, high, xhigh, max` |
 | Effort not supported | `effort {name} is not supported by {id}; supported efforts: {list}` |
 
 Mapping: session = thread. One agent run = turn. User prompt = `userMessage`. Shell = `commandExecution`. Edit and Write = `fileChange`. Other tools = `dynamicToolCall`. A plugin or MCP tool is `dynamicToolCall` whatever its name. Tool items carry `origin` (the tool event's origin, as the JSON event gives it) and `render` (the plugin's hint), each written only when present (2026-11-19, PL-17 P5). Denied = `declined` (or `failed` for dynamic tools). `approvalPolicy` and `sandbox` report the thread's own values (below); `approvalsReviewer` is always `"user"`.

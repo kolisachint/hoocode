@@ -578,9 +578,9 @@ mod tests {
             stdin_is_tty: true,
             color: true,
         };
-        let (code, _, err) = run_with(&["--thinking", "max", "--version"], color);
+        let (code, _, err) = run_with(&["--thinking", "ultra", "--version"], color);
         assert_eq!(code, 0);
-        assert!(err.starts_with("\x1b[33mWarning: Invalid thinking level \"max\""));
+        assert!(err.starts_with("\x1b[33mWarning: Invalid thinking level \"ultra\""));
     }
 
     #[test]
