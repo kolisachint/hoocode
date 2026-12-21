@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed: app-server threads keep one turn when a background result arrives (2026-12-21)
-- **A background result no longer splits an app-server thread into a second turn.** `thread/read` and `thread/resume` rebuilt a turn for every user message in the saved session, including the notices the agent loop injects on its own (a background subagent's result, a finished shell job's wake, a failed background tool). Those messages now stay in the turn they arrived in and are not items; the rebuild and the live stream share one detector with the TUI (`hoocode-agent-types`). A typed prompt still starts a new turn. A steer (`turn/steer`) still splits the turn on rebuild.
+- **A background result no longer splits an app-server thread into a second turn.** `thread/read` and `thread/resume` rebuilt a turn for every user message in the saved session, including the notices the agent loop injects on its own (a background subagent's result, a finished shell job's wake, a failed background tool). Those messages now stay in the turn they arrived in and are not items; the rebuild shares one detector with the TUI (`hoocode-agent-types`). A typed prompt still starts a new turn. A steer (`turn/steer`) still splits the turn on rebuild.
 
 ### Fixed: the in-app changelog shows 1.0.x releases again (2026-12-21)
 - **Releases 1.0.9 to 1.0.21 now have their own `## [x.y.z]` sections.** Their entries sat under `[Unreleased]`, which the in-app changelog skips, so the startup "what's new" notice named 1.0.0 and `/changelog` showed none of them. Each entry now sits under the first release that contained its change.
