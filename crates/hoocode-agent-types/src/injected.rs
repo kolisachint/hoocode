@@ -32,7 +32,10 @@ const FAILED_UNEXPECTEDLY: &str = "A background tool failed unexpectedly: ";
 /// - the shell wake, [`JOB_WAKE_MESSAGE`].
 ///
 /// The headers are anchored at the start, so prose that only mentions them
-/// does not match.
+/// does not match. A false positive remains: typed text that itself starts
+/// with an exact loop header (for example a pasted `A background tool failed
+/// unexpectedly: …`) is treated as injected. The real fix is a structural
+/// marker on the saved message, not more header matching.
 pub fn is_injected_message(text: &str) -> bool {
     if text.trim() == JOB_WAKE_MESSAGE {
         return true;
