@@ -76,6 +76,17 @@ pub fn parse_changelog(path: &Path) -> Vec<ChangelogEntry> {
     entries
 }
 
+/// Every entry as one markdown document, in the order given. `parse_changelog`
+/// yields newest first, as written in the file, so `/changelog` shows the
+/// newest version first.
+pub fn changelog_markdown(entries: &[ChangelogEntry]) -> String {
+    entries
+        .iter()
+        .map(|e| e.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 /// `getNewEntries`: the entries newer than `last_version`.
 pub fn get_new_entries(entries: &[ChangelogEntry], last_version: &str) -> Vec<ChangelogEntry> {
     let parts: Vec<u64> = last_version
@@ -153,6 +164,15 @@ mod tests {
     #[test]
     fn a_missing_file_has_no_entries() {
         assert!(parse_changelog(Path::new("/nonexistent/CHANGELOG.md")).is_empty());
+    }
+
+    #[test]
+    fn changelog_markdown_keeps_newest_first() {
+        let (_dir, path) = write("## [1.2.0] - 2026-01-02\na\n## [1.1.0] - 2026-01-01\nb\n");
+        let markdown = changelog_markdown(&parse_changelog(&path));
+        let newest = markdown.find("## [1.2.0]").unwrap();
+        let oldest = markdown.find("## [1.1.0]").unwrap();
+        assert!(newest < oldest, "newest first: {markdown}");
     }
 
     #[test]

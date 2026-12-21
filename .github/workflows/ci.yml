@@ -240,6 +240,7 @@ jobs:
       - run: python3 scripts/ci/no_literal_keys.py
       - run: scripts/ci/plain_words.sh
       - run: python3 scripts/maps/packages.py --check
+      - run: python3 scripts/bump_changelog.py --self-test
 
   subagent-evals:
     # Subagent reliability, measured end to end against a scripted mock

@@ -97,6 +97,7 @@ jobs:
         id: bump
         run: |
           version=$(python3 scripts/bump_versions.py "${{ inputs.level }}" | tail -1)
+          python3 scripts/bump_changelog.py "$version" "$(date -u +%F)"
           # Keep Cargo.lock in step with the bumped version (workspace members only),
           # so the --locked builds downstream accept it.
           cargo update --workspace
