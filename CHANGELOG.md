@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed: images and links in the Rex terminal (2026-12-22)
 - **Rex is recognised**, so PNG images from tool results are drawn and links are clickable (tmux inside Rex still gets text).
-- **JPEG, WebP and GIF tool results in kitty-protocol terminals are drawn as pictures**: converted to PNG off the UI thread when their block is on screen (EXIF rotation applied, capped at 1200 px), in place of the `[Image: ...]` line they used to keep. The inline screen (`HOOCODE_FULLSCREEN=0`) still shows the line, since its finished rows are already in the terminal's scrollback.
+- **JPEG, WebP and GIF tool results in kitty-protocol terminals are drawn as pictures**: converted to PNG off the UI thread when their block is on screen (EXIF rotation applied, capped at 1200 px), in place of the `[Image: ...]` line they used to keep. The inline screen (`HOOCODE_FULLSCREEN=0`) still shows the line, since its finished rows are already in the terminal's scrollback. Images in finished tool results older than the newest 50 that were never on screen keep their `[Image: ...]` line.
 
 ## [1.0.23] - 2026-12-21
 

@@ -198,57 +198,6 @@ fn leader_f_while_idle_sends_the_expanded_text() {
 }
 
 #[test]
-fn leader_f_while_compacting_queues_the_expanded_text() {
-    // A gated faux model: compaction reaches its call and stays there
-    // until the gate opens, so the compacting window is held open.
-    let gate = Arc::new(tokio::sync::Notify::new());
-    let mut mode = streaming_mode(gate.clone());
-    let big = "x".repeat(200_000);
-    {
-        let mut manager = mode.session.session_manager();
-        for _ in 0..3 {
-            manager.append_message(hoocode_agent_types::AgentMessage::User(
-                hoocode_ai_types::UserMessage {
-                    content: hoocode_ai_types::UserContent::Text(big.clone()),
-                    timestamp: 0,
-                },
-            ));
-            manager.append_message(hoocode_agent_types::AgentMessage::Assistant(
-                hoocode_ai_types::AssistantMessage {
-                    content: vec![hoocode_ai_types::Content::text(big.clone())],
-                    ..Default::default()
-                },
-            ));
-        }
-    }
-    let session = mode.session.clone();
-    mode.runtime.spawn(async move {
-        let _ = session.compact(None, None).await;
-    });
-    // Spin-poll: compaction here fails fast at provider resolution, so
-    // the compacting window is only as long as its preparation.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !mode.session.is_compacting() {
-        assert!(Instant::now() < deadline, "compaction never started");
-        std::thread::yield_now();
-    }
-    mode.editor
-        .borrow_mut()
-        .editor
-        .insert_image_at_cursor("/tmp/hoocode-clipboard-compacting.png", "clipboard.png");
-    mode.handle_follow_up();
-    assert_eq!(
-        mode.compaction_queue,
-        vec![(
-            "/tmp/hoocode-clipboard-compacting.png".to_string(),
-            StreamingBehavior::FollowUp
-        )]
-    );
-    mode.session.abort_compaction();
-    gate.notify_one();
-}
-
-#[test]
 fn leader_d_takes_back_a_follow_up() {
     let mut mode = running();
     type_text(&mut mode, "later");

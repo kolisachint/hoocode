@@ -618,32 +618,14 @@ mod tests {
     }
 
     #[test]
-    fn a_header_declaring_gigabytes_is_refused_before_decoding() {
-        // A PNG whose IHDR claims 65535x65535: the decoder's declared
-        // total exceeds the display limit, so conversion refuses
-        // without allocating (this test returning at all is the point).
-        fn crc32(bytes: &[u8]) -> u32 {
-            let mut crc = 0xFFFF_FFFFu32;
-            for &b in bytes {
-                crc ^= u32::from(b);
-                for _ in 0..8 {
-                    crc = (crc >> 1) ^ (0xEDB8_8320 & (0u32.wrapping_sub(crc & 1)));
-                }
-            }
-            !crc
-        }
-        let mut png = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-        let mut ihdr = Vec::new();
-        ihdr.extend_from_slice(&65535u32.to_be_bytes());
-        ihdr.extend_from_slice(&65535u32.to_be_bytes());
-        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
-        png.extend_from_slice(&13u32.to_be_bytes());
-        png.extend_from_slice(b"IHDR");
-        png.extend_from_slice(&ihdr);
-        let mut crc_input = b"IHDR".to_vec();
-        crc_input.extend_from_slice(&ihdr);
-        png.extend_from_slice(&crc32(&crc_input).to_be_bytes());
-        assert_eq!(convert_image_to_png(&encode(&png)), None);
+    fn decode_limit_refuses_a_valid_image_declaring_too_many_bytes() {
+        // A valid small PNG: refused under a tiny limit (its declared
+        // total_bytes exceeds it), decoded under a normal one. Removing
+        // the limit check would decode both, failing the first assert.
+        let bytes = png_bytes(4, 4);
+        assert!(decode_oriented_limited(&bytes, 1).is_none());
+        let img = decode_oriented_limited(&bytes, u64::MAX).expect("decodes");
+        assert_eq!((img.width(), img.height()), (4, 4));
     }
 
     #[test]

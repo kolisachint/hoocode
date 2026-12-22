@@ -1674,10 +1674,15 @@ impl ToolExecutionComponent {
         };
         let keys = result.memo.image_keys(&result.content);
         let holds = keys.contains(&Some(key));
-        if !holds || self.frozen {
+        if !holds {
             return false;
         }
+        // Clear even when frozen-but-uncaptured: the capture reads the
+        // memo, so it must not keep the stale line beside the picture.
         result.clear_memo();
+        if self.frozen {
+            return false;
+        }
         self.update_display();
         true
     }

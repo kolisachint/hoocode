@@ -59,19 +59,13 @@ struct QueuedKittyJob {
 /// The session's conversion state: the widgets' cache plus the jobs
 /// started from here. `generation` bumps when the cache is freed, so a
 /// job finishing for a switched-away session is ignored (but still
-/// counted down). `visible_cache` memoizes the visible-id layout
-/// against `(width, pinned top, total rows, chat children)`.
-/// Layout signature the visible-id cache is keyed on: width, pinned
-/// top, painted total, and chat child count.
-type VisibleSignature = (u16, Option<i64>, i64, usize);
-
+/// counted down).
 #[derive(Default)]
 pub(super) struct KittyConversionState {
     pub(super) store: KittyImageStore,
     queue: VecDeque<QueuedKittyJob>,
     inflight: usize,
     generation: u64,
-    visible_cache: Option<(VisibleSignature, HashSet<String>)>,
 }
 
 impl KittyConversionState {
@@ -80,28 +74,27 @@ impl KittyConversionState {
     pub(super) fn clear(&mut self) {
         self.store.clear();
         self.queue.clear();
-        self.visible_cache = None;
         self.generation += 1;
     }
 }
 
-/// Tool-call ids whose span (header row to the next fold's header, the
-/// last to the end of the chat) overlaps the visible window, from the
-/// last frame's layout. The chat base row is computed once; the result
-/// is cached against the layout signature.
-fn visible_block_ids(mode: &mut Mode) -> HashSet<String> {
+/// Ids whose `[start, end)` span overlaps the window `(wstart, wend)`.
+fn ids_overlapping(rows: &[(String, i64, i64)], wstart: i64, wend: i64) -> HashSet<String> {
+    rows.iter()
+        .filter(|(_, start, end)| *start < wend && *end > wstart)
+        .map(|(id, _, _)| id.clone())
+        .collect()
+}
+
+/// Tool-call ids whose span overlaps the visible window, from the last
+/// frame's layout. A block's span ends at the earlier of the next
+/// fold's header and the next chat child's start, so text after the
+/// block does not count as the block (the last fold's span ends at the
+/// end of the chat). The chat base row is computed once. Computed
+/// fresh on every pump pass that has an unstarted need (callers gate
+/// on that); the walk is linear in the fold count.
+fn visible_block_ids(mode: &Mode) -> HashSet<String> {
     let width = mode.tui.transcript_width();
-    let signature = (
-        width,
-        mode.tui.get_scroll_position().map(|(top, _, _)| top),
-        mode.tui.transcript_total_rows(),
-        mode.transcript.chat.borrow().children().len(),
-    );
-    if let Some((sig, ids)) = &mode.kitty_images.visible_cache {
-        if *sig == signature {
-            return ids.clone();
-        }
-    }
     let view = mode.tui.transcript_view_rows().max(1);
     let (start, end) = match mode.tui.get_scroll_position() {
         Some((top, _, height)) => (top, top + height),
@@ -116,35 +109,44 @@ fn visible_block_ids(mode: &mut Mode) -> HashSet<String> {
         &mode.transcript.chat,
         mode.scroll_body.as_ref(),
     );
-    let mut rows: Vec<(String, i64)> = Vec::new();
-    if let Some(base) = base {
-        for fold in &folds {
-            if let Some(header) = fold.header_row() {
-                rows.push((fold.fold.id.clone(), base + header as i64));
-            }
-        }
-    }
+    let Some(base) = base else {
+        return HashSet::new();
+    };
     // The last fold's span ends at the end of the chat: the painted
     // total, or (before the first Tui paint) the chat's rendered rows.
     let chat_end = if mode.tui.transcript_total_rows() > 0 {
         mode.tui.transcript_total_rows()
     } else {
-        match base {
-            Some(base) => base + mode.transcript.chat.borrow_mut().render(width).len() as i64,
-            None => 0,
-        }
+        base + mode.transcript.chat.borrow_mut().render(width).len() as i64
     };
-    let mut visible = HashSet::new();
-    for (index, (id, row)) in rows.iter().enumerate() {
-        let next = rows
-            .get(index + 1)
-            .map_or(chat_end, |(_, next_row)| *next_row);
-        if *row < end && next > start {
-            visible.insert(id.clone());
+    let (children, offsets) = {
+        let chat = mode.transcript.chat.borrow();
+        (
+            chat.children().to_vec(),
+            chat.child_row_offsets(width),
+        )
+    };
+    let mut rows: Vec<(String, i64, i64)> = Vec::new();
+    for (index, fold) in folds.iter().enumerate() {
+        let Some(header) = fold.header_row() else {
+            continue;
+        };
+        let span_start = base + header as i64;
+        let mut span_end = chat_end;
+        if let Some(next) = folds.get(index + 1).and_then(|f| f.header_row()) {
+            span_end = span_end.min(base + next as i64);
         }
+        let host_index = children
+            .iter()
+            .position(|c| std::rc::Rc::ptr_eq(c, &fold.host));
+        if let (Some(host_index), Some(offsets)) = (host_index, &offsets) {
+            if let Some(next_offset) = offsets.get(host_index + 1) {
+                span_end = span_end.min(base + *next_offset as i64);
+            }
+        }
+        rows.push((fold.fold.id.clone(), span_start, span_end));
     }
-    mode.kitty_images.visible_cache = Some((signature, visible.clone()));
-    visible
+    ids_overlapping(&rows, start, end)
 }
 
 /// The conversions to start for `blocks` whose ids are in `visible`:
@@ -485,6 +487,73 @@ mod tests {
             "line replaced"
         );
         assert!(block.borrow().kitty_image_needs().is_empty());
+        reset_capabilities_cache();
+    }
+
+    #[test]
+    fn live_tail_view_height_decides_just_above_the_view() {
+        // The harness terminal is fixed-size and never paints, so the
+        // height change is exercised on the overlap function with the
+        // two live windows (total - view .. total) it produces.
+        let rows = vec![("call-1".to_string(), 90, 100)];
+        let total = 200;
+        assert!(ids_overlapping(&rows, total - 36, total).is_empty());
+        assert!(ids_overlapping(&rows, total - 150, total).contains("call-1"));
+    }
+
+    #[test]
+    fn block_above_window_with_text_on_screen_starts_nothing() {
+        // Block at the top, 100 rows of text after it, window pinned
+        // over the text only: the block's span ends at the next chat
+        // child, so it does not overlap and nothing starts.
+        kitty();
+        hoocode_code_tui_theme::init_theme(Some("dark"), false);
+        let dir = std::env::temp_dir().join(format!(
+            "kitty-span-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let mut mode = super::super::test_support::test_mode_in(None, dir);
+        let block = mode.new_tool_block("Read", "call-1", json!({}), None, None);
+        block.borrow_mut().update_result(
+            ToolResult {
+                content: vec![Content::Image(ImageContent {
+                    data: TINY_PNG.into(),
+                    media_type: "image/jpeg".into(),
+                })],
+                details: json!(null),
+                is_error: false,
+            },
+            false,
+        );
+        block.borrow_mut().set_expanded(true);
+        mode.attach_tool_block(block.clone());
+        let spacer = super::super::handle(hoocode_tui_components::Spacer::new(100));
+        mode.transcript
+            .chat
+            .borrow_mut()
+            .add_child(super::super::as_component(&spacer));
+        let width = mode.tui.transcript_width();
+        match &mode.scroll_body {
+            Some(body) => {
+                body.borrow_mut().render(width);
+            }
+            None => {
+                mode.transcript.chat.borrow_mut().render(width);
+            }
+        }
+        mode.tui.restore_scroll_top(Some(50));
+        assert!(
+            !visible_block_ids(&mode).contains("call-1"),
+            "span ends at the next chat child, above the window"
+        );
+        mode.pump_kitty_images();
+        assert_eq!(mode.kitty_images.inflight, 0);
+        assert!(mode.kitty_images.queue.is_empty());
+        assert_eq!(block.borrow().kitty_image_needs().len(), 1);
         reset_capabilities_cache();
     }
 
