@@ -655,6 +655,52 @@ fn chain_entry_counts_output_lines_without_the_trailing_newline() {
     assert_eq!(counted("\n"), 0);
 }
 
+mod images {
+    use super::*;
+    use hoocode_ai_types::ImageContent;
+    use hoocode_tui_images::{ImageProtocol, TerminalCapabilities};
+
+    fn with_caps(images: Option<ImageProtocol>, f: impl FnOnce()) {
+        hoocode_tui_images::set_capabilities(TerminalCapabilities {
+            images,
+            true_color: true,
+            hyperlinks: false,
+        });
+        f();
+        hoocode_tui_images::set_capabilities(TerminalCapabilities {
+            images: None,
+            true_color: true,
+            hyperlinks: false,
+        });
+    }
+
+    #[test]
+    fn a_jpeg_under_kitty_keeps_its_line_in_the_open_block() {
+        let _g = lock();
+        with_caps(Some(ImageProtocol::Kitty), || {
+            let mut c = component("mystery", "jpeg", json!({}), Some(base()));
+            c.update_result(
+                ToolResult {
+                    content: vec![
+                        Content::text("before"),
+                        Content::Image(ImageContent {
+                            data: "AAAA".into(),
+                            media_type: "image/jpeg".into(),
+                        }),
+                    ],
+                    details: json!({}),
+                    is_error: false,
+                },
+                false,
+            );
+            c.set_expanded(true);
+            let open = strip_all(&c.render(120));
+            assert!(open.contains("before"), "{open}");
+            assert!(open.contains("[Image: image/jpeg]"), "{open}");
+        });
+    }
+}
+
 mod result_fallback {
     use super::*;
 

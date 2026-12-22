@@ -16,7 +16,7 @@ use hoocode_agent_types::ToolOrigin;
 use hoocode_ai_types::Content;
 use hoocode_code_tui_theme::theme;
 use hoocode_tui_components::{BoxComponent, Image, ImageOptions, ImageTheme, Spacer, Text};
-use hoocode_tui_images::{get_capabilities, is_image_line, ImageProtocol};
+use hoocode_tui_images::{get_capabilities, is_image_line};
 use hoocode_tui_render::{fresh_stamp, Component, ComponentHandle};
 use hoocode_tui_util::{
     strip_vt_control_characters, truncate_to_width, visible_width, wrap_text_with_ansi,
@@ -24,6 +24,7 @@ use hoocode_tui_util::{
 use serde_json::Value;
 
 use crate::fold::{line_budget, more_lines_hint, ELLIPSIS};
+use crate::render_utils::image_is_drawn;
 use crate::tool_row::{HeaderOrigin, Mark};
 use crate::tool_signal::{chain_subject, ResultHolder, ResultText, ToolResult};
 use crate::tools::subagent::TaskOutcome;
@@ -1892,16 +1893,9 @@ impl ToolExecutionComponent {
                     let Content::Image(img) = content else {
                         continue;
                     };
-                    if caps.images.is_none()
-                        || !self.show_images
-                        || img.data.is_empty()
-                        || img.media_type.is_empty()
-                    {
-                        continue;
-                    }
-                    // Kitty draws PNG only; the pin converts other formats in
-                    // the background first. Unconverted images are skipped.
-                    if caps.images == Some(ImageProtocol::Kitty) && img.media_type != "image/png" {
+                    // Kitty draws PNG only; other formats are skipped here and
+                    // keep their `[Image: ...]` line from `get_text_output`.
+                    if !image_is_drawn(img, caps, self.show_images) {
                         continue;
                     }
                     added.push(handle(Spacer::new(1)));

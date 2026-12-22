@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: images and links in the Rex terminal (2026-12-22)
+- **Rex is recognised**, so PNG images from tool results are drawn and links are clickable (tmux inside Rex still gets text).
+- **JPEG, WebP and GIF tool results in kitty-protocol terminals now leave their `[Image: ...]` line** instead of disappearing.
+
 ## [1.0.23] - 2026-12-21
 
 ### Added: Claude Opus 5.6 and Sonnet 5.6 (2026-12-21)
