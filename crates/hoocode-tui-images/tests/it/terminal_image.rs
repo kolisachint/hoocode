@@ -220,10 +220,14 @@ fn unknown_terminals_default_to_no_hyperlinks_and_no_images() {
 
 #[test]
 fn tmux_and_screen_force_no_hyperlinks_and_no_images() {
-    let cases: [&[(&str, &str)]; 3] = [
+    let cases: [&[(&str, &str)]; 4] = [
         &[
             ("TMUX", "/tmp/tmux-1000/default,1234,0"),
             ("TERM_PROGRAM", "ghostty"),
+        ],
+        &[
+            ("TMUX", "/tmp/tmux-1000/default,1234,0"),
+            ("TERM_PROGRAM", "rex"),
         ],
         &[("TERM", "tmux-256color"), ("TERM_PROGRAM", "iterm.app")],
         &[("TERM", "screen-256color")],
@@ -245,6 +249,7 @@ fn hyperlink_capable_terminals() {
         ("WEZTERM_PANE", "0"),
         ("TERM_PROGRAM", "iterm.app"),
         ("TERM_PROGRAM", "vscode"),
+        ("TERM_PROGRAM", "rex"),
     ] {
         with_env(&[env], || {
             assert!(detect_capabilities().hyperlinks, "{env:?}")

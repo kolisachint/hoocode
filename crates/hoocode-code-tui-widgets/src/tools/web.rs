@@ -15,7 +15,8 @@ use crate::tool_execution::{ToolRenderDefinition, ToolResultView};
 /// The first lines of the output, peek-trimmed, as both web tools print it.
 fn peek_output(result: &ToolResultView<'_>, show_images: bool, expanded: bool) -> String {
     let t = theme();
-    let output = js_trim(result.text(show_images));
+    let text = result.text(show_images);
+    let output = js_trim(&text);
     if output.is_empty() {
         return String::new();
     }

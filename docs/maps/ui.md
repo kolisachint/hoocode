@@ -298,7 +298,7 @@ A quit (Ctrl+D, Ctrl+C twice, `/quit`, or a fatal session error) with shell jobs
 | Components: text, input, select list, picker cursor, loader, box, image | `tui-components/src/` |
 | Markdown (`marked` v15 rules) | `tui-components/src/markdown/` |
 | Syntax highlighting (highlight.js 10.7.3 grammars) | `tui-highlight` |
-| Images (Kitty, iTerm2) | `tui-images` |
+| Images (Kitty, iTerm2); JPEG/WebP/GIF under Kitty convert to PNG off-thread when on screen (`code-tui-app` `mode/kitty_images.rs`, `code-media` `convert_image_to_png`), cached in `code-tui-widgets` `KittyImageStore` | `tui-images` |
 | ANSI-aware width, wrap, truncate | `tui-util` |
 | Kill ring, undo | `tui-components` (`editing`) |
 | Fuzzy match | `tui-fuzzy` |

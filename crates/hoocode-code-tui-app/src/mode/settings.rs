@@ -227,12 +227,14 @@ impl Mode {
             }
             SettingsChange::ShowImages(enabled) => {
                 self.session.settings().set_show_images(enabled);
+                self.show_images = enabled;
                 for block in self.tool_blocks() {
                     block.borrow_mut().set_show_images(enabled);
                 }
             }
             SettingsChange::ImageWidthCells(width) => {
                 self.session.settings().set_image_width_cells(width as i64);
+                self.image_width_cells = width as u32;
                 for block in self.tool_blocks() {
                     block.borrow_mut().set_image_width_cells(width as u32);
                 }

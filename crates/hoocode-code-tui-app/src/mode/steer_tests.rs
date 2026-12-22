@@ -14,7 +14,7 @@ use hoocode_tui_render::Component;
 
 use super::input::Action;
 use super::leader::LeaderState;
-use super::test_support::streaming_mode;
+use super::test_support::{streaming_mode, test_mode};
 use super::*;
 
 const CTRL_X: &str = "\x18";
@@ -142,6 +142,59 @@ fn leader_d_takes_back_a_steer() {
     press(&mut mode, "d");
     assert_eq!(prompt_text(&mode), "steer");
     assert_eq!(queues(&mode), (vec![], vec![]));
+}
+
+#[test]
+fn leader_f_with_an_image_marker_sends_its_path_not_the_marker() {
+    let mut mode = running();
+    let path = "/tmp/hoocode-clipboard-test.png";
+    mode.editor
+        .borrow_mut()
+        .editor
+        .insert_image_at_cursor(path, "clipboard.png");
+    assert!(
+        mode.editor.borrow().editor.get_text().contains("[image #"),
+        "the marker is what the prompt shows"
+    );
+    mode.handle_follow_up();
+    let (_, follow_up) = queued(&mut mode);
+    assert_eq!(follow_up, vec![path.to_string()]);
+}
+
+#[test]
+fn leader_f_with_a_collapsed_paste_sends_its_content_not_the_marker() {
+    let mut mode = running();
+    let pasted = (1..=11)
+        .map(|n| format!("pasted line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    mode.editor
+        .borrow_mut()
+        .editor
+        .handle_input(&format!("\u{1b}[200~{pasted}\u{1b}[201~"));
+    assert!(
+        mode.editor.borrow().editor.get_text().contains("[paste #"),
+        "the prompt shows the collapsed marker"
+    );
+    mode.handle_follow_up();
+    let (_, follow_up) = queued(&mut mode);
+    assert_eq!(follow_up, vec![pasted]);
+}
+
+#[test]
+fn leader_f_while_idle_sends_the_expanded_text() {
+    // No model: submit puts the text back in the prompt, which is
+    // where the expanded path must appear — not the marker.
+    let mut mode = test_mode(None);
+    mode.editor
+        .borrow_mut()
+        .editor
+        .insert_image_at_cursor("/tmp/hoocode-clipboard-idle.png", "clipboard.png");
+    mode.handle_follow_up();
+    assert_eq!(
+        mode.editor.borrow().editor.get_text(),
+        "/tmp/hoocode-clipboard-idle.png"
+    );
 }
 
 #[test]

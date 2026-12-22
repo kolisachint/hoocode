@@ -58,6 +58,7 @@ Layering: `ai-*` knows nothing of agents; `agent-*` knows nothing of the coding 
 | Background shell jobs: `Shell` with `run_in_background`, the job registry and its logs, `ShellOutput`, `ShellKill` (`enableBackgroundShell`, on by default; never in a subagent) | `code-tool-bash` (`jobs.rs`, `job_tools.rs`; each job is a Shell-tab row, `set_task_rows`, T5.3; a job's stdout and stderr are its log file, with no pipe); the session's registry is built in `code-cli` `runtime.rs` (`background_job_registry`); completion notices reach the model in `code-agent-session` `services.rs` (`transform_context`, `JobNotices`); an idle agent is woken by `AgentSession::job_wake_pending` (`session.rs`; the generic `JOB_WAKE_MESSAGE`), called by the TUI's `tick_job_wake` (`code-tui-app` `mode/events.rs`); `ShellOutput` takes `wait`/`timeout_ms` (`JobRegistry::wait_for_exit`), and a subagent handle or `job-N` id given to the wrong output tool is refused (`job_tools.rs`, `code-subagents` `tools.rs`) |
 | Child processes with no controlling terminal (`Shell` commands, background jobs, subagent children, harness exec, extension exec, MCP stdio servers and `!cmd` config values run in a new session, so an interactive shell such as `zsh -i` cannot take the terminal's foreground and stop the TUI with SIGTTIN/SIGTTOU; the external editor keeps the terminal on purpose) | `runtime` (`child.rs`: `spawn_in_new_session`), `code-tool-bash` (`operations.rs`: `ProcessSession`), `code-subagents` (`runner.rs`), `agent-harness` (`env.rs`), `code-agent-session` (`exec.rs`), `agent-mcp` (`stdio.rs`), `code-models` (`config_value.rs`); tests in `code-tool-bash` and `code-subagents` `tests/it/tty.rs` |
 | Resume after a stop hoocode did not ask for (SIGTTIN/SIGTTOU or an outside SIGTSTP, then `fg`): raw mode, Kitty flags and a full redraw come back | `runtime` (`signals.rs`: `watch_sigcont`), `code-tui-app` (`suspend.rs`: `note_sigcont`, `resume_after_external_stop`; `mode/commands.rs`: `tick_external_resume`; watch installed in `mode/mod.rs` `run`) |
+| Kitty-protocol display of JPEG/WebP/GIF tool images: converted to PNG off the UI thread when their block is on screen (EXIF applied, 1200 px cap, max 2 at once), cached in memory only for the session (no eviction; freed on session switch); the `[Image: ...]` line stays until converted or forever on failure | `code-media` (`convert_image_to_png`, 256 MiB decode limit); `code-tui-widgets` (`render_utils.rs`: `KittyImageStore`, `image_plan_keyed`, `kitty_image_needs`); `code-tui-app` (`mode/kitty_images.rs`: `pump_kitty_images`, `KittyImageConverted`); full-screen interactive mode only |
 | Turn logic, parallel tool calls; background tool runs (a run idling on them wakes on a queued message, `message_queued`, set by `agent-core` `steer`/`follow_up`) | `agent-loop` |
 | Session file format | `agent-session` (entries, storage), `code-session` (manager) |
 | Session lock (SA-12): one writer per session file, `<file>.lock` with the pid, `flock` via `File::try_lock`; a manager without the lock is read-only; per-entry flush for detached runs | `code-session` (`lock.rs`; `manager.rs` `claim_session_file`, `set_flush_each_entry`); refused at start in `code-cli` `runtime.rs` `initial_session_manager`, on switch in `code-agent-session` `runtime.rs` (`RuntimeError::SessionInUse`) |
@@ -146,7 +147,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `code-cli` | CLI argument parsing and mode dispatch for the hoocode coding agent | 1 | 12666 / 297 | keep |
 | `code-main` | Main entry point for the hoocode coding agent | 0 | 6 / 3584 | the `hoocode` binary |
 | `code-mcp` | MCP server discovery and folder/plugin trust for the hoocode coding agent: mcp.json sources, precedence, trust store and /mcp states (no MCP client here) | 3 | 2031 / 0 | keep |
-| `code-media` | Image handling for the hoocode coding agent: format sniffing, resize/re-encode for model input | 3 | 1582 / 608 | keep |
+| `code-media` | Image handling for the hoocode coding agent: format sniffing, resize/re-encode for model input | 3 | 1747 / 608 | keep |
 | `code-models` | Model registry for the hoocode coding agent: built-in catalog plus models.json custom providers and overrides | 5 | 2146 / 1077 | keep |
 | `code-modes` | Modes for the hoocode coding agent: ask/plan/build/debug prompts, hoo-config.json, /mode /plan /grill /goal /approve | 4 | 1155 / 1107 | keep |
 | `code-native` | Tier C native plugin helpers for the hoocode coding agent: the per-session supervisor that downloads, starts, watches and restarts one helper process per plugin | 1 | 2401 / 1604 | keep |
@@ -174,11 +175,11 @@ in those tables; the generator keeps each crate's Status by name.
 
 | Crate | Does | Used by | src / tests lines | Status |
 |---|---|---|---|---|
-| `code-tui-app` | The coding agent's interactive mode on the hoocode TUI | 1 | 29903 / 8553 | keep |
+| `code-tui-app` | The coding agent's interactive mode on the hoocode TUI | 1 | 30595 / 8553 | keep |
 | `code-tui-keybindings` | The coding agent's keyboard map: app keybindings, keybindings.json loading and hint text | 4 | 2031 / 2374 | keep |
 | `code-tui-selectors` | The coding agent's pickers and dialogs on the hoocode TUI | 1 | 9642 / 6317 | keep |
 | `code-tui-theme` | Color themes for the hoocode coding agent's interactive mode | 6 | 3042 / 3383 | keep |
-| `code-tui-widgets` | The coding agent's chat transcript widgets on the hoocode TUI | 2 | 14969 / 12215 | keep |
+| `code-tui-widgets` | The coding agent's chat transcript widgets on the hoocode TUI | 2 | 15651 / 12552 | keep |
 
 ### TUI library (`tui-*`)
 
@@ -188,10 +189,10 @@ in those tables; the generator keeps each crate's Status by name.
 | `tui-fuzzy` | Fuzzy matching for the hoocode TUI | 4 | 365 / 0 | keep |
 | `tui-glyphs` | The TUI status glyphs and their animation frames: one set for every surface | 3 | 159 / 0 | keep |
 | `tui-highlight` | Syntax highlighting for the hoocode TUI, using the highlight.js 10.7.3 engine and grammars | 1 | 2327 / 291 | keep |
-| `tui-images` | Terminal image rendering for the hoocode TUI | 4 | 1048 / 377 | keep |
+| `tui-images` | Terminal image rendering for the hoocode TUI | 4 | 1070 / 382 | keep |
 | `tui-keys` | Keyboard handling for the hoocode TUI | 8 | 2456 / 936 | keep |
 | `tui-ratatui` | Generic ratatui adapter for the hoocode TUI: renders ratatui widgets into the line-based Component model (line helpers, palette, RatatuiComponent) | 3 | 1386 / 172 | keep |
-| `tui-render` | Differential rendering for the hoocode TUI | 7 | 5078 / 3101 | keep |
+| `tui-render` | Differential rendering for the hoocode TUI | 7 | 5085 / 3101 | keep |
 | `tui-terminal` | Terminal abstraction for the hoocode TUI | 3 | 3340 / 343 | keep |
 | `tui-util` | Shared utilities for the hoocode TUI | 15 | 2495 / 682 | keep |
 

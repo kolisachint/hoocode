@@ -94,6 +94,7 @@ mod injected;
 mod input;
 mod job_tail;
 mod keymap_notices;
+mod kitty_images;
 mod leader;
 #[cfg(test)]
 mod leader_tests;
@@ -339,6 +340,14 @@ enum AppEvent {
         Option<u64>,
         Result<hoocode_code_tool_bash::jobs::JobRead, String>,
     ),
+    /// A Kitty image conversion ended (`kitty_images.rs`): the session
+    /// generation it started in, the image key, and its PNG base64 when
+    /// the conversion succeeded.
+    KittyImageConverted {
+        generation: u64,
+        key: u64,
+        png: Option<String>,
+    },
 }
 
 /// `new Date().toISOString()`.
@@ -462,6 +471,9 @@ struct Mode {
     /// `"auto"` (a `next_wakeup` deadline, so the loop wakes for it).
     auto_theme_next_check: Instant,
     show_images: bool,
+    /// Kitty JPEG/WebP/GIF conversions for this session (`kitty_images.rs`):
+    /// the in-memory cache new tool blocks share, plus queued jobs.
+    kitty_images: kitty_images::KittyConversionState,
     image_width_cells: u32,
     code_block_indent: String,
     editor: Rc<RefCell<CustomEditor>>,
@@ -983,6 +995,7 @@ impl Mode {
             last_tool_tick: Instant::now(),
             auto_theme_next_check: Instant::now() + AUTO_THEME_POLL_INTERVAL,
             show_images,
+            kitty_images: kitty_images::KittyConversionState::default(),
             image_width_cells,
             code_block_indent,
             editor,
@@ -1629,6 +1642,11 @@ impl Mode {
                     AppEvent::ShellTail(key, since, result) => {
                         self.shell_tail_read(key, since, result)
                     }
+                    AppEvent::KittyImageConverted {
+                        generation,
+                        key,
+                        png,
+                    } => self.kitty_conversion_done(generation, key, png),
                     AppEvent::AgentRunsListed(result) => self.agent_runs_listed(result),
                     AppEvent::AttachPicked(row) => {
                         if let Some(row) = row {
@@ -1748,6 +1766,9 @@ impl Mode {
             if self.ready_to_quit() {
                 break;
             }
+            // On-screen Kitty images start converting here (bounded,
+            // off the UI thread); finished jobs arrive as events above.
+            self.pump_kitty_images();
             // Input and resizes this pass, and anything else that changed, render once here.
             self.task_panel
                 .borrow_mut()

@@ -31,7 +31,7 @@ struct RenderKey {
 }
 
 pub struct Image {
-    base64_data: String,
+    base64_data: std::rc::Rc<str>,
     mime_type: String,
     dimensions: ImageDimensions,
     theme: ImageTheme,
@@ -43,7 +43,7 @@ pub struct Image {
 
 impl Image {
     pub fn new(
-        base64_data: impl Into<String>,
+        base64_data: impl Into<std::rc::Rc<str>>,
         mime_type: impl Into<String>,
         theme: ImageTheme,
         options: ImageOptions,

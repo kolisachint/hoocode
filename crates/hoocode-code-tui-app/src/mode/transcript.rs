@@ -1339,6 +1339,9 @@ impl Mode {
             ToolExecutionOptions {
                 show_images: self.show_images,
                 image_width_cells: self.image_width_cells,
+                // No store in the inline screen: a late picture cannot
+                // replace its line in the terminal's scrollback.
+                kitty_images: self.tui.fullscreen().then(|| self.kitty_image_store()),
             },
             definition,
             &self.session.cwd().to_string_lossy(),
@@ -1535,6 +1538,9 @@ impl Mode {
     /// `renderCurrentSessionState`: the transcript of the session just
     /// swapped in, after its resource listing.
     pub(super) fn render_current_session_state(&mut self) {
+        // A different session's pictures leave with its transcript;
+        // jobs still running for it are ignored by generation.
+        self.clear_kitty_images();
         self.reset_transcript_view();
         self.render_resources();
         self.render_initial_messages();

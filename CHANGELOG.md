@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: image settings apply at once (2026-12-23)
+- **Toggling images in Settings now takes effect mid-session**: turning "show images" on converts on-screen JPEG/WebP/GIF results and new blocks use the new value (the image width setting had the same fix).
+
+### Fixed: follow-ups send pasted content (2026-12-23)
+- **Ctrl+X F sends what a normal submit sends**: a queued follow-up with a pasted image or collapsed paste now carries the image path / pasted text, not the literal `[image #1 ...]` / `[paste #1 ...]` marker.
+
+### Fixed: images and links in the Rex terminal (2026-12-22)
+- **Rex is recognised**, so PNG images from tool results are drawn and links are clickable (tmux inside Rex still gets text).
+- **JPEG, WebP and GIF tool results in kitty-protocol terminals are drawn as pictures**: converted to PNG off the UI thread when their block is on screen (EXIF rotation applied, capped at 1200 px), in place of the `[Image: ...]` line they used to keep. The inline screen (`HOOCODE_FULLSCREEN=0`) still shows the line, since its finished rows are already in the terminal's scrollback. Images in finished tool results older than the newest 50 that were never on screen keep their `[Image: ...]` line.
+
 ## [1.0.23] - 2026-12-21
 
 ### Added: Claude Opus 5.6 and Sonnet 5.6 (2026-12-21)

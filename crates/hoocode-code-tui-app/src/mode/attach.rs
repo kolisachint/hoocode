@@ -73,6 +73,22 @@ impl Attached {
     pub(super) fn shows_run(&self) -> bool {
         !self.main_in
     }
+
+    /// The parked transcript's tool blocks (the half not on screen).
+    pub(super) fn parked_blocks(&self) -> Vec<hoocode_code_tui_widgets::tool_chain::ToolBlock> {
+        let mut blocks: Vec<_> = self
+            .parked
+            .chains
+            .iter()
+            .flat_map(|c| c.borrow().tool_blocks().to_vec())
+            .collect();
+        for block in self.parked.pending_tools.values() {
+            if !blocks.iter().any(|b| Rc::ptr_eq(b, block)) {
+                blocks.push(block.clone());
+            }
+        }
+        blocks
+    }
 }
 
 /// A run's transcript and listing row, read off the UI thread.
@@ -241,7 +257,7 @@ impl Mode {
     }
 
     /// Runs `job` on the tools pool and posts what `done` makes of its result.
-    fn off_ui_thread<T, F, E>(&self, job: F, done: E)
+    pub(super) fn off_ui_thread<T, F, E>(&self, job: F, done: E)
     where
         T: Send + 'static,
         F: FnOnce() -> T + Send + 'static,

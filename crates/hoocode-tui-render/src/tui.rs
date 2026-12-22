@@ -659,6 +659,13 @@ impl Tui {
             .map(|top| (top, self.scroll_total_lines, self.scroll_view_height()))
     }
 
+    /// The transcript buffer length (rows) as of the last painted frame,
+    /// or 0 before the first. With [`Self::transcript_view_rows`] a live
+    /// (unpinned) view's visible range is the last screenful.
+    pub fn transcript_total_rows(&self) -> i64 {
+        self.scroll_total_lines
+    }
+
     /// Puts the view back where [`Self::get_scroll_position`] said it was: the
     /// top row of a pinned window, or the tail (`None`). Used when the app
     /// swaps one transcript for another and back (the attached subagent view).

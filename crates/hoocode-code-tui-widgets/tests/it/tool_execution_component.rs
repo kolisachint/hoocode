@@ -655,6 +655,343 @@ fn chain_entry_counts_output_lines_without_the_trailing_newline() {
     assert_eq!(counted("\n"), 0);
 }
 
+mod images {
+    use super::*;
+    use hoocode_ai_types::ImageContent;
+    use hoocode_code_tui_widgets::render_utils::{kitty_image_key, KittyImageStore};
+    use hoocode_tui_images::{ImageProtocol, TerminalCapabilities};
+
+    fn jpeg(data: &str) -> Content {
+        Content::Image(ImageContent {
+            data: data.into(),
+            media_type: "image/jpeg".into(),
+        })
+    }
+
+    fn png(data: &str) -> Content {
+        Content::Image(ImageContent {
+            data: data.into(),
+            media_type: "image/png".into(),
+        })
+    }
+
+    fn store_component(store: KittyImageStore) -> ToolExecutionComponent {
+        ToolExecutionComponent::new(
+            "mystery",
+            "conv",
+            json!({}),
+            ToolExecutionOptions {
+                kitty_images: Some(store),
+                ..ToolExecutionOptions::default()
+            },
+            Some(base()),
+            &cwd(),
+        )
+    }
+
+    fn settle(
+        c: &mut ToolExecutionComponent,
+        store: &KittyImageStore,
+        png: Option<String>,
+    ) -> bool {
+        let needs = c.kitty_image_needs();
+        assert_eq!(needs.len(), 1, "{needs:?}");
+        assert!(store.begin(needs[0].key));
+        store.finish(needs[0].key, png);
+        c.note_kitty_image_settled(needs[0].key)
+    }
+
+    fn with_caps(images: Option<ImageProtocol>, f: impl FnOnce()) {
+        hoocode_tui_images::set_capabilities(TerminalCapabilities {
+            images,
+            true_color: true,
+            hyperlinks: false,
+        });
+        f();
+        hoocode_tui_images::set_capabilities(TerminalCapabilities {
+            images: None,
+            true_color: true,
+            hyperlinks: false,
+        });
+    }
+
+    #[test]
+    fn a_jpeg_under_kitty_keeps_its_line_in_the_open_block() {
+        let _g = lock();
+        with_caps(Some(ImageProtocol::Kitty), || {
+            let mut c = component("mystery", "jpeg", json!({}), Some(base()));
+            c.update_result(
+                ToolResult {
+                    content: vec![
+                        Content::text("before"),
+                        Content::Image(ImageContent {
+                            data: "AAAA".into(),
+                            media_type: "image/jpeg".into(),
+                        }),
+                    ],
+                    details: json!({}),
+                    is_error: false,
+                },
+                false,
+            );
+            c.set_expanded(true);
+            let open = strip_all(&c.render(120));
+            assert!(open.contains("before"), "{open}");
+            assert!(open.contains("[Image: image/jpeg]"), "{open}");
+        });
+    }
+
+    #[test]
+    fn converted_jpeg_replaces_its_line_with_a_picture() {
+        let _g = lock();
+        with_caps(Some(ImageProtocol::Kitty), || {
+            let store = KittyImageStore::default();
+            let mut c = store_component(store.clone());
+            c.update_result(
+                ToolResult {
+                    content: vec![Content::text("before"), jpeg("AAAA")],
+                    details: json!({}),
+                    is_error: false,
+                },
+                false,
+            );
+            c.set_expanded(true);
+            // Line before, and exactly one need for the app to start.
+            assert!(strip_all(&c.render(120)).contains("[Image: image/jpeg]"));
+            assert_eq!(c.kitty_image_needs().len(), 1);
+            assert!(settle(&mut c, &store, Some("CONVERTED".into())));
+            let raw = c.render(120).join("\n");
+            assert!(raw.contains("\u{1b}_G"), "kitty picture drawn: {raw:?}");
+            assert!(!strip_all(&c.render(120)).contains("[Image: image/jpeg]"));
+            assert!(c.is_freezable());
+            assert!(c.kitty_image_needs().is_empty(), "converted once");
+            // Toggling images off brings the line back (and no picture);
+            // back on, the picture returns.
+            c.set_show_images(false);
+            let off = c.render(120).join("\n");
+            assert!(strip_all(&c.render(120)).contains("[Image: image/jpeg]"));
+            assert!(!off.contains("\u{1b}_G"), "no picture while off: {off:?}");
+            c.set_show_images(true);
+            let on = c.render(120).join("\n");
+            assert!(on.contains("\u{1b}_G"), "picture back on: {on:?}");
+            assert!(!strip_all(&c.render(120)).contains("[Image: image/jpeg]"));
+        });
+    }
+
+    #[test]
+    fn a_block_frozen_before_conversion_keeps_its_line() {
+        let _g = lock();
+        with_caps(Some(ImageProtocol::Kitty), || {
+            let store = KittyImageStore::default();
+            let mut c = store_component(store.clone());
+            c.update_result(
+                ToolResult {
+                    content: vec![jpeg("FFFF")],
+                    details: json!({}),
+                    is_error: false,
+                },
+                false,
+            );
+            c.set_expanded(true);
+            let key = c.kitty_image_needs()[0].key;
+            c.freeze();
+            assert!(c.is_frozen());
+            // The first render captures the lines (with the line).
+            let captured = strip_all(&c.render(120));
+            assert!(captured.contains("[Image: image/jpeg]"), "{captured}");
+            // A job finishing afterwards is harmless: the captured
+            // lines keep the line, no picture, no panic.
+            assert!(store.begin(key));
+            store.finish(key, Some("CONVERTED".into()));
+            assert!(!c.note_kitty_image_settled(key));
+            let open = strip_all(&c.render(120));
+            assert!(open.contains("[Image: image/jpeg]"), "{open}");
+            assert!(!c.render(120).join("\n").contains("\u{1b}_G"));
+        });
+    }
+
+    #[test]
+    fn failed_conversion_keeps_the_line() {
+        let _g = lock();
+        with_caps(Some(ImageProtocol::Kitty), || {
+            let store = KittyImageStore::default();
+            let mut c = store_component(store.clone());
+            c.update_result(
+                ToolResult {
+                    content: vec![jpeg("BBBB")],
+                    details: json!({}),
+                    is_error: false,
+                },
+                false,
+            );
+            c.set_expanded(true);
+            assert!(settle(&mut c, &store, None));
+            let open = strip_all(&c.render(120));
+            assert!(open.contains("[Image: image/jpeg]"), "{open}");
+            assert!(c.kitty_image_needs().is_empty(), "no retry after failure");
+        });
+    }
+
+    #[test]
+    fn mixed_png_and_jpeg_all_draw_after_conversion() {
+        let _g = lock();
+        with_caps(Some(ImageProtocol::Kitty), || {
+            let store = KittyImageStore::default();
+            let mut c = store_component(store.clone());
+            c.update_result(
+                ToolResult {
+                    content: vec![png("PNGDATA"), jpeg("JPEG")],
+                    details: json!({}),
+                    is_error: false,
+                },
+                false,
+            );
+            c.set_expanded(true);
+            let needs = c.kitty_image_needs();
+            assert_eq!(needs.len(), 1, "only the JPEG converts: {needs:?}");
+            assert!(store.begin(needs[0].key));
+            store.finish(needs[0].key, Some("CONVERTED".into()));
+            assert!(c.note_kitty_image_settled(needs[0].key));
+            let open = strip_all(&c.render(120));
+            assert!(!open.contains("[Image:"), "{open}");
+        });
+    }
+
+    #[test]
+    fn iterm2_draws_the_original_jpeg_without_conversion() {
+        let _g = lock();
+        with_caps(Some(ImageProtocol::ITerm2), || {
+            let store = KittyImageStore::default();
+            let mut c = store_component(store.clone());
+            c.update_result(
+                ToolResult {
+                    content: vec![jpeg("DDDD")],
+                    details: json!({}),
+                    is_error: false,
+                },
+                false,
+            );
+            c.set_expanded(true);
+            assert!(c.kitty_image_needs().is_empty());
+            let raw = c.render(120).join("\n");
+            assert!(raw.contains("\u{1b}]1337;File="), "iterm2 bytes: {raw:?}");
+            assert!(raw.contains("DDDD"), "original bytes unchanged: {raw:?}");
+        });
+    }
+
+    #[test]
+    fn stale_conversion_for_a_replaced_result_is_ignored() {
+        let _g = lock();
+        with_caps(Some(ImageProtocol::Kitty), || {
+            let store = KittyImageStore::default();
+            let mut c = store_component(store.clone());
+            let old = jpeg("OLDOLD");
+            c.update_result(
+                ToolResult {
+                    content: vec![old.clone()],
+                    details: json!({}),
+                    is_error: false,
+                },
+                false,
+            );
+            c.set_expanded(true);
+            let old_key = kitty_image_key(match &old {
+                Content::Image(i) => i,
+                _ => unreachable!(),
+            });
+            // The result is replaced while its conversion runs.
+            c.update_result(
+                ToolResult {
+                    content: vec![jpeg("NEWNEW")],
+                    details: json!({}),
+                    is_error: false,
+                },
+                false,
+            );
+            assert!(store.begin(old_key));
+            store.finish(old_key, Some("STALE".into()));
+            assert!(!c.note_kitty_image_settled(old_key));
+            let open = strip_all(&c.render(120));
+            assert!(open.contains("[Image: image/jpeg]"), "{open}");
+            // The replacement's own conversion still works.
+            assert!(settle(&mut c, &store, Some("FRESH".into())));
+            assert!(!strip_all(&c.render(120)).contains("[Image: image/jpeg]"));
+        });
+    }
+
+    #[test]
+    fn viewed_pictures_stay_and_are_never_needs_again() {
+        // The store never evicts: converting B cannot displace A, so
+        // both pictures stay drawn and neither is a need again.
+        let _g = lock();
+        with_caps(Some(ImageProtocol::Kitty), || {
+            let convert = |store: &KittyImageStore, c: &mut ToolExecutionComponent, png: &str| {
+                let needs = c.kitty_image_needs();
+                assert_eq!(needs.len(), 1, "{needs:?}");
+                assert!(store.begin(needs[0].key));
+                store.finish(needs[0].key, Some(png.into()));
+                assert!(c.note_kitty_image_settled(needs[0].key));
+            };
+            let store = KittyImageStore::default();
+            let mut a = store_component(store.clone());
+            a.update_result(
+                ToolResult {
+                    content: vec![jpeg("AAAA-JPEG")],
+                    details: json!({}),
+                    is_error: false,
+                },
+                false,
+            );
+            a.set_expanded(true);
+            let mut b = store_component(store.clone());
+            b.update_result(
+                ToolResult {
+                    content: vec![jpeg("BBBB-JPEG")],
+                    details: json!({}),
+                    is_error: false,
+                },
+                false,
+            );
+            b.set_expanded(true);
+            convert(&store, &mut a, "AAAAAA");
+            convert(&store, &mut b, "BBBBBB");
+            for _ in 0..3 {
+                assert!(a.kitty_image_needs().is_empty());
+                assert!(b.kitty_image_needs().is_empty());
+                assert!(!a.has_kitty_image_need() && !b.has_kitty_image_need());
+            }
+            assert!(a.render(120).join("\n").contains("\u{1b}_G"));
+            assert!(b.render(120).join("\n").contains("\u{1b}_G"));
+            assert!(!strip_all(&a.render(120)).contains("[Image:"));
+            assert!(!strip_all(&b.render(120)).contains("[Image:"));
+        });
+    }
+
+    #[test]
+    fn show_images_toggled_on_later_starts_from_the_line() {
+        let _g = lock();
+        with_caps(Some(ImageProtocol::Kitty), || {
+            let store = KittyImageStore::default();
+            let mut c = store_component(store.clone());
+            c.update_result(
+                ToolResult {
+                    content: vec![jpeg("EEEE")],
+                    details: json!({}),
+                    is_error: false,
+                },
+                false,
+            );
+            c.set_expanded(true);
+            c.set_show_images(false);
+            assert!(c.kitty_image_needs().is_empty());
+            c.set_show_images(true);
+            assert_eq!(c.kitty_image_needs().len(), 1);
+            assert!(settle(&mut c, &store, Some("CONVERTED".into())));
+            assert!(!strip_all(&c.render(120)).contains("[Image: image/jpeg]"));
+        });
+    }
+}
+
 mod result_fallback {
     use super::*;
 

@@ -23,7 +23,8 @@ pub const RENDERED_PLUGIN_TOOLS: [&str; 5] = [
 
 pub fn format_plugin_tool_result(result: &ToolResultView<'_>, expanded: bool) -> String {
     let t = theme();
-    let output = js_trim(result.text(false));
+    let text = result.text(false);
+    let output = js_trim(&text);
     if output.is_empty() {
         return String::new();
     }

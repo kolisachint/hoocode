@@ -16,7 +16,7 @@ use hoocode_agent_types::ToolOrigin;
 use hoocode_ai_types::Content;
 use hoocode_code_tui_theme::theme;
 use hoocode_tui_components::{BoxComponent, Image, ImageOptions, ImageTheme, Spacer, Text};
-use hoocode_tui_images::{get_capabilities, is_image_line, ImageProtocol};
+use hoocode_tui_images::{get_capabilities, is_image_line};
 use hoocode_tui_render::{fresh_stamp, Component, ComponentHandle};
 use hoocode_tui_util::{
     strip_vt_control_characters, truncate_to_width, visible_width, wrap_text_with_ansi,
@@ -24,6 +24,9 @@ use hoocode_tui_util::{
 use serde_json::Value;
 
 use crate::fold::{line_budget, more_lines_hint, ELLIPSIS};
+use crate::render_utils::{
+    image_plan_keyed, kitty_image_needs, ImagePlan, KittyImageNeed, KittyImageStore,
+};
 use crate::tool_row::{HeaderOrigin, Mark};
 use crate::tool_signal::{chain_subject, ResultHolder, ResultText, ToolResult};
 use crate::tools::subagent::TaskOutcome;
@@ -218,7 +221,7 @@ pub struct ToolResultView<'a> {
 
 impl ToolResultView<'_> {
     /// The result's text, as [`ToolResult::text`] gives it.
-    pub fn text(&self, show_images: bool) -> &str {
+    pub fn text(&self, show_images: bool) -> Rc<str> {
         self.text.get(self.content, show_images)
     }
 }
@@ -241,10 +244,14 @@ pub struct ToolRenderDefinition {
 }
 
 /// How `attachToolBlock` makes one: images on or off.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ToolExecutionOptions {
     pub show_images: bool,
     pub image_width_cells: u32,
+    /// The session's Kitty conversion cache, when the app supplies one
+    /// (the interactive mode; `None` in print/other modes and tests, so
+    /// Kitty keeps the `[Image: ...]` line there).
+    pub kitty_images: Option<KittyImageStore>,
 }
 
 impl Default for ToolExecutionOptions {
@@ -252,6 +259,7 @@ impl Default for ToolExecutionOptions {
         Self {
             show_images: true,
             image_width_cells: 60,
+            kitty_images: None,
         }
     }
 }
@@ -492,6 +500,7 @@ pub struct ToolExecutionComponent {
     args: Value,
     show_images: bool,
     image_width_cells: u32,
+    kitty_images: Option<KittyImageStore>,
     is_partial: bool,
     tool_definition: Option<ToolRenderDefinition>,
     builtin_definition: Option<ToolRenderDefinition>,
@@ -645,6 +654,7 @@ impl ToolExecutionComponent {
             args,
             show_images: options.show_images,
             image_width_cells: options.image_width_cells,
+            kitty_images: options.kitty_images.clone(),
             is_partial: true,
             tool_definition,
             builtin_definition,
@@ -850,7 +860,11 @@ impl ToolExecutionComponent {
     }
 
     pub fn update_result(&mut self, result: ToolResult, is_partial: bool) {
-        self.result = Some(Rc::new(ResultHolder::new(result)));
+        let holder = ResultHolder::new(result);
+        if let Some(store) = &self.kitty_images {
+            holder.memo.set_store(store.clone());
+        }
+        self.result = Some(Rc::new(holder));
         self.is_partial = is_partial;
         if !is_partial && self.settled_at.is_none() {
             self.settled_at = Some(Instant::now());
@@ -876,10 +890,10 @@ impl ToolExecutionComponent {
         if let Some(entry) = &self.frozen_entry {
             return entry.clone();
         }
-        let output = if self.result.is_some() {
+        let output: Rc<str> = if self.result.is_some() {
             self.text_output()
         } else {
-            String::new()
+            Rc::<str>::from("")
         };
         ChainEntry {
             tool: self.tool_name.clone(),
@@ -1463,7 +1477,7 @@ impl ToolExecutionComponent {
             return self.frozen_error.clone();
         }
         if self.is_error() {
-            self.text_output()
+            self.text_output().to_string()
         } else {
             String::new()
         }
@@ -1608,6 +1622,69 @@ impl ToolExecutionComponent {
             && !self
                 .renderer_state
                 .contains_key(crate::tools::subagent::LIVE_KEY)
+    }
+
+    /// The conversions this block's current result still waits on (the
+    /// app starts them off the UI thread when the block is on screen).
+    /// No image bytes are cloned: the app resolves them by index when a
+    /// job really starts ([`Self::kitty_image_data`]).
+    pub fn kitty_image_needs(&self) -> Vec<KittyImageNeed> {
+        let (Some(result), Some(store)) = (self.result.as_ref(), self.kitty_images.as_ref()) else {
+            return Vec::new();
+        };
+        if self.frozen {
+            return Vec::new();
+        }
+        let keys = result.memo.image_keys(&result.content);
+        kitty_image_needs(
+            &result.content,
+            keys.as_slice(),
+            get_capabilities(),
+            self.show_images,
+            store,
+        )
+    }
+
+    /// Whether any conversion is unstarted in this block (the pump's
+    /// cheap pre-layout check: cached keys and store lookups only).
+    pub fn has_kitty_image_need(&self) -> bool {
+        !self.kitty_image_needs().is_empty()
+    }
+
+    /// The bytes for a need at `content_index`, cloned only when its
+    /// job starts; `None` when the result no longer holds that image
+    /// there (the job is abandoned, never started).
+    pub fn kitty_image_data(&self, content_index: usize, key: u64) -> Option<String> {
+        let result = self.result.as_ref()?;
+        let Content::Image(image) = result.content.get(content_index)? else {
+            return None;
+        };
+        let keys = result.memo.image_keys(&result.content);
+        (keys.get(content_index).copied().flatten() == Some(key)).then(|| image.data.clone())
+    }
+
+    /// A conversion for `key` settled: if this block's current result
+    /// holds that image, forget its memoized text and rebuild, so the
+    /// picture replaces the placeholder line. False otherwise (a
+    /// replaced result keeps its own image; a frozen block already
+    /// captured its lines and keeps its line).
+    pub fn note_kitty_image_settled(&mut self, key: u64) -> bool {
+        let Some(result) = self.result.clone() else {
+            return false;
+        };
+        let keys = result.memo.image_keys(&result.content);
+        let holds = keys.contains(&Some(key));
+        if !holds {
+            return false;
+        }
+        // Clear even when frozen-but-uncaptured: the capture reads the
+        // memo, so it must not keep the stale line beside the picture.
+        result.clear_memo();
+        if self.frozen {
+            return false;
+        }
+        self.update_display();
+        true
     }
 
     /// A finished, visible result still holding its payloads. A block whose
@@ -1887,27 +1964,33 @@ impl ToolExecutionComponent {
         if let Some(result) = &self.result {
             {
                 let caps = get_capabilities();
+                let keys = result.memo.image_keys(&result.content);
                 let mut added = Vec::new();
-                for content in &result.content {
+                for (index, content) in result.content.iter().enumerate() {
                     let Content::Image(img) = content else {
                         continue;
                     };
-                    if caps.images.is_none()
-                        || !self.show_images
-                        || img.data.is_empty()
-                        || img.media_type.is_empty()
-                    {
-                        continue;
-                    }
-                    // Kitty draws PNG only; the pin converts other formats in
-                    // the background first. Unconverted images are skipped.
-                    if caps.images == Some(ImageProtocol::Kitty) && img.media_type != "image/png" {
-                        continue;
-                    }
+                    let key = keys.get(index).copied().flatten().unwrap_or(0);
+                    // The shared plan: Kitty draws PNG as-is and a
+                    // converted PNG once ready; otherwise the image keeps
+                    // its `[Image: ...]` line from the result text.
+                    let (data, media_type) = match image_plan_keyed(
+                        img,
+                        key,
+                        caps,
+                        self.show_images,
+                        self.kitty_images.as_ref(),
+                    ) {
+                        ImagePlan::Original => {
+                            (Rc::from(img.data.as_str()), img.media_type.clone())
+                        }
+                        ImagePlan::Converted(png) => (png, "image/png".to_string()),
+                        ImagePlan::Placeholder => continue,
+                    };
                     added.push(handle(Spacer::new(1)));
                     added.push(handle(Image::new(
-                        img.data.clone(),
-                        img.media_type.clone(),
+                        data,
+                        media_type,
                         ImageTheme {
                             fallback_color: Box::new(|s: &str| theme().fg("toolOutput", s)),
                         },
@@ -1930,10 +2013,10 @@ impl ToolExecutionComponent {
         }
     }
 
-    fn text_output(&self) -> String {
+    fn text_output(&self) -> Rc<str> {
         self.result
             .as_ref()
-            .map_or_else(String::new, |r| r.text(self.show_images).to_string())
+            .map_or_else(|| Rc::<str>::from(""), |r| r.text(self.show_images))
     }
 
     /// The whole block as text, for a tool with no definition at all.
@@ -1945,10 +2028,10 @@ impl ToolExecutionComponent {
         if !content.is_empty() {
             text.push_str(&format!("\n\n{content}"));
         }
-        let output = if self.should_show_body() {
+        let output: Rc<str> = if self.should_show_body() {
             self.text_output()
         } else {
-            String::new()
+            Rc::<str>::from("")
         };
         if !output.is_empty() {
             text.push_str(&format!("\n{output}"));
