@@ -882,6 +882,58 @@ mod images {
     }
 
     #[test]
+    fn evicted_but_drawn_images_are_never_needs_again() {
+        // Cache thrash guard: the cap fits one 6-byte payload, both
+        // blocks are on screen. Converting B evicts A from the shared
+        // cache, but A's block already draws A from retention, so the
+        // pump finds no more work instead of ping-ponging forever.
+        let _g = lock();
+        with_caps(Some(ImageProtocol::Kitty), || {
+            let convert =
+                |store: &KittyImageStore, c: &mut ToolExecutionComponent, png: &str| {
+                    let needs = c.kitty_image_needs();
+                    assert_eq!(needs.len(), 1, "{needs:?}");
+                    assert!(store.begin(needs[0].key));
+                    store.finish(needs[0].key, Some(png.into()));
+                    assert!(c.note_kitty_image_settled(needs[0].key));
+                };
+            let store = KittyImageStore::new(6);
+            let mut a = store_component(store.clone());
+            a.update_result(
+                ToolResult {
+                    content: vec![jpeg("AAAA-JPEG")],
+                    details: json!({}),
+                    is_error: false,
+                },
+                false,
+            );
+            a.set_expanded(true);
+            let mut b = store_component(store.clone());
+            b.update_result(
+                ToolResult {
+                    content: vec![jpeg("BBBB-JPEG")],
+                    details: json!({}),
+                    is_error: false,
+                },
+                false,
+            );
+            b.set_expanded(true);
+            convert(&store, &mut a, "AAAAAA");
+            convert(&store, &mut b, "BBBBBB"); // evicts A from the cache
+                                               // Both still draw, and neither is a need ever again.
+            for _ in 0..3 {
+                assert!(a.kitty_image_needs().is_empty());
+                assert!(b.kitty_image_needs().is_empty());
+                assert!(!a.has_kitty_image_need() && !b.has_kitty_image_need());
+            }
+            assert!(a.render(120).join("\n").contains("\u{1b}_G"));
+            assert!(b.render(120).join("\n").contains("\u{1b}_G"));
+            assert!(!strip_all(&a.render(120)).contains("[Image:"));
+            assert!(!strip_all(&b.render(120)).contains("[Image:"));
+        });
+    }
+
+    #[test]
     fn show_images_toggled_on_later_starts_from_the_line() {
         let _g = lock();
         with_caps(Some(ImageProtocol::Kitty), || {

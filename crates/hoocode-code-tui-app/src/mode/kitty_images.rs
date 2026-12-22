@@ -38,7 +38,7 @@ use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
-use hoocode_code_tui_widgets::render_utils::{KittyImageNeed, KittyImageStore};
+use hoocode_code_tui_widgets::render_utils::KittyImageStore;
 use hoocode_code_tui_widgets::tool_execution::ToolExecutionComponent;
 use hoocode_tui_images::{get_capabilities, ImageProtocol};
 
@@ -52,10 +52,25 @@ const MAX_CONCURRENT_CONVERSIONS: usize = 2;
 /// The session's conversion state: the widgets' cache plus the jobs
 /// started from here. `generation` bumps when the cache is freed, so a
 /// job finishing for a switched-away session is ignored.
+/// A queued conversion: where its bytes live, resolved (and cloned)
+/// only when the job really starts.
+enum KittyJobSource {
+    BlockImage {
+        block: Rc<RefCell<ToolExecutionComponent>>,
+        content_index: usize,
+    },
+}
+
+struct QueuedKittyJob {
+    key: u64,
+    media_type: Rc<str>,
+    source: KittyJobSource,
+}
+
 #[derive(Default)]
 pub(super) struct KittyConversionState {
     pub(super) store: KittyImageStore,
-    queue: VecDeque<KittyImageNeed>,
+    queue: VecDeque<QueuedKittyJob>,
     inflight: usize,
     generation: u64,
 }
@@ -127,24 +142,34 @@ fn fallback_visible(header: Option<usize>, max_header: usize, view: i64) -> bool
 /// each visible block's not-yet-started needs, deduplicated by key.
 /// Starting marks the store entry pending, so a later call (the block
 /// still visible) starts nothing more for that image.
-pub(super) fn visible_needs(
+fn visible_jobs(
     blocks: &[Rc<RefCell<ToolExecutionComponent>>],
     visible: &HashSet<String>,
-) -> Vec<KittyImageNeed> {
+) -> Vec<QueuedKittyJob> {
     let mut seen = HashSet::new();
-    let mut needs = Vec::new();
+    let mut jobs = Vec::new();
     for block in blocks {
-        let block = block.borrow();
-        if !visible.contains(block.tool_call_id()) {
-            continue;
-        }
-        for need in block.kitty_image_needs() {
+        let needs: Vec<_> = {
+            let borrowed = block.borrow();
+            if !visible.contains(borrowed.tool_call_id()) {
+                continue;
+            }
+            borrowed.kitty_image_needs()
+        };
+        for need in needs {
             if seen.insert(need.key) {
-                needs.push(need);
+                jobs.push(QueuedKittyJob {
+                    key: need.key,
+                    media_type: need.media_type,
+                    source: KittyJobSource::BlockImage {
+                        block: block.clone(),
+                        content_index: need.content_index,
+                    },
+                });
             }
         }
     }
-    needs
+    jobs
 }
 
 impl Mode {
@@ -172,23 +197,52 @@ impl Mode {
         {
             return;
         }
-        let visible = visible_block_ids(self);
+        self.start_kitty_jobs();
+        if self.kitty_images.inflight >= MAX_CONCURRENT_CONVERSIONS
+            || !self.kitty_images.queue.is_empty()
+        {
+            return;
+        }
+        // Cheap pre-check before any layout work: a session with no
+        // unstarted need pays only cached-key/store lookups per pass.
         let blocks = self.tool_blocks();
-        for need in visible_needs(&blocks, &visible) {
-            if self.kitty_images.store.begin(need.key) {
-                self.kitty_images.queue.push_back(need);
+        if !blocks.iter().any(|b| b.borrow().has_kitty_image_need()) {
+            return;
+        }
+        let visible = visible_block_ids(self);
+        for job in visible_jobs(&blocks, &visible) {
+            if self.kitty_images.store.begin(job.key) {
+                self.kitty_images.queue.push_back(job);
             }
         }
+        self.start_kitty_jobs();
+    }
+
+    /// Start queued jobs up to the concurrency cap, cloning each
+    /// image's bytes only as its job starts. A job whose block result
+    /// no longer holds the image is abandoned (store entry dropped).
+    fn start_kitty_jobs(&mut self) {
         while self.kitty_images.inflight < MAX_CONCURRENT_CONVERSIONS {
-            let Some(need) = self.kitty_images.queue.pop_front() else {
+            let Some(job) = self.kitty_images.queue.pop_front() else {
                 break;
+            };
+            let data = match &job.source {
+                KittyJobSource::BlockImage {
+                    block,
+                    content_index,
+                } => block.borrow().kitty_image_data(*content_index, job.key),
+            };
+            let Some(data) = data else {
+                self.kitty_images.store.abandon(job.key);
+                continue;
             };
             self.kitty_images.inflight += 1;
             let generation = self.kitty_images.generation;
-            let key = need.key;
+            let key = job.key;
+            let media_type: String = job.media_type.to_string();
             self.off_ui_thread(
                 move || {
-                    hoocode_code_media::convert_image_to_png(&need.data, &need.media_type)
+                    hoocode_code_media::convert_image_to_png(&data, &media_type)
                         .map(|converted| converted.data)
                 },
                 move |png| AppEvent::KittyImageConverted {
@@ -270,15 +324,15 @@ mod tests {
         let blocks = vec![block("call-1", &store, "AAAA")];
         // Off screen: nothing starts, and the store stays missing.
         let off: HashSet<String> = HashSet::new();
-        assert!(visible_needs(&blocks, &off).is_empty());
+        assert!(visible_jobs(&blocks, &off).is_empty());
         assert_eq!(blocks[0].borrow().kitty_image_needs().len(), 1);
         // Scrolled into view: exactly one need, started once.
         let on: HashSet<String> = ["call-1".to_string()].into_iter().collect();
-        let needs = visible_needs(&blocks, &on);
+        let needs = visible_jobs(&blocks, &on);
         assert_eq!(needs.len(), 1);
         assert!(store.begin(needs[0].key));
         assert!(
-            visible_needs(&blocks, &on).is_empty(),
+            visible_jobs(&blocks, &on).is_empty(),
             "pending: no second start"
         );
         assert!(!store.begin(needs[0].key));
@@ -291,7 +345,7 @@ mod tests {
         let store = KittyImageStore::default();
         let blocks = vec![block("a", &store, "SAME"), block("b", &store, "SAME")];
         let on: HashSet<String> = ["a".to_string(), "b".to_string()].into_iter().collect();
-        assert_eq!(visible_needs(&blocks, &on).len(), 1);
+        assert_eq!(visible_jobs(&blocks, &on).len(), 1);
         reset_capabilities_cache();
     }
 
@@ -301,7 +355,7 @@ mod tests {
         let key = 42;
         assert!(state.store.begin(key));
         state.store.finish(key, Some("PNG".into()));
-        assert_eq!(state.store.ready_keys(), vec![key]);
+        assert_eq!(state.store.ready_bytes(), 3);
         let generation = state.generation;
         state.clear();
         assert_eq!(state.store.ready_bytes(), 0);

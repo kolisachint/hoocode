@@ -62,12 +62,15 @@ pub fn kitty_image_key(image: &ImageContent) -> u64 {
     hasher.finish()
 }
 
-/// One image waiting for its off-thread conversion.
+/// One image waiting for its off-thread conversion. Carries no bytes:
+/// the data is cloned from the block only when a job really starts
+/// (`ToolExecutionComponent::kitty_image_data`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KittyImageNeed {
     pub key: u64,
-    pub data: String,
-    pub media_type: String,
+    /// Index into the result content holding the image.
+    pub content_index: usize,
+    pub media_type: Rc<str>,
 }
 
 #[derive(Clone)]
@@ -209,9 +212,14 @@ impl KittyImageStore {
         self.inner.borrow().ready_bytes
     }
 
-    /// Ready keys currently cached (oldest first).
-    pub fn ready_keys(&self) -> Vec<u64> {
-        self.inner.borrow().lru.iter().copied().collect()
+    /// Drop a pending entry without an outcome (its job was abandoned
+    /// before it started, e.g. the block's result was replaced): the
+    /// image may start again when next seen.
+    pub fn abandon(&self, key: u64) {
+        let mut inner = self.inner.borrow_mut();
+        if matches!(inner.entries.get(&key), Some(KittyEntry::Pending)) {
+            inner.entries.remove(&key);
+        }
     }
 }
 
@@ -234,10 +242,22 @@ impl ImagePlan {
     }
 }
 
-/// [`image_plan`] with no conversion store: Kitty JPEG/WebP/GIF keep
-/// their line, exactly as before conversions existed.
+/// [`image_plan_keyed`] hashing the image itself (tests and one-off
+/// callers; the hot paths pass the key cached on the result).
 pub fn image_plan(
     image: &ImageContent,
+    caps: TerminalCapabilities,
+    show_images: bool,
+    store: Option<&KittyImageStore>,
+) -> ImagePlan {
+    image_plan_keyed(image, kitty_image_key(image), caps, show_images, store)
+}
+
+/// [`image_plan`] with the image's key already computed (once per
+/// result, never per rebuild).
+pub fn image_plan_keyed(
+    image: &ImageContent,
+    key: u64,
     caps: TerminalCapabilities,
     show_images: bool,
     store: Option<&KittyImageStore>,
@@ -256,7 +276,7 @@ pub fn image_plan(
         return ImagePlan::Placeholder;
     }
     match store {
-        Some(store) => match store.ready(kitty_image_key(image)) {
+        Some(store) => match store.ready(key) {
             Some(png) => ImagePlan::Converted(png),
             None => ImagePlan::Placeholder,
         },
@@ -264,20 +284,14 @@ pub fn image_plan(
     }
 }
 
-/// Whether `image` is drawn as a picture, with no conversion store.
-/// Every place that decides on drawing an image asks here (or
-/// [`image_plan`] with the session store), so a skipped image always
-/// keeps its text placeholder.
-pub fn image_is_drawn(image: &ImageContent, caps: TerminalCapabilities, show_images: bool) -> bool {
-    image_plan(image, caps, show_images, None).is_drawn()
-}
-
-/// Whether `image` still waits on a conversion that may yet draw it:
-/// Kitty, shown, convertible type, and neither ready nor failed. Such a
-/// block must not freeze (freezing releases the original bytes a later
-/// conversion needs) and its placeholder line stays meanwhile.
+/// Whether `image` (key already computed) still waits on a conversion
+/// that may yet draw it: Kitty, shown, convertible type, and neither
+/// ready nor failed. Such a block must not freeze (freezing releases
+/// the original bytes a later conversion needs) and its placeholder
+/// line stays meanwhile.
 pub fn kitty_conversion_unresolved(
     image: &ImageContent,
+    key: u64,
     caps: TerminalCapabilities,
     show_images: bool,
     store: Option<&KittyImageStore>,
@@ -291,24 +305,41 @@ pub fn kitty_conversion_unresolved(
     let Some(store) = store else {
         return false;
     };
-    let key = kitty_image_key(image);
     !store.is_failed(key) && store.ready(key).is_none()
 }
 
-/// The not-yet-started conversions among `content` (deduplicated): the
-/// app starts these off the UI thread when their block is on screen.
+/// Every content entry's image key (`Some` for images), computed once
+/// per result and cached by the result's memo: hashing the full
+/// base64 per rebuild was the hot path this replaces.
+pub fn kitty_image_keys(content: &[Content]) -> Vec<Option<u64>> {
+    content
+        .iter()
+        .map(|c| match c {
+            Content::Image(image) => Some(kitty_image_key(image)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The not-yet-started conversions among `content` (deduplicated by
+/// key, excluding keys in `drawn` — images the block already draws
+/// from its own retention are never needs again, however the shared
+/// cache evicts). The app starts these off the UI thread when their
+/// block is on screen; no image bytes are cloned here.
 pub fn kitty_image_needs(
     content: &[Content],
+    keys: &[Option<u64>],
     caps: TerminalCapabilities,
     show_images: bool,
     store: &KittyImageStore,
+    drawn: &HashSet<u64>,
 ) -> Vec<KittyImageNeed> {
     if !show_images || caps.images != Some(ImageProtocol::Kitty) {
         return Vec::new();
     }
     let mut seen: HashSet<u64> = HashSet::new();
     let mut needs = Vec::new();
-    for content in content {
+    for (index, content) in content.iter().enumerate() {
         let Content::Image(image) = content else {
             continue;
         };
@@ -318,12 +349,15 @@ pub fn kitty_image_needs(
         {
             continue;
         }
-        let key = kitty_image_key(image);
-        if seen.insert(key) && store.is_missing(key) {
+        let Some(Some(key)) = keys.get(index) else {
+            continue;
+        };
+        let key = *key;
+        if seen.insert(key) && !drawn.contains(&key) && store.is_missing(key) {
             needs.push(KittyImageNeed {
                 key,
-                data: image.data.clone(),
-                media_type: image.media_type.clone(),
+                content_index: index,
+                media_type: Rc::from(image.media_type.as_str()),
             });
         }
     }
@@ -343,15 +377,36 @@ pub fn get_text_output_with_store(
     show_images: bool,
     store: Option<&KittyImageStore>,
 ) -> String {
+    let keys = content.map(kitty_image_keys);
+    get_text_output_keyed(
+        content,
+        keys.as_deref(),
+        show_images,
+        store,
+        &HashSet::new(),
+    )
+}
+
+/// [`get_text_output_with_store`] with each image's key precomputed
+/// (the result memo's cached keys; `None` hashes per image).
+/// `drawn` holds keys the block already draws from its own retention:
+/// like a store hit, they lose their line however the cache evicts.
+pub(crate) fn get_text_output_keyed(
+    content: Option<&[Content]>,
+    keys: Option<&[Option<u64>]>,
+    show_images: bool,
+    store: Option<&KittyImageStore>,
+    drawn: &HashSet<u64>,
+) -> String {
     let Some(content) = content else {
         return String::new();
     };
     let mut texts = Vec::new();
-    let mut images = Vec::new();
-    for c in content {
+    let mut images: Vec<(usize, &ImageContent)> = Vec::new();
+    for (index, c) in content.iter().enumerate() {
         match c {
             Content::Text(t) => texts.push(t),
-            Content::Image(i) => images.push(i),
+            Content::Image(i) => images.push((index, i)),
             _ => {}
         }
     }
@@ -363,8 +418,20 @@ pub fn get_text_output_with_store(
     let caps = get_capabilities();
     let indicators = images
         .iter()
-        .filter(|img| !image_plan(img, caps, show_images, store).is_drawn())
-        .map(|img| {
+        .filter(|(index, img)| {
+            let key = keys.and_then(|ks| ks.get(*index)).copied().flatten();
+            let is_drawn = key.is_some_and(|k| drawn.contains(&k))
+                || image_plan_keyed(
+                    img,
+                    key.unwrap_or_else(|| kitty_image_key(img)),
+                    caps,
+                    show_images,
+                    store,
+                )
+                .is_drawn();
+            !is_drawn
+        })
+        .map(|(_, img)| {
             let mime = if img.media_type.is_empty() {
                 "image/unknown"
             } else {
@@ -510,7 +577,14 @@ mod tests {
             image_plan(&jpeg, kitty_caps(), true, Some(&store)),
             ImagePlan::Placeholder
         );
-        let needs = kitty_image_needs(&content, kitty_caps(), true, &store);
+        let needs = kitty_image_needs(
+            &content,
+            &super::kitty_image_keys(&content),
+            kitty_caps(),
+            true,
+            &store,
+            &Default::default(),
+        );
         assert_eq!(needs.len(), 1);
         assert_eq!(needs[0].key, key);
         // After: the plan draws the converted PNG and the line is gone.
@@ -523,7 +597,15 @@ mod tests {
         );
         let text = get_text_output_with_store(Some(&content), true, Some(&store));
         assert!(!text.contains("[Image:"), "{text:?}");
-        assert!(kitty_image_needs(&content, kitty_caps(), true, &store).is_empty());
+        assert!(kitty_image_needs(
+            &content,
+            &super::kitty_image_keys(&content),
+            kitty_caps(),
+            true,
+            &store,
+            &Default::default()
+        )
+        .is_empty());
     }
 
     #[test]
@@ -538,7 +620,15 @@ mod tests {
             image_plan(&jpeg, kitty_caps(), true, Some(&store)),
             ImagePlan::Placeholder
         );
-        assert!(kitty_image_needs(&content, kitty_caps(), true, &store).is_empty());
+        assert!(kitty_image_needs(
+            &content,
+            &super::kitty_image_keys(&content),
+            kitty_caps(),
+            true,
+            &store,
+            &Default::default()
+        )
+        .is_empty());
         let text = get_text_output_with_store(Some(&content), true, Some(&store));
         assert!(text.contains("[Image: image/jpeg]"), "{text:?}");
     }
@@ -573,7 +663,15 @@ mod tests {
             ImagePlan::Original
         );
         let content = vec![Content::Image(jpeg)];
-        assert!(kitty_image_needs(&content, caps, true, &store).is_empty());
+        assert!(kitty_image_needs(
+            &content,
+            &super::kitty_image_keys(&content),
+            caps,
+            true,
+            &store,
+            &Default::default()
+        )
+        .is_empty());
     }
 
     #[test]
@@ -586,7 +684,7 @@ mod tests {
         store.finish(a, Some("AAAAAA".into()));
         store.finish(b, Some("BBBBBB".into()));
         assert_eq!(store.ready_bytes(), 6);
-        assert_eq!(store.ready_keys(), vec![b]);
+        assert!(!store.is_missing(b));
         assert!(store.is_missing(a), "evicted image may convert again");
         // An evicted image seen again starts a fresh conversion.
         assert!(store.begin(a));
@@ -619,7 +717,15 @@ mod tests {
     fn show_images_off_needs_no_conversion() {
         let store = KittyImageStore::new(1 << 20);
         let content = vec![Content::Image(img("image/jpeg", "AAAA"))];
-        assert!(kitty_image_needs(&content, kitty_caps(), false, &store).is_empty());
+        assert!(kitty_image_needs(
+            &content,
+            &super::kitty_image_keys(&content),
+            kitty_caps(),
+            false,
+            &store,
+            &Default::default()
+        )
+        .is_empty());
     }
 
     #[test]
