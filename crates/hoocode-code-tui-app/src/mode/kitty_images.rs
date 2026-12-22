@@ -121,10 +121,7 @@ fn visible_block_ids(mode: &Mode) -> HashSet<String> {
     };
     let (children, offsets) = {
         let chat = mode.transcript.chat.borrow();
-        (
-            chat.children().to_vec(),
-            chat.child_row_offsets(width),
-        )
+        (chat.children().to_vec(), chat.child_row_offsets(width))
     };
     let mut rows: Vec<(String, i64, i64)> = Vec::new();
     for (index, fold) in folds.iter().enumerate() {

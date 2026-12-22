@@ -457,6 +457,7 @@ mod tests {
 
     #[test]
     fn converted_jpeg_loses_its_line_and_plans_a_picture() {
+        set_capabilities(kitty_caps());
         let store = KittyImageStore::default();
         let jpeg = img("image/jpeg", "AAAA");
         let key = kitty_image_key(&jpeg);
@@ -495,10 +496,12 @@ mod tests {
             &store
         )
         .is_empty());
+        reset_capabilities_cache();
     }
 
     #[test]
     fn failed_conversion_keeps_the_line_permanently() {
+        set_capabilities(kitty_caps());
         let store = KittyImageStore::default();
         let jpeg = img("image/jpeg", "BBBB");
         let content = vec![Content::Image(jpeg.clone())];
@@ -519,10 +522,12 @@ mod tests {
         .is_empty());
         let text = get_text_output_with_store(Some(&content), true, Some(&store));
         assert!(text.contains("[Image: image/jpeg]"), "{text:?}");
+        reset_capabilities_cache();
     }
 
     #[test]
     fn mixed_png_and_jpeg_under_kitty_draws_both_after_conversion() {
+        set_capabilities(kitty_caps());
         let store = KittyImageStore::default();
         let png = img("image/png", "PNGX");
         let jpeg = img("image/jpeg", "JPEG");
@@ -536,6 +541,7 @@ mod tests {
         let content = vec![Content::Image(png), Content::Image(jpeg)];
         let text = get_text_output_with_store(Some(&content), true, Some(&store));
         assert!(!text.contains("[Image:"), "{text:?}");
+        reset_capabilities_cache();
     }
 
     #[test]
@@ -578,6 +584,7 @@ mod tests {
 
     #[test]
     fn converted_image_line_returns_when_show_images_is_off() {
+        set_capabilities(kitty_caps());
         let store = KittyImageStore::default();
         let jpeg = img("image/jpeg", "AAAA");
         let content = vec![Content::Image(jpeg.clone())];
@@ -592,6 +599,7 @@ mod tests {
         assert!(off.contains("[Image: image/jpeg]"), "{off:?}");
         let on_again = get_text_output_with_store(Some(&content), true, Some(&store));
         assert!(!on_again.contains("[Image:"), "{on_again:?}");
+        reset_capabilities_cache();
     }
 
     #[test]
