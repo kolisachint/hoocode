@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.24] - 2026-12-22
+
 ### Fixed: image settings apply at once (2026-12-23)
 - **Toggling images in Settings now takes effect mid-session**: turning "show images" on converts on-screen JPEG/WebP/GIF results and new blocks use the new value (the image width setting had the same fix).
 
