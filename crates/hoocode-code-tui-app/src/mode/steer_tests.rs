@@ -145,6 +145,43 @@ fn leader_d_takes_back_a_steer() {
 }
 
 #[test]
+fn leader_f_with_an_image_marker_sends_its_path_not_the_marker() {
+    let mut mode = running();
+    let path = "/tmp/hoocode-clipboard-test.png";
+    mode.editor
+        .borrow_mut()
+        .editor
+        .insert_image_at_cursor(path, "clipboard.png");
+    assert!(
+        mode.editor.borrow().editor.get_text().contains("[image #"),
+        "the marker is what the prompt shows"
+    );
+    mode.handle_follow_up();
+    let (_, follow_up) = queued(&mut mode);
+    assert_eq!(follow_up, vec![path.to_string()]);
+}
+
+#[test]
+fn leader_f_with_a_collapsed_paste_sends_its_content_not_the_marker() {
+    let mut mode = running();
+    let pasted = (1..=11)
+        .map(|n| format!("pasted line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    mode.editor
+        .borrow_mut()
+        .editor
+        .handle_input(&format!("\u{1b}[200~{pasted}\u{1b}[201~"));
+    assert!(
+        mode.editor.borrow().editor.get_text().contains("[paste #"),
+        "the prompt shows the collapsed marker"
+    );
+    mode.handle_follow_up();
+    let (_, follow_up) = queued(&mut mode);
+    assert_eq!(follow_up, vec![pasted]);
+}
+
+#[test]
 fn leader_d_takes_back_a_follow_up() {
     let mut mode = running();
     type_text(&mut mode, "later");

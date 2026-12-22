@@ -195,7 +195,15 @@ impl Mode {
     /// `handleFollowUp` (ctrl+x f, leader `f`): queues the prompt as a follow-up
     /// while the agent works (held during a compaction), else submits it.
     pub(super) fn handle_follow_up(&mut self) {
-        let text = self.editor.borrow().editor.get_text().trim().to_string();
+        // Expanded like a normal submit (`submit_value`): paste and
+        // image markers become their content/path, never literal text.
+        let text = self
+            .editor
+            .borrow()
+            .editor
+            .get_expanded_text()
+            .trim()
+            .to_string();
         if text.is_empty() {
             return;
         }

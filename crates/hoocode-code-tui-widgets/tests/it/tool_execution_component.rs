@@ -889,14 +889,13 @@ mod images {
         // pump finds no more work instead of ping-ponging forever.
         let _g = lock();
         with_caps(Some(ImageProtocol::Kitty), || {
-            let convert =
-                |store: &KittyImageStore, c: &mut ToolExecutionComponent, png: &str| {
-                    let needs = c.kitty_image_needs();
-                    assert_eq!(needs.len(), 1, "{needs:?}");
-                    assert!(store.begin(needs[0].key));
-                    store.finish(needs[0].key, Some(png.into()));
-                    assert!(c.note_kitty_image_settled(needs[0].key));
-                };
+            let convert = |store: &KittyImageStore, c: &mut ToolExecutionComponent, png: &str| {
+                let needs = c.kitty_image_needs();
+                assert_eq!(needs.len(), 1, "{needs:?}");
+                assert!(store.begin(needs[0].key));
+                store.finish(needs[0].key, Some(png.into()));
+                assert!(c.note_kitty_image_settled(needs[0].key));
+            };
             let store = KittyImageStore::new(6);
             let mut a = store_component(store.clone());
             a.update_result(
