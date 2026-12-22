@@ -105,8 +105,11 @@ fn detect_terminal_capabilities() -> TerminalCapabilities {
         };
     }
 
+    // Rex is built on libghostty, so it gets the same capabilities as Ghostty.
     if term_program == "ghostty"
+        || term_program == "rex"
         || term.contains("ghostty")
+        || term.contains("xterm-rex")
         || env::var("GHOSTTY_RESOURCES_DIR").is_ok()
     {
         return TerminalCapabilities {
@@ -424,6 +427,25 @@ mod tests {
         with_env(&[("TERM_PROGRAM", "ghostty")], || {
             let caps = detect_capabilities();
             assert!(caps.hyperlinks);
+            assert_eq!(caps.images, Some(ImageProtocol::Kitty));
+        });
+    }
+
+    #[test]
+    fn detect_capabilities_enables_rex() {
+        with_env(
+            &[("TERM_PROGRAM", "rex"), ("TERM", "xterm-256color")],
+            || {
+                let caps = detect_capabilities();
+                assert!(caps.hyperlinks);
+                assert!(caps.true_color);
+                assert_eq!(caps.images, Some(ImageProtocol::Kitty));
+            },
+        );
+        with_env(&[("TERM", "xterm-rex")], || {
+            let caps = detect_capabilities();
+            assert!(caps.hyperlinks);
+            assert!(caps.true_color);
             assert_eq!(caps.images, Some(ImageProtocol::Kitty));
         });
     }
