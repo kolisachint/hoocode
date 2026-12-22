@@ -1339,7 +1339,9 @@ impl Mode {
             ToolExecutionOptions {
                 show_images: self.show_images,
                 image_width_cells: self.image_width_cells,
-                kitty_images: Some(self.kitty_image_store()),
+                // No store in the inline screen: a late picture cannot
+                // replace its line in the terminal's scrollback.
+                kitty_images: self.tui.fullscreen().then(|| self.kitty_image_store()),
             },
             definition,
             &self.session.cwd().to_string_lossy(),

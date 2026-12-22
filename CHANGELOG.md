@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: image settings apply at once (2026-12-23)
+- **Toggling images in Settings now takes effect mid-session**: turning "show images" on converts on-screen JPEG/WebP/GIF results and new blocks use the new value (the image width setting had the same fix).
+
 ### Fixed: follow-ups send pasted content (2026-12-23)
 - **Ctrl+X F sends what a normal submit sends**: a queued follow-up with a pasted image or collapsed paste now carries the image path / pasted text, not the literal `[image #1 ...]` / `[paste #1 ...]` marker.
 

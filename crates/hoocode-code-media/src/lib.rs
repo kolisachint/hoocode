@@ -166,27 +166,24 @@ fn encode(bytes: &[u8]) -> String {
 /// PNG is several MB of base64) to the terminal. Never upscales.
 pub const KITTY_CONVERT_MAX_DIMENSION: u32 = 1200;
 
-/// A display-only PNG made by [`convert_image_to_png`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConvertedPng {
-    /// Base64 PNG data, ready for the Kitty image component.
-    pub data: String,
-    pub width: u32,
-    pub height: u32,
-}
+/// Decoded-size ceiling for display conversion: a small file declaring
+/// gigantic dimensions must not allocate gigabytes. The model-facing
+/// resize path keeps the image crate's 512 MiB default.
+const DISPLAY_DECODE_LIMIT: u64 = 256 * 1024 * 1024;
+const DEFAULT_DECODE_LIMIT: u64 = 512 * 1024 * 1024;
 
-/// Convert a JPEG/WebP/GIF tool image (base64 `data`) to a PNG the Kitty
-/// protocol can draw: EXIF orientation applied, longest edge downscaled
-/// to [`KITTY_CONVERT_MAX_DIMENSION`] (never upscaled), first frame only
-/// for GIF. Display only: the caller keeps the original bytes for the
-/// model and the session. `None` on undecodable data or another format
-/// (PNG is drawn as-is by the caller and never reaches here).
-pub fn convert_image_to_png(data: &str, _media_type: &str) -> Option<ConvertedPng> {
+/// Convert a JPEG/WebP/GIF tool image (base64 `data`) to PNG base64 the
+/// Kitty protocol can draw: EXIF orientation applied, longest edge
+/// downscaled to [`KITTY_CONVERT_MAX_DIMENSION`] (never upscaled), first
+/// GIF frame only. Display only: the caller keeps the original bytes
+/// for the model and the session. `None` on undecodable data or another
+/// format (PNG is drawn as-is by the caller and never reaches here).
+pub fn convert_image_to_png(data: &str) -> Option<String> {
     let input = base64::engine::general_purpose::STANDARD
         .decode(data)
         .ok()?;
-    // `decode_oriented` reads the first frame for GIF and applies EXIF.
-    let img = decode_oriented(&input)?;
+    // Reads the first frame for GIF and applies EXIF.
+    let img = decode_oriented_limited(&input, DISPLAY_DECODE_LIMIT)?;
     let (width, height) = (img.width(), img.height());
     let img = if width > KITTY_CONVERT_MAX_DIMENSION || height > KITTY_CONVERT_MAX_DIMENSION {
         let scale = f64::from(KITTY_CONVERT_MAX_DIMENSION) / f64::from(width.max(height));
@@ -196,22 +193,26 @@ pub fn convert_image_to_png(data: &str, _media_type: &str) -> Option<ConvertedPn
     } else {
         img
     };
-    let (width, height) = (img.width(), img.height());
     let mut png = Vec::new();
     img.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
         .ok()?;
-    Some(ConvertedPng {
-        data: encode(&png),
-        width,
-        height,
-    })
+    Some(encode(&png))
 }
 
 fn decode_oriented(bytes: &[u8]) -> Option<DynamicImage> {
+    decode_oriented_limited(bytes, DEFAULT_DECODE_LIMIT)
+}
+
+/// Decode with EXIF orientation, refusing a decoder whose declared
+/// `total_bytes` exceeds `max_bytes` before it allocates.
+fn decode_oriented_limited(bytes: &[u8], max_bytes: u64) -> Option<DynamicImage> {
     let reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
     let mut decoder = reader.into_decoder().ok()?;
+    if decoder.total_bytes() > max_bytes {
+        return None;
+    }
     let orientation = decoder.orientation().ok();
     let mut img = DynamicImage::from_decoder(decoder).ok()?;
     if let Some(orientation) = orientation {
@@ -532,18 +533,16 @@ mod tests {
     #[test]
     fn converts_jpeg_to_png_without_upscaling() {
         let jpeg = encode_as(&solid(8, 4, [200, 30, 30, 255]), image::ImageFormat::Jpeg);
-        let converted = convert_image_to_png(&jpeg, "image/jpeg").unwrap();
-        assert_eq!((converted.width, converted.height), (8, 4));
-        let png = decode_png(&converted.data);
+        let converted = convert_image_to_png(&jpeg).unwrap();
+        let png = decode_png(&converted);
         assert_eq!((png.width(), png.height()), (8, 4));
     }
 
     #[test]
     fn converts_webp_to_png() {
         let webp = encode_as(&solid(6, 6, [30, 200, 30, 255]), image::ImageFormat::WebP);
-        let converted = convert_image_to_png(&webp, "image/webp").unwrap();
-        assert_eq!((converted.width, converted.height), (6, 6));
-        assert_eq!(decode_png(&converted.data).width(), 6);
+        let converted = convert_image_to_png(&webp).unwrap();
+        assert_eq!(decode_png(&converted).width(), 6);
     }
 
     #[test]
@@ -557,8 +556,8 @@ mod tests {
             encoder.encode_frame(image::Frame::new(red)).unwrap();
             encoder.encode_frame(image::Frame::new(blue)).unwrap();
         }
-        let converted = convert_image_to_png(&encode(&gif), "image/gif").unwrap();
-        let png = decode_png(&converted.data);
+        let converted = convert_image_to_png(&encode(&gif)).unwrap();
+        let png = decode_png(&converted);
         let px = png.to_rgba8().get_pixel(0, 0).0;
         assert!(px[0] > 200 && px[2] < 60, "first frame is red, got {px:?}");
     }
@@ -590,8 +589,9 @@ mod tests {
         with_exif.extend_from_slice(&seg_len.to_be_bytes());
         with_exif.extend_from_slice(&app1);
         with_exif.extend_from_slice(&jpeg[2..]);
-        let converted = convert_image_to_png(&encode(&with_exif), "image/jpeg").unwrap();
-        assert_eq!((converted.width, converted.height), (2, 4));
+        let converted = convert_image_to_png(&encode(&with_exif)).unwrap();
+        let png = decode_png(&converted);
+        assert_eq!((png.width(), png.height()), (2, 4));
     }
 
     #[test]
@@ -600,19 +600,50 @@ mod tests {
             &solid(KITTY_CONVERT_MAX_DIMENSION * 2, 100, [1, 2, 3, 255]),
             image::ImageFormat::Jpeg,
         );
-        let converted = convert_image_to_png(&big, "image/jpeg").unwrap();
-        assert_eq!(converted.width, KITTY_CONVERT_MAX_DIMENSION);
-        assert!(converted.height <= 100);
+        let converted = convert_image_to_png(&big).unwrap();
+        let png = decode_png(&converted);
+        assert_eq!(png.width(), KITTY_CONVERT_MAX_DIMENSION);
+        assert!(png.height() <= 100);
         let small = encode_as(&solid(3, 2, [1, 2, 3, 255]), image::ImageFormat::Jpeg);
-        let converted = convert_image_to_png(&small, "image/jpeg").unwrap();
-        assert_eq!((converted.width, converted.height), (3, 2));
+        let converted = convert_image_to_png(&small).unwrap();
+        let png = decode_png(&converted);
+        assert_eq!((png.width(), png.height()), (3, 2));
     }
 
     #[test]
     fn corrupt_data_converts_to_none() {
-        assert_eq!(convert_image_to_png("AAAA", "image/jpeg"), None);
-        assert_eq!(convert_image_to_png("not base64!!", "image/webp"), None);
-        assert_eq!(convert_image_to_png("", "image/gif"), None);
+        assert_eq!(convert_image_to_png("AAAA"), None);
+        assert_eq!(convert_image_to_png("not base64!!"), None);
+        assert_eq!(convert_image_to_png(""), None);
+    }
+
+    #[test]
+    fn a_header_declaring_gigabytes_is_refused_before_decoding() {
+        // A PNG whose IHDR claims 65535x65535: the decoder's declared
+        // total exceeds the display limit, so conversion refuses
+        // without allocating (this test returning at all is the point).
+        fn crc32(bytes: &[u8]) -> u32 {
+            let mut crc = 0xFFFF_FFFFu32;
+            for &b in bytes {
+                crc ^= u32::from(b);
+                for _ in 0..8 {
+                    crc = (crc >> 1) ^ (0xEDB8_8320 & (0u32.wrapping_sub(crc & 1)));
+                }
+            }
+            !crc
+        }
+        let mut png = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&65535u32.to_be_bytes());
+        ihdr.extend_from_slice(&65535u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&ihdr);
+        let mut crc_input = b"IHDR".to_vec();
+        crc_input.extend_from_slice(&ihdr);
+        png.extend_from_slice(&crc32(&crc_input).to_be_bytes());
+        assert_eq!(convert_image_to_png(&encode(&png)), None);
     }
 
     #[test]

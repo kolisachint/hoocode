@@ -2,37 +2,35 @@
 //!
 //! The Kitty protocol takes PNG or raw pixels, so other formats are
 //! converted to PNG off the UI thread (`hoocode-code-media`) the first
-//! time their block is on screen, and cached (in memory only, byte
-//! bounded) in the widgets' `KittyImageStore`. Until a conversion
+//! time their block is on screen, and cached (in memory only, for the
+//! session) in the widgets' `KittyImageStore`. Until a conversion
 //! finishes — and permanently when it fails — the block keeps its
-//! `[Image: ...]` line; the shared `image_plan` predicate in the
+//! `[Image: ...]` line; the shared `image_plan_keyed` predicate in the
 //! widgets keeps picture and line in agreement.
 //!
 //! Visibility: the renderer lays out the whole transcript each frame
 //! and the `Tui` windows it, so the app decides visibility from the
-//! last frame's layout (`scroll_view::chat_folds` + `fold_buffer_row`
-//! against the pinned top, or the tail screenful while live), plus one
-//! screen of margin above the window so a body whose header scrolled
-//! just off the top still converts. That margin is the only overreach:
-//! at most one extra screenful above what is visible starts converting;
-//! before the first frame the newest screenful (by fold header row) is
-//! treated as visible. Conversions run only in the interactive mode
-//! (this module exists only there: print/json/rpc/app-server/subagent
-//! processes never build a `Mode`), only when the protocol is Kitty and
+//! last frame's layout: a block spans from its fold header row to the
+//! next fold's header (the last to the end of the chat), and converts
+//! when that span overlaps the visible window (the pinned top, or the
+//! tail screenful while live). Before the first frame nothing is
+//! visible. Conversions run only in the interactive mode (this module
+//! exists only there: print/json/rpc/app-server/subagent processes
+//! never build a `Mode`), only when the protocol is Kitty and
 //! `show_images` is on, and only in full-screen mode: in the inline
 //! screen finished lines are already in the terminal's own scrollback
 //! and cannot be redrawn, so a late picture could not replace its line
-//! (PNG under Kitty is drawn at first paint there, unchanged). While
-//! the attached subagent view is up the main transcript is not on
-//! screen, so nothing starts.
+//! (blocks there are built with no store; a PNG under Kitty is drawn
+//! at first paint, unchanged). While the attached subagent view is up
+//! the main transcript is not on screen, so nothing starts.
 //!
 //! Scroll stability: a converted picture is taller than its line. In a
 //! pinned view the top row index does not move, so rows above the
 //! picture stay put and only rows below shift. In the live tail view
 //! the picture pushes earlier rows up, as a PNG already does today.
-//! A finished conversion is cached, so it cannot move a block in and
-//! out of view repeatedly: visibility only ever *starts* work for
-//! images with no store entry, and `begin` makes that once.
+//! A finished conversion is cached for the session, so it cannot move
+//! a block in and out of view repeatedly: visibility only ever starts
+//! work for images with no store entry, and `begin` makes that once.
 
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
@@ -41,6 +39,7 @@ use std::rc::Rc;
 use hoocode_code_tui_widgets::render_utils::KittyImageStore;
 use hoocode_code_tui_widgets::tool_execution::ToolExecutionComponent;
 use hoocode_tui_images::{get_capabilities, ImageProtocol};
+use hoocode_tui_render::Component as _;
 
 use super::AppEvent;
 use crate::mode::Mode;
@@ -49,23 +48,22 @@ use crate::mode::Mode;
 /// (or scrolling fast) must not fan out unbounded decode work.
 const MAX_CONCURRENT_CONVERSIONS: usize = 2;
 
-/// The session's conversion state: the widgets' cache plus the jobs
-/// started from here. `generation` bumps when the cache is freed, so a
-/// job finishing for a switched-away session is ignored.
-/// A queued conversion: where its bytes live, resolved (and cloned)
-/// only when the job really starts.
-enum KittyJobSource {
-    BlockImage {
-        block: Rc<RefCell<ToolExecutionComponent>>,
-        content_index: usize,
-    },
-}
-
+/// A queued conversion: the block and content index its bytes live at,
+/// resolved (and cloned) only when the job really starts.
 struct QueuedKittyJob {
     key: u64,
-    media_type: Rc<str>,
-    source: KittyJobSource,
+    block: Rc<RefCell<ToolExecutionComponent>>,
+    content_index: usize,
 }
+
+/// The session's conversion state: the widgets' cache plus the jobs
+/// started from here. `generation` bumps when the cache is freed, so a
+/// job finishing for a switched-away session is ignored (but still
+/// counted down). `visible_cache` memoizes the visible-id layout
+/// against `(width, pinned top, total rows, chat children)`.
+/// Layout signature the visible-id cache is keyed on: width, pinned
+/// top, painted total, and chat child count.
+type VisibleSignature = (u16, Option<i64>, i64, usize);
 
 #[derive(Default)]
 pub(super) struct KittyConversionState {
@@ -73,69 +71,80 @@ pub(super) struct KittyConversionState {
     queue: VecDeque<QueuedKittyJob>,
     inflight: usize,
     generation: u64,
+    visible_cache: Option<(VisibleSignature, HashSet<String>)>,
 }
 
 impl KittyConversionState {
-    /// Frees the cache and forgets queued/running bookkeeping.
+    /// Frees the cache and forgets queued work. Running jobs keep
+    /// counting against the cap until they report (stale generation).
     pub(super) fn clear(&mut self) {
         self.store.clear();
         self.queue.clear();
-        self.inflight = 0;
+        self.visible_cache = None;
         self.generation += 1;
     }
 }
 
-/// Tool-call ids whose block header is in the visible window (plus one
-/// screen of margin above it), from the last frame's layout.
-fn visible_block_ids(mode: &Mode) -> HashSet<String> {
+/// Tool-call ids whose span (header row to the next fold's header, the
+/// last to the end of the chat) overlaps the visible window, from the
+/// last frame's layout. The chat base row is computed once; the result
+/// is cached against the layout signature.
+fn visible_block_ids(mode: &mut Mode) -> HashSet<String> {
     let width = mode.tui.transcript_width();
-    let folds = crate::scroll_view::chat_folds(&mode.transcript.chat, width);
+    let signature = (
+        width,
+        mode.tui.get_scroll_position().map(|(top, _, _)| top),
+        mode.tui.transcript_total_rows(),
+        mode.transcript.chat.borrow().children().len(),
+    );
+    if let Some((sig, ids)) = &mode.kitty_images.visible_cache {
+        if *sig == signature {
+            return ids.clone();
+        }
+    }
     let view = mode.tui.transcript_view_rows().max(1);
-    let pinned = mode.tui.get_scroll_position();
-    let (start, end) = match pinned {
+    let (start, end) = match mode.tui.get_scroll_position() {
         Some((top, _, height)) => (top, top + height),
         None => {
             let total = mode.tui.transcript_total_rows();
             (total - view, total)
         }
     };
-    let use_buffer = pinned.is_some() || mode.tui.transcript_total_rows() > 0;
-    let max_header = folds
-        .iter()
-        .filter_map(|f| f.header_row())
-        .max()
-        .unwrap_or(0);
-    let mut visible = HashSet::new();
-    for fold in &folds {
-        let on_screen = if use_buffer {
-            match crate::scroll_view::fold_buffer_row(
-                &mode.tui,
-                &mode.transcript.chat,
-                mode.scroll_body.as_ref(),
-                &fold.fold.id,
-            ) {
-                // One screen above the window counts too: an expanded
-                // body can be visible while its header is just above.
-                Some(row) => row >= start - view && row < end,
-                None => fallback_visible(fold.header_row(), max_header, view),
+    let folds = crate::scroll_view::chat_folds(&mode.transcript.chat, width);
+    let base = crate::scroll_view::chat_base_row(
+        &mode.tui,
+        &mode.transcript.chat,
+        mode.scroll_body.as_ref(),
+    );
+    let mut rows: Vec<(String, i64)> = Vec::new();
+    if let Some(base) = base {
+        for fold in &folds {
+            if let Some(header) = fold.header_row() {
+                rows.push((fold.fold.id.clone(), base + header as i64));
             }
-        } else {
-            fallback_visible(fold.header_row(), max_header, view)
-        };
-        if on_screen {
-            visible.insert(fold.fold.id.clone());
         }
     }
-    visible
-}
-
-/// Before the first frame there is no layout: treat the newest
-/// screenful of fold headers as the visible tail.
-fn fallback_visible(header: Option<usize>, max_header: usize, view: i64) -> bool {
-    match header {
-        Some(row) => row + view as usize + view as usize >= max_header,
-        None => false,
+    // The last fold's span ends at the end of the chat: the painted
+    // total, or (before the first Tui paint) the chat's rendered rows.
+    let chat_end = if mode.tui.transcript_total_rows() > 0 {
+        mode.tui.transcript_total_rows()
+    } else {
+        match base {
+            Some(base) => base + mode.transcript.chat.borrow_mut().render(width).len() as i64,
+            None => 0,
+        }
+    };
+    let mut visible = HashSet::new();
+    for (index, (id, row)) in rows.iter().enumerate() {
+        let next = rows
+            .get(index + 1)
+            .map_or(chat_end, |(_, next_row)| *next_row);
+        if *row < end && next > start {
+            visible.insert(id.clone());
+        }
     }
+    mode.kitty_images.visible_cache = Some((signature, visible.clone()));
+    visible
 }
 
 /// The conversions to start for `blocks` whose ids are in `visible`:
@@ -160,16 +169,23 @@ fn visible_jobs(
             if seen.insert(need.key) {
                 jobs.push(QueuedKittyJob {
                     key: need.key,
-                    media_type: need.media_type,
-                    source: KittyJobSource::BlockImage {
-                        block: block.clone(),
-                        content_index: need.content_index,
-                    },
+                    block: block.clone(),
+                    content_index: need.content_index,
                 });
             }
         }
     }
     jobs
+}
+
+/// Convert one image, turning any decoder panic into a plain failure
+/// so every started job reports an outcome and frees its slot.
+fn run_conversion(data: &str) -> Option<String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        hoocode_code_media::convert_image_to_png(data)
+    }))
+    .ok()
+    .flatten()
 }
 
 impl Mode {
@@ -226,25 +242,19 @@ impl Mode {
             let Some(job) = self.kitty_images.queue.pop_front() else {
                 break;
             };
-            let data = match &job.source {
-                KittyJobSource::BlockImage {
-                    block,
-                    content_index,
-                } => block.borrow().kitty_image_data(*content_index, job.key),
-            };
-            let Some(data) = data else {
+            let Some(data) = job
+                .block
+                .borrow()
+                .kitty_image_data(job.content_index, job.key)
+            else {
                 self.kitty_images.store.abandon(job.key);
                 continue;
             };
             self.kitty_images.inflight += 1;
             let generation = self.kitty_images.generation;
             let key = job.key;
-            let media_type: String = job.media_type.to_string();
             self.off_ui_thread(
-                move || {
-                    hoocode_code_media::convert_image_to_png(&data, &media_type)
-                        .map(|converted| converted.data)
-                },
+                move || run_conversion(&data),
                 move |png| AppEvent::KittyImageConverted {
                     generation,
                     key,
@@ -256,16 +266,24 @@ impl Mode {
 
     /// A conversion job ended, on the UI thread: cache it, refresh the
     /// blocks holding that image (a replaced result ignores it), and
-    /// redraw. A stale generation (session switched) is dropped.
+    /// redraw. A stale generation (session switched) still counts the
+    /// job down but drops its picture.
     pub(super) fn kitty_conversion_done(&mut self, generation: u64, key: u64, png: Option<String>) {
+        self.kitty_images.inflight = self.kitty_images.inflight.saturating_sub(1);
         if generation != self.kitty_images.generation {
             return;
         }
-        self.kitty_images.inflight = self.kitty_images.inflight.saturating_sub(1);
         self.kitty_images.store.finish(key, png);
         let mut changed = false;
         for block in self.tool_blocks() {
             changed |= block.borrow_mut().note_kitty_image_settled(key);
+        }
+        // The parked transcript (behind an attached view) holds blocks
+        // whose memoized text must lose its line too.
+        if let Some(attached) = &self.attached {
+            for block in attached.parked_blocks() {
+                changed |= block.borrow_mut().note_kitty_image_settled(key);
+            }
         }
         if changed {
             self.dirty.set(true);
@@ -280,7 +298,11 @@ mod tests {
     use hoocode_code_tui_widgets::tool_execution::ToolExecutionOptions;
     use hoocode_code_tui_widgets::tool_signal::ToolResult;
     use hoocode_tui_images::{reset_capabilities_cache, set_capabilities, TerminalCapabilities};
+    use hoocode_tui_render::Component;
     use serde_json::json;
+
+    const TINY_PNG: &str =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==";
 
     fn block(id: &str, store: &KittyImageStore, data: &str) -> Rc<RefCell<ToolExecutionComponent>> {
         hoocode_code_tui_theme::init_theme(Some("dark"), false);
@@ -355,14 +377,133 @@ mod tests {
         let key = 42;
         assert!(state.store.begin(key));
         state.store.finish(key, Some("PNG".into()));
-        assert_eq!(state.store.ready_bytes(), 3);
+        assert!(!state.store.is_missing(key));
         let generation = state.generation;
         state.clear();
-        assert_eq!(state.store.ready_bytes(), 0);
         assert!(state.store.is_missing(key));
         assert_ne!(state.generation, generation);
         // A late finish for the old generation finds no pending entry.
         state.store.finish(key, Some("LATE".into()));
         assert!(state.store.is_missing(key));
+    }
+
+    #[test]
+    fn a_corrupt_image_fails_without_panicking() {
+        assert_eq!(run_conversion("AAAA"), None);
+        assert_eq!(run_conversion("not base64!!"), None);
+    }
+
+    /// A Mode over a temp cwd, with one tool block holding one image,
+    /// laid out at the transcript width and pinned where `top` says.
+    fn mode_with_image_block(data: &str, top: i64) -> (Mode, Rc<RefCell<ToolExecutionComponent>>) {
+        kitty();
+        hoocode_code_tui_theme::init_theme(Some("dark"), false);
+        let dir = std::env::temp_dir().join(format!(
+            "kitty-pump-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let mut mode = super::super::test_support::test_mode_in(None, dir);
+        let block = mode.new_tool_block("Read", "call-1", json!({}), None, None);
+        block.borrow_mut().update_result(
+            ToolResult {
+                content: vec![Content::Image(ImageContent {
+                    data: data.into(),
+                    media_type: "image/jpeg".into(),
+                })],
+                details: json!(null),
+                is_error: false,
+            },
+            false,
+        );
+        block.borrow_mut().set_expanded(true);
+        // 100 blank rows above the block, so pinning at the top puts
+        // it off screen (a paint reclamps the pin to the transcript).
+        let spacer = super::super::handle(hoocode_tui_components::Spacer::new(100));
+        mode.transcript
+            .chat
+            .borrow_mut()
+            .add_child(super::super::as_component(&spacer));
+        mode.attach_tool_block(block.clone());
+        let width = mode.tui.transcript_width();
+        match &mode.scroll_body {
+            Some(body) => {
+                body.borrow_mut().render(width);
+            }
+            None => {
+                mode.transcript.chat.borrow_mut().render(width);
+            }
+        }
+        mode.tui.restore_scroll_top(Some(top));
+        (mode, block)
+    }
+
+    /// Waits for the next conversion event on the mode's channel.
+    fn next_conversion(mode: &Mode) -> (u64, u64, Option<String>) {
+        use std::time::Duration;
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            assert!(std::time::Instant::now() < deadline, "conversion event");
+            match mode.rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(AppEvent::KittyImageConverted {
+                    generation,
+                    key,
+                    png,
+                }) => return (generation, key, png),
+                Ok(_) => continue,
+                Err(_) => continue,
+            }
+        }
+    }
+
+    #[test]
+    fn pump_off_screen_starts_nothing_scrolled_in_starts_one() {
+        // Pinned at the top, block 100 rows below: no job starts.
+        let (mut mode, block) = mode_with_image_block(TINY_PNG, 0);
+        mode.pump_kitty_images();
+        assert_eq!(mode.kitty_images.inflight, 0);
+        assert!(mode.kitty_images.queue.is_empty());
+        assert_eq!(block.borrow().kitty_image_needs().len(), 1);
+        // Scrolled down to the block: exactly one job starts, once.
+        mode.tui.restore_scroll_top(Some(80));
+        mode.pump_kitty_images();
+        mode.pump_kitty_images();
+        let started = mode.kitty_images.inflight + mode.kitty_images.queue.len();
+        assert_eq!(started, 1, "one conversion, however often pumped");
+        // Completion redraws the block with the picture.
+        let (generation, key, png) = next_conversion(&mode);
+        assert!(png.is_some(), "tiny png converts");
+        mode.kitty_conversion_done(generation, key, png);
+        assert_eq!(mode.kitty_images.inflight, 0);
+        let rows = block.borrow_mut().render(100);
+        assert!(rows.join("\n").contains("\u{1b}_G"), "picture drawn");
+        assert!(
+            !hoocode_tui_util::strip_vt_control_characters(&rows.join("\n")).contains("[Image:"),
+            "line replaced"
+        );
+        assert!(block.borrow().kitty_image_needs().is_empty());
+        reset_capabilities_cache();
+    }
+
+    #[test]
+    fn pump_failed_job_frees_its_slot_and_keeps_the_line() {
+        let (mut mode, block) = mode_with_image_block("AAAA", 80);
+        mode.pump_kitty_images();
+        assert_eq!(mode.kitty_images.inflight, 1);
+        let (generation, key, png) = next_conversion(&mode);
+        assert_eq!(png, None, "corrupt data fails");
+        mode.kitty_conversion_done(generation, key, png);
+        assert_eq!(mode.kitty_images.inflight, 0, "slot freed on failure");
+        assert!(block.borrow().kitty_image_needs().is_empty(), "no retry");
+        let rows = block.borrow_mut().render(100);
+        assert!(
+            hoocode_tui_util::strip_vt_control_characters(&rows.join("\n"))
+                .contains("[Image: image/jpeg]"),
+            "line stays"
+        );
+        reset_capabilities_cache();
     }
 }

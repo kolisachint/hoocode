@@ -10,7 +10,6 @@ use hoocode_tui_util::js_regex::is_js_space;
 use serde_json::Value;
 
 use crate::render_utils::{get_text_output_keyed, kitty_image_keys, KittyImageStore};
-use std::collections::{HashMap, HashSet};
 
 /// Argument names that carry a call's subject, most specific first.
 const SUBJECT_KEYS: [&str; 12] = [
@@ -112,9 +111,6 @@ pub struct ResultText {
     store: RefCell<Option<KittyImageStore>>,
     /// Per-content-entry image keys, hashed once for this result.
     keys: RefCell<Option<std::rc::Rc<Vec<Option<u64>>>>>,
-    /// Converted PNGs this block already draws, retained past cache
-    /// eviction: such an image is never a conversion need again.
-    drawn: RefCell<HashMap<u64, std::rc::Rc<String>>>,
 }
 
 impl ResultText {
@@ -140,21 +136,6 @@ impl ResultText {
         keys
     }
 
-    /// The converted PNG retained for `key`, if this block draws it.
-    pub fn drawn_get(&self, key: u64) -> Option<std::rc::Rc<String>> {
-        self.drawn.borrow().get(&key).cloned()
-    }
-
-    /// Retain a converted PNG the block now draws (past eviction).
-    pub fn drawn_insert(&self, key: u64, png: std::rc::Rc<String>) {
-        self.drawn.borrow_mut().insert(key, png);
-    }
-
-    /// Keys of retained drawn images.
-    pub fn drawn_keys(&self) -> HashSet<u64> {
-        self.drawn.borrow().keys().copied().collect()
-    }
-
     /// `get_text_output` of `content`, computed by the first call for this
     /// mode and reused until [`ResultText::clear`]. Shared, never copied.
     pub fn get(&self, content: &[Content], show_images: bool) -> std::rc::Rc<str> {
@@ -168,14 +149,12 @@ impl ResultText {
         }
         let store = self.store.borrow().clone();
         let keys = self.image_keys(content);
-        let drawn = self.drawn_keys();
         let text: std::rc::Rc<str> = std::rc::Rc::from(
             get_text_output_keyed(
                 Some(content),
                 Some(keys.as_slice()),
                 show_images,
                 store.as_ref(),
-                &drawn,
             )
             .as_str(),
         );
@@ -191,7 +170,6 @@ impl Clone for ResultText {
             without_images: RefCell::new(None),
             store: self.store.clone(),
             keys: RefCell::new(None),
-            drawn: RefCell::new(HashMap::new()),
         }
     }
 }
@@ -275,16 +253,30 @@ line two
         );
         let first = shared.text(false);
         let again = Rc::clone(&shared).text(false);
-        assert_eq!(first, again, "a second read hands back the memoized text");
+        assert!(
+            Rc::ptr_eq(&first, &again),
+            "a second read hands back the memoized text"
+        );
         assert_eq!(&*first, "line one\nline two\n");
     }
 
     #[test]
     fn each_image_mode_has_its_own_memo() {
         let shared = holder("plain");
-        assert_eq!(shared.text(true), shared.text(false));
+        let with = shared.text(true);
+        let without = shared.text(false);
+        assert!(
+            !Rc::ptr_eq(&with, &without),
+            "the two modes are memoized apart"
+        );
+        assert!(Rc::ptr_eq(&shared.text(true), &with));
+        assert!(Rc::ptr_eq(&shared.text(false), &without));
         shared.clear_memo();
         assert_eq!(&*shared.text(true), "plain");
+        assert!(
+            !Rc::ptr_eq(&shared.text(true), &with),
+            "a cleared memo recomputes"
+        );
     }
 
     #[test]

@@ -759,15 +759,54 @@ mod images {
             // Line before, and exactly one need for the app to start.
             assert!(strip_all(&c.render(120)).contains("[Image: image/jpeg]"));
             assert_eq!(c.kitty_image_needs().len(), 1);
-            assert!(c.has_unresolved_kitty_image());
-            assert!(!c.is_freezable(), "unresolved bytes must not freeze away");
             assert!(settle(&mut c, &store, Some("CONVERTED".into())));
             let raw = c.render(120).join("\n");
             assert!(raw.contains("\u{1b}_G"), "kitty picture drawn: {raw:?}");
             assert!(!strip_all(&c.render(120)).contains("[Image: image/jpeg]"));
-            assert!(!c.has_unresolved_kitty_image());
             assert!(c.is_freezable());
             assert!(c.kitty_image_needs().is_empty(), "converted once");
+            // Toggling images off brings the line back (and no picture);
+            // back on, the picture returns.
+            c.set_show_images(false);
+            let off = c.render(120).join("\n");
+            assert!(strip_all(&c.render(120)).contains("[Image: image/jpeg]"));
+            assert!(!off.contains("\u{1b}_G"), "no picture while off: {off:?}");
+            c.set_show_images(true);
+            let on = c.render(120).join("\n");
+            assert!(on.contains("\u{1b}_G"), "picture back on: {on:?}");
+            assert!(!strip_all(&c.render(120)).contains("[Image: image/jpeg]"));
+        });
+    }
+
+    #[test]
+    fn a_block_frozen_before_conversion_keeps_its_line() {
+        let _g = lock();
+        with_caps(Some(ImageProtocol::Kitty), || {
+            let store = KittyImageStore::default();
+            let mut c = store_component(store.clone());
+            c.update_result(
+                ToolResult {
+                    content: vec![jpeg("FFFF")],
+                    details: json!({}),
+                    is_error: false,
+                },
+                false,
+            );
+            c.set_expanded(true);
+            let key = c.kitty_image_needs()[0].key;
+            c.freeze();
+            assert!(c.is_frozen());
+            // The first render captures the lines (with the line).
+            let captured = strip_all(&c.render(120));
+            assert!(captured.contains("[Image: image/jpeg]"), "{captured}");
+            // A job finishing afterwards is harmless: the captured
+            // lines keep the line, no picture, no panic.
+            assert!(store.begin(key));
+            store.finish(key, Some("CONVERTED".into()));
+            assert!(!c.note_kitty_image_settled(key));
+            let open = strip_all(&c.render(120));
+            assert!(open.contains("[Image: image/jpeg]"), "{open}");
+            assert!(!c.render(120).join("\n").contains("\u{1b}_G"));
         });
     }
 
@@ -789,7 +828,6 @@ mod images {
             assert!(settle(&mut c, &store, None));
             let open = strip_all(&c.render(120));
             assert!(open.contains("[Image: image/jpeg]"), "{open}");
-            assert!(!c.has_unresolved_kitty_image());
             assert!(c.kitty_image_needs().is_empty(), "no retry after failure");
         });
     }
@@ -882,11 +920,9 @@ mod images {
     }
 
     #[test]
-    fn evicted_but_drawn_images_are_never_needs_again() {
-        // Cache thrash guard: the cap fits one 6-byte payload, both
-        // blocks are on screen. Converting B evicts A from the shared
-        // cache, but A's block already draws A from retention, so the
-        // pump finds no more work instead of ping-ponging forever.
+    fn viewed_pictures_stay_and_are_never_needs_again() {
+        // The store never evicts: converting B cannot displace A, so
+        // both pictures stay drawn and neither is a need again.
         let _g = lock();
         with_caps(Some(ImageProtocol::Kitty), || {
             let convert = |store: &KittyImageStore, c: &mut ToolExecutionComponent, png: &str| {
@@ -896,7 +932,7 @@ mod images {
                 store.finish(needs[0].key, Some(png.into()));
                 assert!(c.note_kitty_image_settled(needs[0].key));
             };
-            let store = KittyImageStore::new(6);
+            let store = KittyImageStore::default();
             let mut a = store_component(store.clone());
             a.update_result(
                 ToolResult {
@@ -918,8 +954,7 @@ mod images {
             );
             b.set_expanded(true);
             convert(&store, &mut a, "AAAAAA");
-            convert(&store, &mut b, "BBBBBB"); // evicts A from the cache
-                                               // Both still draw, and neither is a need ever again.
+            convert(&store, &mut b, "BBBBBB");
             for _ in 0..3 {
                 assert!(a.kitty_image_needs().is_empty());
                 assert!(b.kitty_image_needs().is_empty());

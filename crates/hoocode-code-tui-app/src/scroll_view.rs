@@ -247,6 +247,17 @@ fn chat_base(
     child_base(&body.borrow(), &chat_handle, width)
 }
 
+/// The transcript buffer row of the chat's first row, from the last
+/// layout at the transcript width (compute once, add fold rows to it).
+pub fn chat_base_row(
+    ui: &Tui,
+    chat: &Rc<RefCell<Container>>,
+    body: Option<&Rc<RefCell<Container>>>,
+) -> Option<i64> {
+    let width = ui.transcript_width();
+    chat_base(chat, body?, width).map(|base| base as i64)
+}
+
 /// The transcript buffer row of a block's header, from the last layout.
 pub fn fold_buffer_row(
     ui: &Tui,

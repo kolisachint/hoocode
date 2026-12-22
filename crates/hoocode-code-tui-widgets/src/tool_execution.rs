@@ -25,8 +25,7 @@ use serde_json::Value;
 
 use crate::fold::{line_budget, more_lines_hint, ELLIPSIS};
 use crate::render_utils::{
-    image_plan_keyed, kitty_conversion_unresolved, kitty_image_needs, ImagePlan, KittyImageNeed,
-    KittyImageStore,
+    image_plan_keyed, kitty_image_needs, ImagePlan, KittyImageNeed, KittyImageStore,
 };
 use crate::tool_row::{HeaderOrigin, Mark};
 use crate::tool_signal::{chain_subject, ResultHolder, ResultText, ToolResult};
@@ -1637,14 +1636,12 @@ impl ToolExecutionComponent {
             return Vec::new();
         }
         let keys = result.memo.image_keys(&result.content);
-        let drawn = result.memo.drawn_keys();
         kitty_image_needs(
             &result.content,
             keys.as_slice(),
             get_capabilities(),
             self.show_images,
             store,
-            &drawn,
         )
     }
 
@@ -1666,36 +1663,18 @@ impl ToolExecutionComponent {
         (keys.get(content_index).copied().flatten() == Some(key)).then(|| image.data.clone())
     }
 
-    /// Whether any image in the current result awaits a conversion that
-    /// may yet draw it. Such a block does not freeze: freezing releases
-    /// the original bytes the conversion needs.
-    pub fn has_unresolved_kitty_image(&self) -> bool {
-        let (Some(result), Some(store)) = (self.result.as_ref(), self.kitty_images.as_ref()) else {
-            return false;
-        };
-        let caps = get_capabilities();
-        let keys = result.memo.image_keys(&result.content);
-        result.content.iter().enumerate().any(|(index, c)| {
-            let (Content::Image(img), Some(Some(key))) = (c, keys.get(index)) else {
-                return false;
-            };
-            result.memo.drawn_get(*key).is_none()
-                && kitty_conversion_unresolved(img, *key, caps, self.show_images, Some(store))
-        })
-    }
-
     /// A conversion for `key` settled: if this block's current result
-    /// holds that image (and does not already draw it from retention),
-    /// forget its memoized text and rebuild, so the picture replaces
-    /// the placeholder line. False otherwise (a replaced result keeps
-    /// its own image).
+    /// holds that image, forget its memoized text and rebuild, so the
+    /// picture replaces the placeholder line. False otherwise (a
+    /// replaced result keeps its own image; a frozen block already
+    /// captured its lines and keeps its line).
     pub fn note_kitty_image_settled(&mut self, key: u64) -> bool {
         let Some(result) = self.result.clone() else {
             return false;
         };
         let keys = result.memo.image_keys(&result.content);
         let holds = keys.contains(&Some(key));
-        if !holds || self.frozen || result.memo.drawn_get(key).is_some() {
+        if !holds || self.frozen {
             return false;
         }
         result.clear_memo();
@@ -1709,7 +1688,6 @@ impl ToolExecutionComponent {
         !self.frozen
             && !self.is_partial
             && !self.hide_component
-            && !self.has_unresolved_kitty_image()
             && self.result.is_some()
             && !self
                 .renderer_state
@@ -1987,40 +1965,22 @@ impl ToolExecutionComponent {
                     let Content::Image(img) = content else {
                         continue;
                     };
-                    let key = keys.get(index).copied().flatten();
+                    let key = keys.get(index).copied().flatten().unwrap_or(0);
                     // The shared plan: Kitty draws PNG as-is and a
                     // converted PNG once ready; otherwise the image keeps
-                    // its `[Image: ...]` line from the result text. A PNG
-                    // this block already draws from retention wins over
-                    // the cache however it evicts, and is kept drawn.
-                    let retained = match key {
-                        Some(key)
-                            if self.show_images
-                                && caps.images
-                                    == Some(hoocode_tui_images::ImageProtocol::Kitty) =>
-                        {
-                            result.memo.drawn_get(key)
+                    // its `[Image: ...]` line from the result text.
+                    let (data, media_type) = match image_plan_keyed(
+                        img,
+                        key,
+                        caps,
+                        self.show_images,
+                        self.kitty_images.as_ref(),
+                    ) {
+                        ImagePlan::Original => {
+                            (Rc::from(img.data.as_str()), img.media_type.clone())
                         }
-                        _ => None,
-                    };
-                    let (data, media_type) = match retained {
-                        Some(png) => (png.to_string(), "image/png".to_string()),
-                        None => match image_plan_keyed(
-                            img,
-                            key.unwrap_or(0),
-                            caps,
-                            self.show_images,
-                            self.kitty_images.as_ref(),
-                        ) {
-                            ImagePlan::Original => (img.data.clone(), img.media_type.clone()),
-                            ImagePlan::Converted(png) => {
-                                if let Some(key) = key {
-                                    result.memo.drawn_insert(key, png.clone());
-                                }
-                                (png.to_string(), "image/png".to_string())
-                            }
-                            ImagePlan::Placeholder => continue,
-                        },
+                        ImagePlan::Converted(png) => (png, "image/png".to_string()),
+                        ImagePlan::Placeholder => continue,
                     };
                     added.push(handle(Spacer::new(1)));
                     added.push(handle(Image::new(
