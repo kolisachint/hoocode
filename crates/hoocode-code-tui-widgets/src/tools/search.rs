@@ -85,7 +85,8 @@ fn parse_snippet_row(line: &str) -> Option<(usize, String)> {
 /// would repeat the header's own path), then the shared `… N more lines` fold.
 fn format_search_result(result: &ToolResultView<'_>, show_images: bool, expanded: bool) -> String {
     let t = theme();
-    let output = js_trim(result.text(show_images));
+    let text = result.text(show_images);
+    let output = js_trim(&text);
     if output.is_empty() {
         return String::new();
     }

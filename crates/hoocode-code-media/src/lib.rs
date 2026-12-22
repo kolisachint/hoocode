@@ -158,6 +158,55 @@ fn encode(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
+/// Longest edge (px) of a converted Kitty display image.
+///
+/// Tool images draw at most `image_width_cells` columns wide (60 by
+/// default). At a retina cell width (~18 px) that is ~1080 px on screen;
+/// 1200 covers it without shipping a multi-megapixel photo (a 4000 px
+/// PNG is several MB of base64) to the terminal. Never upscales.
+pub const KITTY_CONVERT_MAX_DIMENSION: u32 = 1200;
+
+/// A display-only PNG made by [`convert_image_to_png`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConvertedPng {
+    /// Base64 PNG data, ready for the Kitty image component.
+    pub data: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Convert a JPEG/WebP/GIF tool image (base64 `data`) to a PNG the Kitty
+/// protocol can draw: EXIF orientation applied, longest edge downscaled
+/// to [`KITTY_CONVERT_MAX_DIMENSION`] (never upscaled), first frame only
+/// for GIF. Display only: the caller keeps the original bytes for the
+/// model and the session. `None` on undecodable data or another format
+/// (PNG is drawn as-is by the caller and never reaches here).
+pub fn convert_image_to_png(data: &str, _media_type: &str) -> Option<ConvertedPng> {
+    let input = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .ok()?;
+    // `decode_oriented` reads the first frame for GIF and applies EXIF.
+    let img = decode_oriented(&input)?;
+    let (width, height) = (img.width(), img.height());
+    let img = if width > KITTY_CONVERT_MAX_DIMENSION || height > KITTY_CONVERT_MAX_DIMENSION {
+        let scale = f64::from(KITTY_CONVERT_MAX_DIMENSION) / f64::from(width.max(height));
+        let w = ((f64::from(width) * scale).round() as u32).max(1);
+        let h = ((f64::from(height) * scale).round() as u32).max(1);
+        img.resize_exact(w, h, image::imageops::FilterType::Lanczos3)
+    } else {
+        img
+    };
+    let (width, height) = (img.width(), img.height());
+    let mut png = Vec::new();
+    img.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    Some(ConvertedPng {
+        data: encode(&png),
+        width,
+        height,
+    })
+}
+
 fn decode_oriented(bytes: &[u8]) -> Option<DynamicImage> {
     let reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -461,6 +510,109 @@ mod tests {
             resize_image(&data, Some("image/png"), ImageResizeOptions::default()),
             None
         );
+    }
+
+    fn encode_as(img: &DynamicImage, format: image::ImageFormat) -> String {
+        let mut out = Vec::new();
+        img.write_to(&mut Cursor::new(&mut out), format).unwrap();
+        encode(&out)
+    }
+
+    fn solid(width: u32, height: u32, px: [u8; 4]) -> DynamicImage {
+        DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(width, height, px.into()))
+    }
+
+    fn decode_png(data: &str) -> DynamicImage {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .unwrap();
+        image::load_from_memory(&bytes).unwrap()
+    }
+
+    #[test]
+    fn converts_jpeg_to_png_without_upscaling() {
+        let jpeg = encode_as(&solid(8, 4, [200, 30, 30, 255]), image::ImageFormat::Jpeg);
+        let converted = convert_image_to_png(&jpeg, "image/jpeg").unwrap();
+        assert_eq!((converted.width, converted.height), (8, 4));
+        let png = decode_png(&converted.data);
+        assert_eq!((png.width(), png.height()), (8, 4));
+    }
+
+    #[test]
+    fn converts_webp_to_png() {
+        let webp = encode_as(&solid(6, 6, [30, 200, 30, 255]), image::ImageFormat::WebP);
+        let converted = convert_image_to_png(&webp, "image/webp").unwrap();
+        assert_eq!((converted.width, converted.height), (6, 6));
+        assert_eq!(decode_png(&converted.data).width(), 6);
+    }
+
+    #[test]
+    fn converts_gif_first_frame_only() {
+        use image::codecs::gif::GifEncoder;
+        let mut gif = Vec::new();
+        {
+            let red = image::RgbaImage::from_pixel(4, 3, [255, 0, 0, 255].into());
+            let blue = image::RgbaImage::from_pixel(4, 3, [0, 0, 255, 255].into());
+            let mut encoder = GifEncoder::new(&mut gif);
+            encoder.encode_frame(image::Frame::new(red)).unwrap();
+            encoder.encode_frame(image::Frame::new(blue)).unwrap();
+        }
+        let converted = convert_image_to_png(&encode(&gif), "image/gif").unwrap();
+        let png = decode_png(&converted.data);
+        let px = png.to_rgba8().get_pixel(0, 0).0;
+        assert!(px[0] > 200 && px[2] < 60, "first frame is red, got {px:?}");
+    }
+
+    #[test]
+    fn exif_orientation_rotates_a_jpeg() {
+        // A 4x2 JPEG with an EXIF Orientation=6 (rotate 90 CW) APP1 segment
+        // inserted after SOI: the display size swaps to 2x4.
+        let mut jpeg = Vec::new();
+        solid(4, 2, [10, 20, 30, 255])
+            .write_to(&mut Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
+            .unwrap();
+        let mut tiff = Vec::new();
+        tiff.extend_from_slice(b"II*\0");
+        tiff.extend_from_slice(&8u32.to_le_bytes());
+        tiff.extend_from_slice(&1u16.to_le_bytes()); // one IFD entry
+        tiff.extend_from_slice(&0x0112u16.to_le_bytes()); // Orientation
+        tiff.extend_from_slice(&3u16.to_le_bytes()); // SHORT
+        tiff.extend_from_slice(&1u32.to_le_bytes()); // count
+        tiff.extend_from_slice(&6u16.to_le_bytes());
+        tiff.extend_from_slice(&[0, 0]);
+        tiff.extend_from_slice(&0u32.to_le_bytes()); // next IFD
+        let mut app1 = Vec::new();
+        app1.extend_from_slice(b"Exif\0\0");
+        app1.extend_from_slice(&tiff);
+        let seg_len = (app1.len() + 2) as u16;
+        let mut with_exif = jpeg[..2].to_vec();
+        with_exif.extend_from_slice(&[0xFF, 0xE1]);
+        with_exif.extend_from_slice(&seg_len.to_be_bytes());
+        with_exif.extend_from_slice(&app1);
+        with_exif.extend_from_slice(&jpeg[2..]);
+        let converted = convert_image_to_png(&encode(&with_exif), "image/jpeg").unwrap();
+        assert_eq!((converted.width, converted.height), (2, 4));
+    }
+
+    #[test]
+    fn oversized_image_is_downscaled_never_upscaled() {
+        let big = encode_as(
+            &solid(KITTY_CONVERT_MAX_DIMENSION * 2, 100, [1, 2, 3, 255]),
+            image::ImageFormat::Jpeg,
+        );
+        let converted = convert_image_to_png(&big, "image/jpeg").unwrap();
+        assert_eq!(converted.width, KITTY_CONVERT_MAX_DIMENSION);
+        assert!(converted.height <= 100);
+        let small = encode_as(&solid(3, 2, [1, 2, 3, 255]), image::ImageFormat::Jpeg);
+        let converted = convert_image_to_png(&small, "image/jpeg").unwrap();
+        assert_eq!((converted.width, converted.height), (3, 2));
+    }
+
+    #[test]
+    fn corrupt_data_converts_to_none() {
+        assert_eq!(convert_image_to_png("AAAA", "image/jpeg"), None);
+        assert_eq!(convert_image_to_png("not base64!!", "image/webp"), None);
+        assert_eq!(convert_image_to_png("", "image/gif"), None);
     }
 
     #[test]

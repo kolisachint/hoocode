@@ -239,7 +239,8 @@ fn format_read_result(
     let raw = raw_path(args);
     // An image the terminal cannot draw leaves a placeholder row: it shows
     // whole after the trimmed text, whatever the budget.
-    let (output, placeholders) = crate::fold::split_image_placeholders(result.text(show_images));
+    let text = result.text(show_images);
+    let (output, placeholders) = crate::fold::split_image_placeholders(&text);
     let output = output.as_str();
     let lang = raw.as_deref().and_then(get_language_from_path);
     let mut memo = memo.borrow_mut();

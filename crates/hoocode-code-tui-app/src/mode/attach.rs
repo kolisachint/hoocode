@@ -241,7 +241,7 @@ impl Mode {
     }
 
     /// Runs `job` on the tools pool and posts what `done` makes of its result.
-    fn off_ui_thread<T, F, E>(&self, job: F, done: E)
+    pub(super) fn off_ui_thread<T, F, E>(&self, job: F, done: E)
     where
         T: Send + 'static,
         F: FnOnce() -> T + Send + 'static,

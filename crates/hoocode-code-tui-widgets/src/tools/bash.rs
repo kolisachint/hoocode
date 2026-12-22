@@ -97,7 +97,8 @@ fn build_result(
     layout: Rc<BodyLayout>,
 ) -> BashResult {
     let t = theme();
-    let output = js_trim(result.text(show_images));
+    let text = result.text(show_images);
+    let output = js_trim(&text);
     let output = if is_error {
         without_exit_line(output)
     } else {

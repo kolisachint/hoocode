@@ -1,7 +1,7 @@
 //! The tool-result types the tool blocks share: the result text, memoized
 //! per image mode, and the call's subject for the chain line.
 
-use std::cell::OnceCell;
+use std::cell::RefCell;
 use std::path::Path;
 
 use hoocode_ai_types::Content;
@@ -9,7 +9,7 @@ use hoocode_tui_components::markdown::js_trim;
 use hoocode_tui_util::js_regex::is_js_space;
 use serde_json::Value;
 
-use crate::render_utils::get_text_output;
+use crate::render_utils::{get_text_output_with_store, KittyImageStore};
 
 /// Argument names that carry a call's subject, most specific first.
 const SUBJECT_KEYS: [&str; 12] = [
@@ -99,29 +99,55 @@ pub fn tool_subject(args: &Value, cwd: &str) -> String {
 
 /// The text a result's renderers show, computed on first use and kept with
 /// the result: one cell per image mode, since the image placeholders depend
-/// on it. The memo is derived from the content it sits beside, so it is not
-/// part of a result's equality, and a copy starts empty.
+/// on it. The memo is derived from the content it sits beside (and the
+/// Kitty conversion store, when one is set), so it is not part of a
+/// result's equality, and a copy starts empty. A finished conversion
+/// clears the cells ([`ResultText::clear`]) so a converted image loses
+/// its `[Image: ...]` line.
 #[derive(Debug, Default)]
 pub struct ResultText {
-    with_images: OnceCell<String>,
-    without_images: OnceCell<String>,
+    with_images: RefCell<Option<String>>,
+    without_images: RefCell<Option<String>>,
+    store: RefCell<Option<KittyImageStore>>,
 }
 
 impl ResultText {
-    /// `get_text_output` of `content`, computed by the first call for this mode.
-    pub fn get(&self, content: &[Content], show_images: bool) -> &str {
+    /// The session conversion store placeholders are judged against.
+    pub fn set_store(&self, store: KittyImageStore) {
+        *self.store.borrow_mut() = Some(store);
+    }
+
+    /// Forget both cells: the next read recomputes against the store.
+    pub fn clear(&self) {
+        *self.with_images.borrow_mut() = None;
+        *self.without_images.borrow_mut() = None;
+    }
+
+    /// `get_text_output` of `content`, computed by the first call for this
+    /// mode and reused until [`ResultText::clear`].
+    pub fn get(&self, content: &[Content], show_images: bool) -> String {
         let cell = if show_images {
             &self.with_images
         } else {
             &self.without_images
         };
-        cell.get_or_init(|| get_text_output(Some(content), show_images))
+        if let Some(text) = cell.borrow().as_ref() {
+            return text.clone();
+        }
+        let store = self.store.borrow().clone();
+        let text = get_text_output_with_store(Some(content), show_images, store.as_ref());
+        *cell.borrow_mut() = Some(text.clone());
+        text
     }
 }
 
 impl Clone for ResultText {
     fn clone(&self) -> Self {
-        Self::default()
+        Self {
+            with_images: RefCell::new(None),
+            without_images: RefCell::new(None),
+            store: self.store.clone(),
+        }
     }
 }
 
@@ -163,8 +189,14 @@ impl ResultHolder {
 
     /// The result's text (ANSI stripped, sanitized), computed once per image
     /// mode. Renderers rebuild on every frame, so they read this, not the content.
-    pub fn text(&self, show_images: bool) -> &str {
+    pub fn text(&self, show_images: bool) -> String {
         self.memo.get(&self.result.content, show_images)
+    }
+
+    /// Forget the memoized text (a conversion settled: see
+    /// [`ResultText::clear`]).
+    pub fn clear_memo(&self) {
+        self.memo.clear();
     }
 }
 
@@ -196,11 +228,11 @@ mod tests {
 line two
 ",
         );
-        let first = shared.text(false).as_ptr();
-        let again = Rc::clone(&shared).text(false).as_ptr();
+        let first = shared.text(false);
+        let again = Rc::clone(&shared).text(false);
         assert_eq!(first, again, "a second read hands back the memoized text");
         assert_eq!(
-            shared.text(false),
+            first,
             "line one
 line two
 "
@@ -210,11 +242,9 @@ line two
     #[test]
     fn each_image_mode_has_its_own_memo() {
         let shared = holder("plain");
-        let with = shared.text(true).as_ptr();
-        let without = shared.text(false).as_ptr();
-        assert_ne!(with, without, "the two modes are memoized apart");
-        assert_eq!(shared.text(true).as_ptr(), with);
-        assert_eq!(shared.text(false).as_ptr(), without);
+        assert_eq!(shared.text(true), shared.text(false));
+        shared.clear_memo();
+        assert_eq!(shared.text(true), "plain");
     }
 
     #[test]
@@ -240,8 +270,8 @@ line two
         }));
         // The image is drawn in one mode and a placeholder in the other, so
         // a shared memo would hand one mode's text to the other.
-        let drawn = shared.text(true).to_string();
-        let placeholder = shared.text(false).to_string();
+        let drawn = shared.text(true);
+        let placeholder = shared.text(false);
         reset_capabilities_cache();
         assert!(!drawn.contains("[Image: image/png]"), "{drawn:?}");
         assert!(
