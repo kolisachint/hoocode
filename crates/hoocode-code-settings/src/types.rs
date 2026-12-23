@@ -293,6 +293,9 @@ pub struct ScopedModel {
     pub image: Option<ImageUse>,
 }
 
+/// The alias `image` is reserved, as the tier names are: it names the image model.
+pub const IMAGE_ALIAS: &str = "image";
+
 /// How a scoped model is used for images (`scopedModels[].image`). Not a category: tiers fall
 /// back to each other, and a chat request must never land on an image model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

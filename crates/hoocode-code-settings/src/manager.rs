@@ -1359,13 +1359,34 @@ impl SettingsManager {
     }
 
     /// Checks a `scopedModels` list: each `model` is non-empty, aliases are
-    /// unique across the list and use only `[a-z0-9-]` (decision 19).
+    /// unique across the list and use only `[a-z0-9-]` (decision 19). At most
+    /// one entry has `image` set, and it is a concrete model; an `only` entry
+    /// is not part of the tiers, so it takes no category.
     pub fn validate_scoped_models(models: &[ScopedModel]) -> Result<(), String> {
         const TIER_NAMES: [&str; 4] = ["cheap", "fast", "standard", "capable"];
         let mut seen: Vec<&str> = Vec::new();
+        let mut images = 0;
         for entry in models {
             if entry.model.trim().is_empty() {
                 return Err("scoped model entry has an empty model".into());
+            }
+            if let Some(image) = entry.image {
+                images += 1;
+                if images > 1 {
+                    return Err("only one scoped model can be the image model".into());
+                }
+                if entry.model.contains(['*', '?', '[']) {
+                    return Err(format!(
+                        "image model \"{}\" cannot be a glob; a glob matches several models",
+                        entry.model
+                    ));
+                }
+                if image == ImageUse::Only && entry.category.is_some() {
+                    return Err(format!(
+                        "image only model \"{}\" cannot have a category; it is not part of the tiers",
+                        entry.model
+                    ));
+                }
             }
             let Some(alias) = entry.alias.as_deref() else {
                 continue;
@@ -1382,6 +1403,11 @@ impl SettingsManager {
             if TIER_NAMES.contains(&alias) {
                 return Err(format!(
                     "alias \"{alias}\" is a category name; pick another alias"
+                ));
+            }
+            if alias == IMAGE_ALIAS {
+                return Err(format!(
+                    "alias \"{alias}\" is reserved for the image model; pick another alias"
                 ));
             }
             if entry.model.contains(['*', '?', '[']) {
