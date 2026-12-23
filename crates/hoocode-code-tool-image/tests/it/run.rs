@@ -1,0 +1,445 @@
+//! The background run: the saved file, the ids, every failure class, the request, and the cap.
+
+use base64::Engine as _;
+use hoocode_ai_types::{AbortSignal, Content, Message, OnPayload, Transport, UserContent};
+use hoocode_code_tool_image::running_images;
+use serde_json::json;
+
+use crate::common::*;
+
+fn picker() -> Picker {
+    Picker::new("opencode-go", "gpt-6-luna")
+}
+
+#[test]
+fn a_png_is_saved_and_the_text_names_the_file_size_and_model() {
+    let s = session();
+    let (def, calls) = definition(&picker(), Reply::Image(png_bytes(18, 32)));
+    let bg = start(
+        &def,
+        &s.ctx,
+        "call-1",
+        json!({"action": "create", "prompt": "a fox", "aspect_ratio": "9:16"}),
+    )
+    .expect("preflight");
+    let path = images_dir(&s).join("img-1.png");
+    assert_eq!(
+        bg.placeholder,
+        format!(
+            "img-1 started. It will be saved to {}. You will get a message when it is done; keep working or end your turn.",
+            path.display()
+        )
+    );
+
+    let result = run(&def, &s.ctx, "call-1", &bg.canonical, None).expect("the run succeeds");
+    assert_eq!(
+        text_of(&result),
+        format!(
+            "img-1 done. Saved to {} (18\u{d7}32, opencode-go/gpt-6-luna). Use Read to look at it.",
+            path.display()
+        )
+    );
+    assert_eq!(
+        result.details,
+        json!({
+            "imageId": "img-1",
+            "path": path.to_string_lossy(),
+            "width": 18,
+            "height": 32,
+            "model": "opencode-go/gpt-6-luna",
+            "action": "create",
+        })
+    );
+    let bytes = std::fs::read(&path).expect("the file is there");
+    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert_eq!(calls.count(), 1, "exactly one provider call per execute");
+    assert_eq!(running_images(s.ctx.session_file.as_deref()), 0);
+}
+
+#[test]
+fn the_result_carries_no_pixels() {
+    let s = session();
+    let (def, _) = definition(&picker(), Reply::Image(png_bytes(18, 32)));
+    let bg = start(&def, &s.ctx, "call-1", create("a fox")).expect("preflight");
+    let result = run(&def, &s.ctx, "call-1", &bg.canonical, None).expect("ok");
+    assert_eq!(result.content.len(), 1);
+    let text = text_of(&result);
+    assert!(!text.contains("iVBOR"), "no base64 of the picture");
+    assert!(result.details.get("data").is_none());
+}
+
+#[test]
+fn the_real_type_wins_over_the_reserved_extension() {
+    let s = session();
+    // gpt-6-luna is reserved as png, but the provider sent a JPEG.
+    let (def, _) = definition(&picker(), Reply::Image(jpeg_bytes(18, 32)));
+    let bg = start(&def, &s.ctx, "call-1", create("a fox")).expect("preflight");
+    assert!(
+        bg.placeholder.contains("img-1.png"),
+        "reserved as png: {}",
+        bg.placeholder
+    );
+    let result = run(&def, &s.ctx, "call-1", &bg.canonical, None).expect("ok");
+    let saved = images_dir(&s).join("img-1.jpg");
+    assert!(
+        text_of(&result).contains(&saved.display().to_string()),
+        "{}",
+        text_of(&result)
+    );
+    assert!(saved.is_file());
+    assert!(!images_dir(&s).join("img-1.png").exists());
+}
+
+#[test]
+fn a_jpeg_model_is_reserved_as_jpg_and_its_picture_is_sized_from_the_header() {
+    let s = session();
+    let picked = Picker::new("opencode-go", "grok-4.7");
+    let (def, _) = definition(&picked, Reply::Image(jpeg_bytes(20, 10)));
+    let bg = start(
+        &def,
+        &s.ctx,
+        "call-1",
+        json!({"action": "create", "prompt": "a wide sky", "aspect_ratio": "16:9"}),
+    )
+    .expect("preflight");
+    assert!(bg.placeholder.contains("img-1.jpg"));
+    let result = run(&def, &s.ctx, "call-1", &bg.canonical, None).expect("ok");
+    assert_eq!(result.details["width"], json!(20));
+    assert_eq!(result.details["height"], json!(10));
+    assert!(text_of(&result).contains("(20\u{d7}10, opencode-go/grok-4.7)"));
+}
+
+#[test]
+fn a_shape_far_from_the_asked_ratio_is_said_in_the_result() {
+    let s = session();
+    let (def, _) = definition(&picker(), Reply::Image(png_bytes(16, 16)));
+    let bg = start(
+        &def,
+        &s.ctx,
+        "call-1",
+        json!({"action": "create", "prompt": "a tile", "aspect_ratio": "9:16"}),
+    )
+    .expect("preflight");
+    let result = run(&def, &s.ctx, "call-1", &bg.canonical, None).expect("ok");
+    assert!(
+        text_of(&result).ends_with(" Asked for 9:16; the model chose another shape."),
+        "{}",
+        text_of(&result)
+    );
+}
+
+#[test]
+fn ids_go_up_within_a_batch_and_a_resumed_session_never_overwrites() {
+    let s = session();
+    // A resumed session: img-4 is on disk already.
+    write_png(&images_dir(&s), "img-4.png", 4, 4);
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let first = start(&def, &s.ctx, "call-a", create("one")).expect("first");
+    let second = start(&def, &s.ctx, "call-b", create("two")).expect("second");
+    assert!(
+        first.placeholder.starts_with("img-5 started."),
+        "{}",
+        first.placeholder
+    );
+    assert!(
+        second.placeholder.starts_with("img-6 started."),
+        "{}",
+        second.placeholder
+    );
+}
+
+#[test]
+fn an_error_for_every_class_says_what_to_do_and_is_not_retried() {
+    let cases: Vec<(Reply, &str)> = vec![
+        (
+            Reply::Error("429 rate limit exceeded".into()),
+            "img-1 failed: quota or rate limit reached. Do not try again now; tell the user. Provider message: \"429 rate limit exceeded\". Not retried.",
+        ),
+        (
+            Reply::Error("401 token expired".into()),
+            "img-1 failed: the login for opencode-go was refused. Ask the user to run /login. Provider message: \"401 token expired\". Not retried.",
+        ),
+        (
+            Reply::Error("403 content policy violation".into()),
+            "img-1 failed: the provider refused this prompt. Do not send the same prompt again. Provider message: \"403 content policy violation\". Not retried.",
+        ),
+        (
+            Reply::Error("400 bad size".into()),
+            "img-1 failed: the provider rejected the request: 400 bad size Not retried.",
+        ),
+        (
+            Reply::Error("connection reset by peer".into()),
+            "img-1 failed: the connection to the provider failed. The provider may still have counted it. Provider message: \"connection reset by peer\". Not retried.",
+        ),
+        (
+            Reply::Aborted,
+            "img-1 failed: cancelled. The provider may still have counted it. Not retried.",
+        ),
+        (
+            Reply::StreamError("no route".into()),
+            "img-1 failed: the provider returned an error. Provider message: \"no route\". Not retried.",
+        ),
+        (
+            Reply::Text("I cannot draw that.".into()),
+            "img-1 failed: the model answered without an image. It said: \"I cannot draw that.\". This may have used quota. Not retried.",
+        ),
+    ];
+    for (reply, expected) in cases {
+        let s = session();
+        let (def, calls) = definition(&picker(), reply);
+        let bg = start(&def, &s.ctx, "call-1", create("a fox")).expect("preflight");
+        let error = error_text(run(&def, &s.ctx, "call-1", &bg.canonical, None));
+        assert_eq!(error, expected);
+        assert_eq!(calls.count(), 1);
+        assert_eq!(
+            running_images(s.ctx.session_file.as_deref()),
+            0,
+            "the slot is freed"
+        );
+    }
+}
+
+#[test]
+fn an_answer_with_no_image_and_no_text_still_says_it_may_have_used_quota() {
+    let s = session();
+    let (def, _) = definition(&picker(), Reply::Text("   ".into()));
+    let bg = start(&def, &s.ctx, "call-1", create("a fox")).expect("preflight");
+    assert_eq!(
+        error_text(run(&def, &s.ctx, "call-1", &bg.canonical, None)),
+        "img-1 failed: the model answered without an image. This may have used quota. Not retried."
+    );
+}
+
+#[test]
+fn an_abort_of_the_run_cancels_it_and_frees_the_slot() {
+    let s = session();
+    let (def, calls) = definition(&picker(), Reply::Hang);
+    let bg = start(&def, &s.ctx, "call-1", create("a fox")).expect("preflight");
+    let signal = AbortSignal::new();
+    let canceller = signal.clone();
+    drop(hoocode_runtime::spawn_thread(
+        "image-test-cancel",
+        move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            canceller.abort();
+        },
+    ));
+    let error = error_text(run(&def, &s.ctx, "call-1", &bg.canonical, Some(signal)));
+    assert_eq!(
+        error,
+        "img-1 failed: cancelled. The provider may still have counted it. Not retried."
+    );
+    assert_eq!(calls.count(), 1);
+    assert_eq!(running_images(s.ctx.session_file.as_deref()), 0);
+}
+
+#[test]
+fn a_run_aborted_before_it_starts_is_cancelled_too() {
+    let s = session();
+    let (def, _) = definition(&picker(), Reply::Hang);
+    let bg = start(&def, &s.ctx, "call-1", create("a fox")).expect("preflight");
+    let signal = AbortSignal::new();
+    signal.abort();
+    let error = error_text(run(&def, &s.ctx, "call-1", &bg.canonical, Some(signal)));
+    assert!(error.contains("cancelled."), "{error}");
+}
+
+#[test]
+fn a_model_changed_after_approval_fails_and_nothing_is_sent() {
+    let s = session();
+    let picked = picker();
+    let (def, calls) = definition(&picked, Reply::Image(png_bytes(8, 8)));
+    let bg = start(&def, &s.ctx, "call-1", create("a fox")).expect("preflight");
+    picked.set(Ok(model("openai-codex", "gpt-6-luna")));
+    let error = error_text(run(&def, &s.ctx, "call-1", &bg.canonical, None));
+    assert_eq!(
+        error,
+        "img-1 failed: the image model changed after approval (was opencode-go/gpt-6-luna, now openai-codex/gpt-6-luna). Ask the user to approve the call again. Not retried."
+    );
+    assert_eq!(calls.count(), 0);
+    assert_eq!(running_images(s.ctx.session_file.as_deref()), 0);
+}
+
+#[test]
+fn an_edit_sends_the_source_and_never_changes_it() {
+    let s = session();
+    let source = write_png(&images_dir(&s), "img-1.png", 18, 32);
+    let before = std::fs::read(&source).unwrap();
+    let picked = Picker::new("opencode-go", "grok-4.7");
+    let (def, calls) = definition(&picked, Reply::Image(png_bytes(18, 32)));
+    let bg = start(
+        &def,
+        &s.ctx,
+        "call-1",
+        json!({"action": "edit", "prompt": "make the sky blue, keep the fox", "source_image": "img-1", "aspect_ratio": "9:16"}),
+    )
+    .expect("preflight");
+    assert!(
+        bg.placeholder.contains("img-2.jpg"),
+        "the reserved name: {}",
+        bg.placeholder
+    );
+
+    let result = run(&def, &s.ctx, "call-1", &bg.canonical, None).expect("ok");
+    assert_eq!(result.details["action"], json!("edit"));
+    assert!(
+        images_dir(&s).join("img-2.png").is_file(),
+        "the real type is png"
+    );
+    assert_eq!(
+        std::fs::read(&source).unwrap(),
+        before,
+        "the source is not changed"
+    );
+
+    let call = calls.last();
+    let Message::User(user) = call.context.messages.last().expect("a user message") else {
+        panic!("the request has a user message");
+    };
+    let UserContent::Blocks(blocks) = &user.content else {
+        panic!("an edit sends blocks");
+    };
+    let Content::Image(image) = &blocks[0] else {
+        panic!("the image comes first");
+    };
+    assert_eq!(image.media_type, "image/png");
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(&image.data)
+        .unwrap();
+    assert!(decoded.starts_with(b"\x89PNG"), "the source image is sent");
+    let Content::Text(text) = &blocks[1] else {
+        panic!("the text follows");
+    };
+    assert_eq!(
+        text.text,
+        "make the sky blue, keep the fox\n\nAspect ratio: 9:16 (tall)."
+    );
+}
+
+#[test]
+fn the_request_follows_the_model_flags_and_has_a_fresh_session() {
+    let s = session();
+    let (def, calls) = definition(&picker(), Reply::Image(png_bytes(18, 32)));
+    let bg = start(
+        &def,
+        &s.ctx,
+        "call-1",
+        json!({"action": "create", "prompt": "a fox", "aspect_ratio": "9:16"}),
+    )
+    .expect("preflight");
+    run(&def, &s.ctx, "call-1", &bg.canonical, None).expect("ok");
+
+    let call = calls.last();
+    assert_eq!(call.options.max_retries, Some(0));
+    assert_eq!(call.options.transport, Some(Transport::Sse));
+    assert_eq!(call.options.timeout_ms, Some(240_000));
+    assert!(call.options.signal.is_some());
+    let session_id = call.options.session_id.clone().expect("a session id");
+    assert!(session_id.starts_with("image-"), "{session_id}");
+
+    // gpt-6-luna follows sizes and forces the tool.
+    let body =
+        json!({"parallel_tool_calls": true, "tools": [], "tool_choice": "none", "input": []});
+    let hook = call.options.on_payload.as_ref();
+    let shaped = hoocode_runtime::block_on_entry(OnPayload::apply(hook, body, &call.model));
+    assert_eq!(
+        shaped["tools"],
+        json!([{"type": "image_generation", "size": "1024x1824"}])
+    );
+    assert_eq!(shaped["tool_choice"], json!({"type": "image_generation"}));
+    assert!(shaped.get("parallel_tool_calls").is_none());
+    assert_eq!(shaped["input"], json!([]));
+
+    let system = call.context.system_prompt.clone();
+    assert!(system.contains("image_generation tool exactly once"));
+    let Message::User(user) = call.context.messages.last().unwrap() else {
+        panic!("a user message");
+    };
+    assert_eq!(
+        user.content,
+        UserContent::Text("a fox\n\nAspect ratio: 9:16 (tall).".into())
+    );
+}
+
+#[test]
+fn a_model_without_sizes_gets_no_size_and_auto_choice() {
+    let s = session();
+    let picked = Picker::new("opencode-go", "gpt-5.6-luna");
+    let (def, calls) = definition(&picked, Reply::Image(png_bytes(18, 32)));
+    let bg = start(
+        &def,
+        &s.ctx,
+        "call-1",
+        json!({"action": "create", "prompt": "a fox", "aspect_ratio": "9:16"}),
+    )
+    .expect("preflight");
+    run(&def, &s.ctx, "call-1", &bg.canonical, None).expect("ok");
+    let call = calls.last();
+    let body = json!({"tools": [], "parallel_tool_calls": true});
+    let shaped = hoocode_runtime::block_on_entry(OnPayload::apply(
+        call.options.on_payload.as_ref(),
+        body,
+        &call.model,
+    ));
+    assert_eq!(shaped["tools"], json!([{"type": "image_generation"}]));
+    assert_eq!(shaped["tool_choice"], json!("auto"));
+}
+
+#[test]
+fn a_panic_in_the_run_is_a_failure_and_frees_the_slot() {
+    let s = session();
+    let (def, _) = definition(&picker(), Reply::Panic);
+    let bg = start(&def, &s.ctx, "call-1", create("a fox")).expect("preflight");
+    assert_eq!(
+        error_text(run(&def, &s.ctx, "call-1", &bg.canonical, None)),
+        "img-1 failed: the run stopped unexpectedly. Not retried."
+    );
+    assert_eq!(running_images(s.ctx.session_file.as_deref()), 0);
+}
+
+#[test]
+fn the_cap_holds_two_and_frees_one_when_a_run_ends() {
+    let s = session();
+    let (ok, _) = definition(&picker(), Reply::Image(png_bytes(18, 32)));
+    let first = start(&ok, &s.ctx, "call-a", create("one")).expect("first");
+    let second = start(&ok, &s.ctx, "call-b", create("two")).expect("second");
+    assert_eq!(running_images(s.ctx.session_file.as_deref()), 2);
+    assert!(preflight(&ok, &s.ctx, create("three")).is_err());
+
+    run(&ok, &s.ctx, "call-a", &first.canonical, None).expect("first succeeds");
+    assert_eq!(running_images(s.ctx.session_file.as_deref()), 1);
+    let third = start(&ok, &s.ctx, "call-c", create("three")).expect("a slot is free");
+    assert!(third.placeholder.starts_with("img-3 started."));
+
+    let (failing, _) = definition(&picker(), Reply::Error("500 boom".into()));
+    run(&failing, &s.ctx, "call-b", &second.canonical, None).expect_err("the second fails");
+    assert_eq!(
+        running_images(s.ctx.session_file.as_deref()),
+        1,
+        "a failure frees its slot"
+    );
+}
+
+#[test]
+fn an_edit_of_a_model_that_cannot_edit_is_refused_at_preflight() {
+    let s = session();
+    write_png(&images_dir(&s), "img-1.png", 8, 8);
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let refused = preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "edit", "prompt": "x", "source_image": "img-1"}),
+    );
+    assert!(refused
+        .unwrap_err()
+        .contains("is not verified for editing."));
+}
+
+#[test]
+fn a_call_without_checked_arguments_fails_without_a_slot() {
+    let s = session();
+    let (def, calls) = definition(&picker(), Reply::Image(png_bytes(8, 8)));
+    let error = error_text(run(&def, &s.ctx, "call-1", &json!({"prompt": "x"}), None));
+    assert!(error.starts_with("Image failed:"), "{error}");
+    assert_eq!(calls.count(), 0);
+}

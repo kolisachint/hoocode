@@ -1,0 +1,434 @@
+//! Preflight: every message, the problems that come together, and the canonical arguments.
+
+use hoocode_code_tool_image::{create_image_tool_definition, MAX_RUNNING};
+use serde_json::{json, Value};
+
+use crate::common::*;
+
+const GOOD: &str = "opencode-go/gpt-6-luna";
+
+fn picker() -> Picker {
+    Picker::new("opencode-go", "gpt-6-luna")
+}
+
+fn error_of(result: Result<Value, String>) -> String {
+    match result {
+        Ok(args) => panic!("expected a refusal, got {args}"),
+        Err(message) => message,
+    }
+}
+
+#[test]
+fn a_bad_action_says_what_to_send() {
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let s = session();
+    let message = error_of(preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "make", "prompt": "a fox"}),
+    ));
+    assert_eq!(message, "action must be \"create\" or \"edit\".");
+}
+
+#[test]
+fn a_missing_action_is_the_same_message() {
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let s = session();
+    let message = error_of(preflight(&def, &s.ctx, json!({"prompt": "a fox"})));
+    assert_eq!(message, "action must be \"create\" or \"edit\".");
+}
+
+#[test]
+fn action_ignores_case_and_spaces_and_the_result_is_canonical() {
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let s = session();
+    let canonical = preflight(
+        &def,
+        &s.ctx,
+        json!({"action": " Create ", "prompt": " a fox "}),
+    )
+    .expect("ok");
+    assert_eq!(canonical["action"], json!("create"));
+    assert_eq!(canonical["prompt"], json!("a fox"));
+    assert_eq!(canonical["model"], json!(GOOD));
+    assert!(canonical.get("source_image").is_none());
+    assert!(canonical.get("aspect_ratio").is_none());
+}
+
+#[test]
+fn an_empty_prompt_is_refused() {
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let s = session();
+    let message = error_of(preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "create", "prompt": "   "}),
+    ));
+    assert_eq!(message, "prompt is empty. Describe the image.");
+}
+
+#[test]
+fn a_prompt_over_8000_characters_is_refused_and_says_so() {
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let s = session();
+    let long = "a".repeat(8001);
+    let message = error_of(preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "create", "prompt": long}),
+    ));
+    assert_eq!(
+        message,
+        "prompt is 8001 characters. The limit is 8000. Shorten it and send again."
+    );
+    let fits = "a".repeat(8000);
+    assert!(preflight(&def, &s.ctx, json!({"action": "create", "prompt": fits})).is_ok());
+}
+
+#[test]
+fn edit_without_a_source_gives_an_example_and_the_newest_ids() {
+    let (def, _) = definition(
+        &Picker::new("opencode-go", "grok-4.7"),
+        Reply::Text(String::new()),
+    );
+    let s = session();
+    let dir = images_dir(&s);
+    for n in 1..=6 {
+        write_png(&dir, &format!("img-{n}.png"), 4, 4);
+    }
+    let message = error_of(preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "edit", "prompt": "more blue"}),
+    ));
+    assert_eq!(
+        message,
+        "edit needs source_image. Example: source_image: \"img-1\". Images in this session: img-6, img-5, img-4, img-3, img-2."
+    );
+}
+
+#[test]
+fn edit_without_images_has_no_list() {
+    let (def, _) = definition(
+        &Picker::new("opencode-go", "grok-4.7"),
+        Reply::Text(String::new()),
+    );
+    let s = session();
+    let message = error_of(preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "edit", "prompt": "x", "source_image": ""}),
+    ));
+    assert_eq!(
+        message,
+        "edit needs source_image. Example: source_image: \"img-1\"."
+    );
+}
+
+#[test]
+fn create_with_a_source_is_refused_but_an_empty_or_null_one_is_absent() {
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let s = session();
+    let message = error_of(preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "create", "prompt": "a fox", "source_image": "img-1"}),
+    ));
+    assert_eq!(
+        message,
+        "create does not take source_image. To change an image, use action: \"edit\"."
+    );
+    for absent in [json!(""), Value::Null] {
+        let canonical = preflight(
+            &def,
+            &s.ctx,
+            json!({"action": "create", "prompt": "a fox", "source_image": absent, "aspect_ratio": ""}),
+        )
+        .expect("an empty source on create is absent");
+        assert!(canonical.get("source_image").is_none());
+        assert!(canonical.get("aspect_ratio").is_none());
+    }
+}
+
+#[test]
+fn a_bad_ratio_names_the_five_and_the_three_spellings_are_accepted() {
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let s = session();
+    let message = error_of(preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "create", "prompt": "a fox", "aspect_ratio": "vertical"}),
+    ));
+    assert_eq!(
+        message,
+        "aspect_ratio \"vertical\" is not valid. Use 1:1, 3:2, 2:3, 16:9 or 9:16."
+    );
+    for spelling in ["16x9", "16/9", "16 : 9"] {
+        let canonical = preflight(
+            &def,
+            &s.ctx,
+            json!({"action": "create", "prompt": "a fox", "aspect_ratio": spelling}),
+        )
+        .expect("accepted");
+        assert_eq!(canonical["aspect_ratio"], json!("16:9"), "{spelling}");
+    }
+    assert!(preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "create", "prompt": "x", "aspect_ratio": "16-9"})
+    )
+    .is_err());
+}
+
+#[test]
+fn unknown_parameters_are_refused_with_their_fix() {
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let s = session();
+    let cases = [
+        ("size", "Use aspect_ratio."),
+        ("width", "Use aspect_ratio."),
+        ("path", "Use source_image."),
+        ("images", "Use source_image."),
+        (
+            "output",
+            "The file name is chosen for you; copy the file afterwards.",
+        ),
+        (
+            "filename",
+            "The file name is chosen for you; copy the file afterwards.",
+        ),
+        ("n", "One image per call."),
+        ("count", "One image per call."),
+        ("model", "The user picks the model."),
+        ("quality", "Put it in the prompt."),
+        ("style", "Put it in the prompt."),
+    ];
+    for (key, fix) in cases {
+        let mut args = json!({"action": "create", "prompt": "a fox"});
+        args[key] = json!("x");
+        let message = error_of(preflight(&def, &s.ctx, args));
+        assert_eq!(message, format!("Unknown parameter \"{key}\". {fix}"));
+    }
+    let message = error_of(preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "create", "prompt": "a fox", "colour": "red"}),
+    ));
+    assert_eq!(
+        message,
+        "Unknown parameter \"colour\". Valid parameters: action, prompt, source_image, aspect_ratio."
+    );
+}
+
+#[test]
+fn an_id_resolves_to_the_absolute_file_in_the_session_folder() {
+    let (def, _) = definition(
+        &Picker::new("opencode-go", "grok-4.7"),
+        Reply::Text(String::new()),
+    );
+    let s = session();
+    let dir = images_dir(&s);
+    let path = write_png(&dir, "img-2.png", 8, 8);
+    let canonical = preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "edit", "prompt": "blue", "source_image": "img-2"}),
+    )
+    .expect("ok");
+    assert_eq!(canonical["source_image"], json!(path.to_string_lossy()));
+    assert!(std::path::Path::new(canonical["source_image"].as_str().unwrap()).is_absolute());
+}
+
+#[test]
+fn a_path_resolves_relative_to_the_cwd_and_must_be_an_image() {
+    let (def, _) = definition(
+        &Picker::new("opencode-go", "grok-4.7"),
+        Reply::Text(String::new()),
+    );
+    let s = session();
+    write_png(s.root.path(), "photo.png", 8, 8);
+    let canonical = preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "edit", "prompt": "blue", "source_image": "photo.png"}),
+    )
+    .expect("ok");
+    assert!(canonical["source_image"]
+        .as_str()
+        .unwrap()
+        .ends_with("photo.png"));
+
+    std::fs::write(
+        s.root.path().join("notes.png"),
+        b"plain text, not a picture",
+    )
+    .unwrap();
+    let message = error_of(preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "edit", "prompt": "x", "source_image": "notes.png"}),
+    ));
+    assert!(
+        message.contains("is not a PNG, JPEG, GIF or WebP image."),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_missing_source_or_folder_says_so() {
+    let (def, _) = definition(
+        &Picker::new("opencode-go", "grok-4.7"),
+        Reply::Text(String::new()),
+    );
+    let s = session();
+    let missing = error_of(preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "edit", "prompt": "x", "source_image": "gone.png"}),
+    ));
+    assert!(
+        missing.starts_with("source_image \"gone.png\" does not exist."),
+        "{missing}"
+    );
+    let folder = error_of(preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "edit", "prompt": "x", "source_image": "."}),
+    ));
+    assert!(folder.contains("is not a file"), "{folder}");
+}
+
+#[test]
+fn a_source_over_20_mb_is_refused_before_it_is_read() {
+    let (def, _) = definition(
+        &Picker::new("opencode-go", "grok-4.7"),
+        Reply::Text(String::new()),
+    );
+    let s = session();
+    let big = s.root.path().join("big.png");
+    let file = std::fs::File::create(&big).unwrap();
+    file.set_len(21 * 1024 * 1024).unwrap();
+    let message = error_of(preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "edit", "prompt": "x", "source_image": "big.png"}),
+    ));
+    assert_eq!(
+        message,
+        "source_image \"big.png\" is 21.0 MB. The limit is 20 MB."
+    );
+}
+
+#[test]
+fn an_unverified_model_is_refused_and_so_is_one_that_cannot_edit() {
+    let s = session();
+    let unverified = Picker::new("opencode-go", "not-a-model");
+    let (def, _) = definition(&unverified, Reply::Text(String::new()));
+    let message = error_of(preflight(&def, &s.ctx, create("a fox")));
+    assert_eq!(
+        message,
+        "opencode-go/not-a-model is not verified for images. Ask the user to tag another image model in /scoped-models."
+    );
+
+    // gpt-6-luna on opencode-go makes images but does not edit them.
+    write_png(&images_dir(&s), "img-1.png", 8, 8);
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let message = error_of(preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "edit", "prompt": "x", "source_image": "img-1"}),
+    ));
+    assert_eq!(
+        message,
+        "opencode-go/gpt-6-luna is not verified for editing. Ask the user to tag another image model in /scoped-models."
+    );
+}
+
+#[test]
+fn the_model_resolvers_own_text_is_passed_on() {
+    let picked = Picker::new("opencode-go", "gpt-6-luna");
+    picked.set(Err(
+        "No image model is tagged. Tag one in /scoped-models.".into()
+    ));
+    let (def, _) = definition(&picked, Reply::Text(String::new()));
+    let s = session();
+    let message = error_of(preflight(&def, &s.ctx, create("a fox")));
+    assert_eq!(
+        message,
+        "No image model is tagged. Tag one in /scoped-models."
+    );
+}
+
+#[test]
+fn every_problem_comes_back_together_each_with_its_fix() {
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let s = session();
+    let message = error_of(preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "paint", "prompt": "", "size": "big"}),
+    ));
+    let lines: Vec<&str> = message.lines().collect();
+    assert_eq!(lines.len(), 3, "{message}");
+    assert_eq!(lines[0], "Unknown parameter \"size\". Use aspect_ratio.");
+    assert_eq!(lines[1], "action must be \"create\" or \"edit\".");
+    assert_eq!(lines[2], "prompt is empty. Describe the image.");
+}
+
+#[test]
+fn the_third_image_of_a_session_is_refused_until_one_finishes() {
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let s = session();
+    let first = start(&def, &s.ctx, "call-a", create("one")).expect("first");
+    let second = start(&def, &s.ctx, "call-b", create("two")).expect("second");
+    assert!(first.placeholder.starts_with("img-1 started."));
+    assert!(second.placeholder.starts_with("img-2 started."));
+    let message = error_of(preflight(&def, &s.ctx, create("three")));
+    assert_eq!(
+        message,
+        format!("{MAX_RUNNING} images are already being made. Wait for a result message, then try again.")
+    );
+    // Another session's folder has its own cap.
+    let other = session();
+    assert!(preflight(&def, &other.ctx, create("elsewhere")).is_ok());
+}
+
+#[test]
+fn the_schema_leaves_bad_values_to_preflight() {
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let schema = def.parameters.to_string();
+    assert!(
+        !schema.contains("\"enum\""),
+        "no enum: a bad value must reach preflight"
+    );
+    assert!(
+        !schema.contains("additionalProperties"),
+        "unknown keys must reach preflight"
+    );
+    assert_eq!(def.parameters["required"], json!(["action", "prompt"]));
+    assert!(def.background);
+    assert!(def.background_placeholder.is_some());
+    assert!(def.preflight.is_some());
+    assert_eq!(def.name, "Image");
+}
+
+#[test]
+fn a_call_with_missing_fields_reaches_preflight_as_text() {
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let s = session();
+    let prepared = (def.prepare_arguments.as_ref().unwrap())(json!({"action": null}));
+    assert_eq!(prepared, json!({"action": "", "prompt": ""}));
+    let message = error_of(preflight(&def, &s.ctx, json!({})));
+    assert!(message.contains("action must be"), "{message}");
+    assert!(message.contains("prompt is empty"), "{message}");
+}
+
+#[test]
+fn the_definition_builds_with_no_rows() {
+    let def = create_image_tool_definition(options(
+        &picker(),
+        fake_stream(Reply::Text(String::new())).0,
+        None,
+    ));
+    assert_eq!(def.label, "Image");
+}

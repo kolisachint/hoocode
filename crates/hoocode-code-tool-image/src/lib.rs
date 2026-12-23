@@ -1,11 +1,24 @@
 //! The `Image` tool (see the crate README and `docs/design/agent.md`).
+//!
+//! A call goes: schema validation (`prepare_arguments` first, so friendly errors win), then
+//! [`preflight`](preflight::preflight) (every check, canonical arguments), then the permission
+//! gate, then the placeholder (the id and the file path), then the background run.
 
 use std::sync::Arc;
 
+use hoocode_agent_types::AgentToolCall;
 use hoocode_ai_stream::AssistantMessageEventStream;
 use hoocode_ai_types::{Context, Model, SimpleStreamOptions};
 use hoocode_code_task_store::TaskStore;
-use hoocode_code_tool_api::{ToolDefinition, ToolError};
+use hoocode_code_tool_api::{ToolContext, ToolDefinition, ToolError, ToolOrigin};
+
+mod errors;
+mod files;
+mod header;
+mod manager;
+mod preflight;
+mod request;
+mod schema;
 
 /// The model-facing name.
 pub const IMAGE_TOOL: &str = "Image";
@@ -34,7 +47,47 @@ pub struct ImageToolOptions {
     pub rows: Option<&'static TaskStore>,
 }
 
+/// How many images of this session are reserved or running (the cap counts these).
+pub fn running_images(session_file: Option<&std::path::Path>) -> usize {
+    manager::running_in(&files::images_dir(session_file))
+}
+
 /// The `Image` tool definition.
-pub fn create_image_tool_definition(_options: ImageToolOptions) -> ToolDefinition {
-    todo!("wave 1")
+pub fn create_image_tool_definition(options: ImageToolOptions) -> ToolDefinition {
+    if let Some(store) = options.rows {
+        store.set_row_actions(manager::ROW_PREFIX, Some(Arc::new(manager::ImageRows)));
+    }
+    let preflight_options = options.clone();
+    let placeholder_options = options.clone();
+    let execute_options = options;
+    let prepare: hoocode_agent_types::PrepareArgumentsFn = Arc::new(schema::prepare_arguments);
+    ToolDefinition {
+        origin: ToolOrigin::BuiltIn,
+        render: None,
+        name: IMAGE_TOOL.into(),
+        label: "Image".into(),
+        description: schema::DESCRIPTION.into(),
+        prompt_snippet: Some(schema::PROMPT_SNIPPET.into()),
+        prompt_guidelines: vec![schema::PROMPT_GUIDELINE.into()],
+        parameters: schema::parameters_schema(),
+        prepare_arguments: Some(prepare),
+        execution_mode: None,
+        background: true,
+        background_when: None,
+        background_placeholder: Some(Arc::new(
+            move |call: &AgentToolCall, ctx: Option<&ToolContext>| {
+                manager::placeholder(call, ctx, &placeholder_options)
+            },
+        )),
+        ordered_start: false,
+        abort_grace: None,
+        preflight: Some(Arc::new(move |args, ctx: Option<&ToolContext>| {
+            preflight::preflight(args, ctx, &preflight_options)
+        })),
+        execute: Arc::new(
+            move |call_id: String, args, signal, _on_update, ctx: Option<&ToolContext>| {
+                manager::execute(call_id, args, signal, ctx.cloned(), execute_options.clone())
+            },
+        ),
+    }
 }
