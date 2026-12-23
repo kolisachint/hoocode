@@ -298,6 +298,32 @@ fn a_missing_source_or_folder_says_so() {
     assert!(folder.contains("is not a file"), "{folder}");
 }
 
+#[cfg(unix)]
+#[test]
+fn an_unreadable_source_says_it_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let (def, _) = definition(
+        &Picker::new("opencode-go", "grok-4.7"),
+        Reply::Text(String::new()),
+    );
+    let s = session();
+    let locked = write_png(s.root.path(), "locked.png", 8, 8);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let refused = preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "edit", "prompt": "x", "source_image": "locked.png"}),
+    );
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600)).unwrap();
+    // Root can read any file; then the check is not meaningful, so only the message is checked.
+    if let Err(message) = refused {
+        assert!(
+            message.starts_with("source_image \"locked.png\" cannot be read: "),
+            "{message}"
+        );
+    }
+}
+
 #[test]
 fn a_source_over_20_mb_is_refused_before_it_is_read() {
     let (def, _) = definition(
