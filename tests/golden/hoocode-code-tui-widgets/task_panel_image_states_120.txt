@@ -1,0 +1,29 @@
+   ● image  a fox in the snow, painted in soft ink and gold leaf  done · gpt-6-luna
+   ⊗ image  a lighthouse at dusk  quota or rate limit · gpt-6-luna
+   ⊗ image  a city map in gold leaf  cancelled · gpt-6-luna
+--- styles ---
+r0 c0-2 fg=#e5e5e7 bg=#303043
+r0 c3 fg=#a7a7a7 bg=#303043
+r0 c4 fg=#e5e5e7 bg=#303043
+r0 c5-9 fg=#a7a7a7 bg=#303043
+r0 c10-11 fg=#e5e5e7 bg=#303043
+r0 c12-63 fg=#a7a7a7 bg=#303043
+r0 c64-65 fg=#e5e5e7 bg=#303043
+r0 c66-82 fg=#a7a7a7 bg=#303043
+r0 c83-119 fg=#e5e5e7 bg=#303043
+r1 c0-2 fg=#e5e5e7 bg=#303043
+r1 c3 fg=#dc9494 bg=#303043
+r1 c4 fg=#e5e5e7 bg=#303043
+r1 c5-9 fg=#a7a7a7 bg=#303043
+r1 c10-33 fg=#e5e5e7 bg=#303043
+r1 c34-65 fg=#dc9494 bg=#303043
+r1 c66-119 fg=#e5e5e7 bg=#303043
+r2 c0-2 fg=#e5e5e7 bg=#303043
+r2 c3 fg=#a7a7a7 bg=#303043
+r2 c4 fg=#e5e5e7 bg=#303043
+r2 c5-9 fg=#a7a7a7 bg=#303043
+r2 c10-11 fg=#e5e5e7 bg=#303043
+r2 c12-34 fg=#a7a7a7 bg=#303043
+r2 c35-36 fg=#e5e5e7 bg=#303043
+r2 c37-58 fg=#a7a7a7 bg=#303043
+r2 c59-119 fg=#e5e5e7 bg=#303043

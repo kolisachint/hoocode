@@ -96,6 +96,7 @@ Status (2026-12-03): Built: the done bar, the CI jobs and guards, the release pi
 - Integration tests live in `crates/<crate>/tests/it/<name>.rs`, registered as `mod <name>;` in `tests/it/main.rs`. Each crate has one `it` test binary. Helpers go in `tests/it/{common,support}/`. The `test-layout` CI job fails on any other `crates/*/tests/*.rs`.
 - Doctests: 75 of 76 crates set `doctest = false`. CI runs no doctest step (see EN-6).
 - Subagent evals: `python3 scripts/eval/subagent_evals.py --include-slow` (real binary, mock LLM). Run them before a subagent change ships.
+- Image model checks (by hand, the release check, never in CI): `python3 scripts/live/check_image_models.py` is a dry run that sends nothing. `--spend` really sends one image request per row and uses quota on the account in `~/.hoocode/auth.json`; `--only PROVIDER/ID` checks one row; `--edit` checks editing (rows with `edit: true`). Add a row to `crates/hoocode-ai-models/data/image-models.json`, or set a `true` flag, only after the check passes for it. Models use the stored tokens as they are; open hoocode once to refresh an expired Codex token, then run it again.
 
 **Tests and goldens**
 

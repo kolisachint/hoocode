@@ -39,10 +39,58 @@ Numbers a contributor needs:
 | `Agent`, `AgentOutput` | `hoocode-code-subagents` | on | `Agent` starts a subagent. `AgentOutput` reads its result. |
 | `ShellOutput`, `ShellKill` | `hoocode-code-tool-bash` `job_tools.rs` | on when `enableBackgroundShell` (default true) and interactive | Background shell jobs. |
 | `TodoWrite` | `hoocode-code-tools-optin` `todo.rs` | on (`enableTodoWrite`, default true) | Main session only. |
+| `Image` | `hoocode-code-tool-image` | off (`enableImage`) | Build mode only. Background. Not in print, json or subagent runs. See Image tool. |
 | `SearchPlugins`, `ListPlugins`, `InstallPlugin`, `UninstallPlugin`, `ProposePlugin` | `hoocode-code-tools-optin` `plugins.rs` | off (`enablePluginTools`) | Main session only. Takes effect at the next session. |
 | Plugin and MCP tools | `hoocode-code-wasm` (WASM, name as the plugin declares it); `hoocode-code-mcp` and `hoocode-agent-mcp` (MCP, `mcp__<server>__<tool>`) | per plugin or server | See plugins.md Naming and identity and MCP client. |
 
 - Default active list (`DEFAULT_ACTIVE_TOOL_NAMES`, `hoocode-code-agent-session/src/session.rs`): `Read`, `Shell`, `Edit`, `Write`, `CodeSearch`, `AskUserQuestion`, `CronCreate`, `CronList`, `CronDelete`, `DocSearch`.
+### Image tool
+
+`Image` creates a picture, or edits one, with the model tagged `image` in `scopedModels`. Its
+parts: `hoocode-code-tool-image` (schema, preflight, manager, files, request, errors), the gate in
+`hoocode-code-permissions` (`GATED_TOOLS`, `describe_image`, the session-only Always), the setting
+`enableImage` and the tag in `hoocode-code-settings`, `pick_image_model` in `hoocode-code-models`,
+the `i` tag in the scoped models picker and the Image row in `/settings`, and the rows in the
+task panel's Agents tab (`TaskSource::Image`, `RowAction::Abort`).
+
+Flow of one call:
+
+1. Schema validation. `prepare_arguments` runs first, so a wrong `action` or `aspect_ratio` gets
+   the friendly text from preflight, not a validator message.
+2. Preflight (`ToolDefinition::preflight`, `PreflightFn` in `hoocode-agent-types`). It runs after
+   validation and before the gate. It checks every parameter and collects all problems, each with
+   its fix; `Err` refuses the call and nobody is asked. It resolves the model now and returns the
+   canonical arguments: `action`, `prompt`, `model` (`provider/id`), `source_image` (absolute, edit
+   only) and `aspect_ratio` when given. The gate shows these, the placeholder sees them and execute
+   runs them, so what the user approves is what runs. `preflight` is a generic hook: any tool may
+   check and complete its call this way.
+3. Gate. One rule: Image always asks, even with `skip_permissions`, unless the mode's `auto_allow`
+   names it. Always lasts for this session and this mode, in memory, and is never written to
+   `hoo-config.json`. Plan mode and modes that deny Write or Edit block it before any allow.
+4. Placeholder. Reserves the id (`img-N`, never reused in the session) and the row, and says where
+   the file will be saved.
+5. Background execute. The run blocks until the file is saved or has failed. At most `MAX_RUNNING`
+   (2) run at once; a third call is refused, not queued. One request, no retry, no fallback model.
+   The model is read fresh and must still be the one the gate showed, or the run fails and asks for a
+   new approval.
+6. File and message. The file is `<session file without extension>/images/img-N.<ext>` (a per-process
+   temp folder without a session file). Its real type sets the extension. The result text gives the id,
+   the path, the real size and the model. The loop pushes it as a background result, like a finished
+   `Agent` or shell job. The model gets the path, never the pixels; it uses `Read` to look.
+
+Why there is no `ImageOutput` tool: the file is the output, and `Read` already shows an image. A second
+tool would add a call and a place to show the pixels twice.
+
+Why no retry and no fallback: a retry or a second model is a second charge the user did not ask for,
+and a different model makes a different picture from the one they chose. A failure says why (quota,
+login, policy, rejected, no image, timeout, dropped, cancelled, provider error) and ends with `Not retried.`.
+
+Verified models: `crates/hoocode-ai-models/data/image-models.json`. A row, or a `true` flag, is added
+only after `scripts/live/check_image_models.py --spend` passes for it (see `docs/design/README.md`).
+`edit` says the model takes a source image. `sizes` says it takes the aspect ratio as a size. The
+task panel row shows `image`, the prompt, the model's short name, the run clock while it runs, and
+then `done`, the failure reason, or `cancelled`. `x` twice stops a running one.
+
 - Tool lookup has no alias table. The old TS names (`Task`, `TaskOutput`, `SearchCodebase`, `SearchHooCode`, `bash`) appear only in `tool_row_sort_key` (`settings_selector.rs`), which sets row order in the Tools pane.
 - Plugin tool permissions (`hoocode-code-tools` `permissions.rs`): `SearchPlugins` and `ListPlugins` are read-only. `InstallPlugin` is granted with no prompt and refuses an untrusted marketplace. `UninstallPlugin` and `ProposePlugin` prompt. An unknown tool name is denied, so each new name needs a class.
 
@@ -309,6 +357,13 @@ rpc (`--mode rpc`):
 | 2026-12-17 | `thread/resume` replays the last plan of each of the last 20 turns that set one, oldest first, not only the running turn's, so a client (hoomate) can keep plan history. Plans are rebuilt from the saved session, keyed by the turn ids `thread.turns` gives; an in-memory list per thread was the other option, but its live turn ids do not match the rebuilt `turn-N` ids of finished turns and it is lost on restart. The TUI still shows only the current plan. |
 | 2026-12-17 | Context GC is cache-aware: stubs land in one batch per pressure tier (60%/80%) and are frozen, keyed by call id + content fingerprint, each result paired with the nearest earlier call of its id (providers reuse `call_0`); below 60% nothing already sent changes. Why: 34 of 35 subagent cache misses came from per-call stubbing. |
 | 2026-12-21 | The TUI and the app-server rebuild share one injected-message detector in `hoocode-agent-types` (`is_injected_message`), matched on the loop's message headers. A typed message that starts with an exact header (for example a pasted `A background tool failed unexpectedly: …`) is therefore treated as injected. Known limitation: the real fix is a structural marker on the saved message, not more header matching. |
+| 2026-12-23 | The tool is `Image`, with `action` (`create` or `edit`), `prompt`, `source_image` (a path or an id like `img-1`; required for edit, refused for create) and `aspect_ratio` (`1:1`, `3:2`, `2:3`, `16:9`, `9:16`). Decided with the user. Every call saves a new file; the source is never changed. |
+| 2026-12-23 | One gate for Image. It always asks, even with `skip_permissions`, until the person picks Always, which lasts for this session in this mode only. `auto_allow` can still name it. Decided with the user. |
+| 2026-12-23 | Image runs in the background. The result comes back as a message with the path when it is done. There is no output tool: the file is the output and `Read` shows it. At most 2 run at once. Decided with the user. |
+| 2026-12-23 | The model is the one tagged `image` in `scopedModels` (`"image": "also"` or `"only"`), not a category. One entry at most, and the alias `image` is reserved. Decided with the user. |
+| 2026-12-23 | Only verified image models can be used: the list is `image-models.json`, and a row is added only after the live check passes. Decided with the user. |
+| 2026-12-23 | Image is build mode only, and not in print, json or subagent runs. It is off by default (`enableImage`). It works in the TUI, rpc and app-server. Decided with the user. |
+| 2026-12-23 | No retry and no fallback to another model when an image fails. The failure says why and ends with `Not retried.`. Decided with the user. |
 
 ## Open
 
