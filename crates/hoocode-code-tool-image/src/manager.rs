@@ -282,7 +282,7 @@ pub fn placeholder(
         format_ext(&entry.format)
     ));
     Some(format!(
-        "{} started. It will be saved to {}. You will get a message when it is done; keep working or end your turn.",
+        "{} started. The file does not exist yet, so do not look for it, read it or wait for it. When it is ready, a message comes to you by itself, even after you end your turn. It will be saved to {}. Do other work that is left, or end your turn now.",
         format_id(claim.id),
         path.display()
     ))
@@ -616,7 +616,7 @@ fn write_answer(
 
     let label = format_id(saved);
     let mut text = format!(
-        "{label} done. Saved to {} ({width}\u{d7}{height}, {}). Use Read to look at it.",
+        "{label} done. Saved to {} ({width}\u{d7}{height}, {}). Tell the user the path. Read it only if you must check the picture.",
         path.display(),
         canonical.model
     );
