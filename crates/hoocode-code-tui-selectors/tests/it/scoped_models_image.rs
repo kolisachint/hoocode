@@ -3,7 +3,7 @@
 //! what a save writes. The key is `app.models.image` (`i` by default).
 
 use hoocode_ai_types::Model;
-use hoocode_code_settings::{ImageUse, ScopedModel};
+use hoocode_code_settings::{ImageUse, ModelCategoryName, ScopedModel, SettingsManager};
 use hoocode_code_tui_keybindings::AppKeybindingsManager;
 use hoocode_code_tui_selectors::scoped_models_selector::{
     ScopedModelsEvent, ScopedModelsSelectorComponent,
@@ -213,4 +213,63 @@ fn tagging_a_chat_row_keeps_its_alias_and_saves_it_also() {
             ..saved(GROK, Some(ImageUse::Also))
         }]
     );
+}
+
+#[test]
+fn a_tagged_row_turned_off_for_chat_saves_without_its_category() {
+    let _g = lock();
+    let mut selector = ScopedModelsSelectorComponent::new(
+        models(),
+        Some(vec![saved(LUNA, None), saved(GROK, None)]),
+    );
+    // Row 0 is luna: it gets a category and the image tag, then is turned off for chat.
+    press(&mut selector, &["c", "i", "\r"]);
+    let entries = save(&mut selector);
+    assert_eq!(
+        entries,
+        vec![saved(GROK, None), saved(LUNA, Some(ImageUse::Only))]
+    );
+    assert!(SettingsManager::validate_scoped_models(&entries).is_ok());
+}
+
+#[test]
+fn every_list_the_picker_builds_passes_validation() {
+    let _g = lock();
+    let keys = ["c", "i", "\r", "j", "\t"];
+    // Every key sequence up to four keys long, from two starting lists.
+    let mut sequences: Vec<Vec<&str>> = Vec::new();
+    let mut level: Vec<Vec<&str>> = vec![Vec::new()];
+    for _ in 0..=4 {
+        sequences.extend(level.iter().cloned());
+        level = level
+            .iter()
+            .flat_map(|seq| {
+                keys.iter().map(move |key| {
+                    let mut next = seq.clone();
+                    next.push(*key);
+                    next
+                })
+            })
+            .collect();
+    }
+    let starts = [
+        None,
+        Some(vec![ScopedModel {
+            category: Some(ModelCategoryName::Fast),
+            ..saved(GROK, None)
+        }]),
+    ];
+    let mut saw_only = false;
+    for start in &starts {
+        for seq in &sequences {
+            let mut selector = ScopedModelsSelectorComponent::new(models(), start.clone());
+            press(&mut selector, seq);
+            let entries = save(&mut selector);
+            saw_only |= entries.iter().any(|e| e.image == Some(ImageUse::Only));
+            if let Err(err) = SettingsManager::validate_scoped_models(&entries) {
+                panic!("keys {seq:?} saved {entries:?}, which validation refuses: {err}");
+            }
+        }
+    }
+    assert!(saw_only, "the sequences should reach an `only` entry");
 }

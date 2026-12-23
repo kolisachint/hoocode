@@ -522,8 +522,10 @@ impl ScopedModelsSelectorComponent {
             let off_chat = !entries.iter().any(|e| &e.model == id);
             let tagged = state.extras.get(id).is_some_and(|e| e.image.is_some());
             if off_chat && tagged {
+                // An `only` entry is not part of the tiers, so it never keeps a category.
                 entries.push(ScopedModel {
                     image: Some(ImageUse::Only),
+                    category: None,
                     ..entry(id)
                 });
             }
@@ -545,6 +547,7 @@ impl ScopedModelsSelectorComponent {
                 .filter(|e| e.image.is_some())
                 .map(|e| ScopedModel {
                     image: Some(ImageUse::Only),
+                    category: None,
                     ..e
                 })
                 .collect();
