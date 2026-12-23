@@ -66,7 +66,8 @@ Flow of one call:
    check and complete its call this way.
 3. Gate. One rule: Image always asks, even with `skip_permissions`, unless the mode's `auto_allow`
    names it. Always lasts for this session and this mode, in memory, and is never written to
-   `hoo-config.json`. Plan mode and modes that deny Write or Edit block it before any allow.
+   `hoo-config.json`. Plan mode and modes that deny Write or Edit block it before any allow. In the
+   app-server the approval policy and sandbox decide it too (see the approval policies below).
 4. Placeholder. Reserves the id (`img-N`, never reused in the session) and the row, and says where
    the file will be saved.
 5. Background execute. The run blocks until the file is saved or has failed. At most `MAX_RUNNING`
@@ -287,6 +288,7 @@ Approval policy and sandbox (2026-12-13):
 - `thread/start` and `thread/resume` take Codex's `approvalPolicy` (`untrusted`, `on-request`, `never`, and our `on-first-request`) and `sandbox` (`read-only`, `workspace-write`, `danger-full-access`). Defaults: `on-request` and `danger-full-access`, which is how app-server worked before. Codex's granular policy, `on-failure` and unknown names are rejected with `-32602` before anything changes. A resume without them keeps the thread's values; they are kept in memory only, so a thread loaded from disk starts with the defaults unless its resume names them.
 - `on-request`: the workspace's mode decides, as before. `untrusted`: every tool the gate could ask about (Shell, Write, Edit and the other gated built-ins, MCP and plugin tools, native `act` and `dangerous` tools) asks, even what the mode lets run, such as a read-only shell command. A deny rule still blocks, and `acceptForSession` still holds. `never`: nothing is asked; what the mode would ask about runs, except a change to hoocode's own project config, which is blocked. The mode's deny rules still block. `on-first-request` (ours, 2026-12-15): like `on-request` until the person accepts one request in the thread (`accept` or `acceptForSession`); after that, what the mode would ask about runs without asking, except a change to hoocode's own project config, which still asks. A decline does not count, and the yes is kept in memory only, like the policy.
 - hoocode has no OS sandbox, so `sandbox` limits file tools only, not shell commands. `read-only` blocks Write, Edit and native `act` and `dangerous` tools. `workspace-write` blocks a Write or Edit whose path leaves the cwd, a symlink included. The sandbox is checked before the mode, so it holds under `never`.
+- Built-in `Image` under each policy: `untrusted` asks even when `auto_allow` names it; `on-request` asks unless `auto_allow` names it; `on-first-request` asks every time unless `acceptForSession` holds it (a yes to other tools does not cover it, and a yes to Image covers other tools); `never` blocks it unless `auto_allow` names it; `read-only` blocks it, `workspace-write` allows it. `acceptForSession` on Image holds for this thread and this mode. An MCP or plugin tool named `Image` is not this rule.
 - The response reports them: `readOnly` and `workspaceWrite` (with `writableRoots: [cwd]`) carry `networkAccess: true`, since the network is not limited.
 
 Run states (`state`, 2026-12-13):

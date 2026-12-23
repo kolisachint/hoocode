@@ -3,6 +3,7 @@
 //! an in-memory line transport, exactly as over stdio.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
@@ -69,7 +70,8 @@ fn isolate_agent_dir() {
             dir.join("hoo-config.json"),
             json!({"modes": {
                 "ask": {"auto_allow": ["Read"]},
-                "trusting": {"auto_allow": ["Read", "Shell"]}
+                "trusting": {"auto_allow": ["Read", "Shell"]},
+                "images": {"auto_allow": ["Image"]}
             }})
             .to_string(),
         )
@@ -113,6 +115,26 @@ fn fake_bash() -> ToolDefinition {
                 terminate: false,
             })
         }),
+    }
+}
+
+/// An `Image` tool of `origin` that does not make anything: it counts its runs.
+fn fake_image(origin: hoocode_code_tool_api::ToolOrigin, runs: Arc<AtomicUsize>) -> ToolDefinition {
+    ToolDefinition {
+        origin,
+        name: "Image".into(),
+        label: "Image".into(),
+        description: "image tool".into(),
+        parameters: json!({"type": "object", "properties": {"prompt": {"type": "string"}}}),
+        execute: Arc::new(move |_id, _params, _signal, _update, _ctx| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            Ok(AgentToolResult {
+                content: vec![Content::text("drew a fox")],
+                details: json!({}),
+                terminate: false,
+            })
+        }),
+        ..fake_bash()
     }
 }
 
@@ -169,6 +191,8 @@ struct Factory {
     dir: PathBuf,
     /// The model scope. `None`: every model is listed, none hidden.
     scope: Option<Vec<ScopeEntry>>,
+    /// Tools a test adds to the fake ones.
+    extra_tools: Vec<ToolDefinition>,
 }
 
 impl Factory {
@@ -190,11 +214,14 @@ impl Factory {
     }
 
     fn session(&self, model: Model, manager: SessionManager, hooks: SessionHooks) -> AgentSession {
+        // `enableImage` on: the built-in Image tool is held back while it is off.
+        let mut settings = serde_json::Map::new();
+        settings.insert("enableImage".into(), json!(true));
         let services = AgentSessionServices {
             cwd: self.dir.clone(),
             agent_dir: self.dir.clone(),
             auth: Arc::new(FauxAuth(model.provider.clone())),
-            settings: Arc::new(Mutex::new(SettingsManager::in_memory(Default::default()))),
+            settings: Arc::new(Mutex::new(SettingsManager::in_memory(settings))),
             model_registry: Arc::new(ModelRegistry::in_memory()),
             resource_loader: Arc::new(StaticResourceLoader::default()),
             diagnostics: vec![],
@@ -212,7 +239,10 @@ impl Factory {
                     hoocode_code_tools_optin::create_todo_write_tool_definition(
                         hoocode_code_tools_optin::StoreRef::Global,
                     ),
-                ],
+                ]
+                .into_iter()
+                .chain(self.extra_tools.iter().cloned())
+                .collect(),
                 stream_fn: Some(Arc::new(self.faux.stream_fn())),
                 permission_gate: Some(hooks.gate),
                 ..Default::default()
@@ -488,6 +518,15 @@ fn setup(ask_bash: bool) -> Setup {
 /// [`setup`] with a given model scope. The faux provider registers the
 /// scoped models (reasoning on), then `out-of-scope`.
 fn setup_with(ask_bash: bool, scope: Option<Vec<ScopeEntry>>) -> Setup {
+    setup_tools(ask_bash, scope, Vec::new())
+}
+
+/// [`setup_with`] with extra tools added to the session.
+fn setup_tools(
+    ask_bash: bool,
+    scope: Option<Vec<ScopeEntry>>,
+    extra_tools: Vec<ToolDefinition>,
+) -> Setup {
     isolate_agent_dir();
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().canonicalize().unwrap();
@@ -525,6 +564,7 @@ fn setup_with(ask_bash: bool, scope: Option<Vec<ScopeEntry>>) -> Setup {
             faux: faux.clone(),
             dir: dir.clone(),
             scope,
+            extra_tools,
         }),
     );
     Setup {
@@ -2253,6 +2293,259 @@ async fn workspace_write_allows_writes_only_inside_the_cwd() {
     start_turn(&mut c, &thread, "outside").await;
     let completed = c.notification("turn/completed").await;
     assert_ne!(file_change(&completed)["status"], json!("completed"));
+}
+
+// ---------------------------------------------------------------------------
+// The built-in Image tool: a person decides it under every policy that asks.
+
+/// A session with the built-in `Image` tool (or `origin`) that counts its runs, in the build mode:
+/// there Shell, Write and Image all ask.
+fn image_setup(origin: hoocode_code_tool_api::ToolOrigin) -> (Setup, Arc<AtomicUsize>) {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let s = setup_tools(
+        false,
+        Some(vec![ScopeEntry::plain("in-scope")]),
+        vec![fake_image(origin, runs.clone())],
+    );
+    use_mode(&s, "build");
+    (s, runs)
+}
+
+fn use_mode(s: &Setup, mode: &str) {
+    std::fs::write(
+        s.dir.join(".hoocode/hoo-config.json"),
+        json!({"active_mode": mode}).to_string(),
+    )
+    .unwrap();
+}
+
+fn image_call(id: &str) -> FauxResponseStep {
+    call_with_id("Image", id, json!({"action": "create", "prompt": "a fox"}))
+}
+
+/// The item ids of the approval requests in `messages`.
+fn asked_items(messages: &[Value]) -> Vec<String> {
+    messages
+        .iter()
+        .filter(|v| v["method"] == "item/commandExecution/requestApproval")
+        .map(|v| {
+            v["params"]["itemId"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn image_under_never_is_blocked_and_nobody_is_asked() {
+    let (s, runs) = image_setup(hoocode_code_tool_api::ToolOrigin::BuiltIn);
+    s.faux
+        .set_responses(vec![image_call("img-1"), reply("could not")]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) = start_thread_with(&mut c, json!({"approvalPolicy": "never"})).await;
+    start_turn(&mut c, &thread, "draw").await;
+    let completed = c.notification("turn/completed").await;
+    assert_eq!(completed["turn"]["status"], json!("completed"));
+    assert!(
+        asked_items(&c.drain_backlog()).is_empty(),
+        "never asks nobody"
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 0, "the image did not run");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn image_under_never_runs_when_auto_allow_names_it() {
+    let (s, runs) = image_setup(hoocode_code_tool_api::ToolOrigin::BuiltIn);
+    use_mode(&s, "images");
+    s.faux
+        .set_responses(vec![image_call("img-1"), reply("drawn")]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) = start_thread_with(&mut c, json!({"approvalPolicy": "never"})).await;
+    start_turn(&mut c, &thread, "draw").await;
+    let completed = c.notification("turn/completed").await;
+    assert_eq!(completed["turn"]["status"], json!("completed"));
+    assert!(asked_items(&c.drain_backlog()).is_empty());
+    assert_eq!(runs.load(Ordering::SeqCst), 1, "auto_allow lets it run");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn on_first_request_still_asks_for_image_after_a_yes_to_shell() {
+    let (s, runs) = image_setup(hoocode_code_tool_api::ToolOrigin::BuiltIn);
+    s.faux
+        .set_responses(vec![bash_call("make"), image_call("img-1"), reply("done")]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) =
+        start_thread_with(&mut c, json!({"approvalPolicy": "on-first-request"})).await;
+    start_turn(&mut c, &thread, "build").await;
+    let shell = c
+        .server_request("item/commandExecution/requestApproval")
+        .await;
+    assert_eq!(shell["params"]["itemId"], json!("call-1"));
+    c.send(json!({"id": shell["id"], "result": {"decision": "accept"}}))
+        .await;
+    let image = c
+        .server_request("item/commandExecution/requestApproval")
+        .await;
+    assert_eq!(image["params"]["itemId"], json!("img-1"));
+    c.send(json!({"id": image["id"], "result": {"decision": "accept"}}))
+        .await;
+    let completed = c.notification("turn/completed").await;
+    assert_eq!(completed["turn"]["status"], json!("completed"));
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn on_first_request_a_yes_to_image_lets_shell_run_without_asking() {
+    let (s, runs) = image_setup(hoocode_code_tool_api::ToolOrigin::BuiltIn);
+    s.faux
+        .set_responses(vec![image_call("img-1"), bash_call("make"), reply("done")]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) =
+        start_thread_with(&mut c, json!({"approvalPolicy": "on-first-request"})).await;
+    start_turn(&mut c, &thread, "build").await;
+    let image = c
+        .server_request("item/commandExecution/requestApproval")
+        .await;
+    assert_eq!(image["params"]["itemId"], json!("img-1"));
+    c.send(json!({"id": image["id"], "result": {"decision": "accept"}}))
+        .await;
+    let completed = c.notification("turn/completed").await;
+    assert_eq!(completed["turn"]["status"], json!("completed"));
+    assert!(
+        !asked_items(&c.drain_backlog()).contains(&"call-1".to_string()),
+        "the yes to Image covers Shell"
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn accept_for_session_on_image_holds_for_this_thread_and_this_mode() {
+    let (s, runs) = image_setup(hoocode_code_tool_api::ToolOrigin::BuiltIn);
+    s.faux.set_responses(vec![
+        image_call("img-1"),
+        reply("one"),
+        image_call("img-2"),
+        reply("two"),
+        image_call("img-3"),
+        reply("three"),
+        image_call("img-4"),
+        reply("four"),
+    ]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (a, _) = start_thread_with(&mut c, json!({})).await;
+
+    // Thread A, build mode: asked, then accepted for the session.
+    start_turn(&mut c, &a, "one").await;
+    let first = c
+        .server_request("item/commandExecution/requestApproval")
+        .await;
+    assert_eq!(first["params"]["itemId"], json!("img-1"));
+    c.send(json!({"id": first["id"], "result": {"decision": "acceptForSession"}}))
+        .await;
+    let completed = c.notification("turn/completed").await;
+    assert_eq!(completed["turn"]["status"], json!("completed"));
+
+    // Thread A again, same mode: not asked.
+    start_turn(&mut c, &a, "two").await;
+    let completed = c.notification("turn/completed").await;
+    assert_eq!(completed["turn"]["status"], json!("completed"));
+    assert!(
+        asked_items(&c.drain_backlog()).is_empty(),
+        "the grant holds"
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+
+    // Thread B: its own grant, so asked.
+    let (b, _) = start_thread_with(&mut c, json!({})).await;
+    start_turn(&mut c, &b, "three").await;
+    let third = c
+        .server_request("item/commandExecution/requestApproval")
+        .await;
+    assert_eq!(third["params"]["itemId"], json!("img-3"));
+    c.send(json!({"id": third["id"], "result": {"decision": "accept"}}))
+        .await;
+    c.notification("turn/completed").await;
+
+    // Thread A in another mode: asked again.
+    use_mode(&s, "trusting");
+    start_turn(&mut c, &a, "four").await;
+    let fourth = c
+        .server_request("item/commandExecution/requestApproval")
+        .await;
+    assert_eq!(fourth["params"]["itemId"], json!("img-4"));
+    c.send(json!({"id": fourth["id"], "result": {"decision": "accept"}}))
+        .await;
+    c.notification("turn/completed").await;
+    assert_eq!(runs.load(Ordering::SeqCst), 4);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn read_only_blocks_image_and_workspace_write_lets_it_ask() {
+    let (s, runs) = image_setup(hoocode_code_tool_api::ToolOrigin::BuiltIn);
+    s.faux.set_responses(vec![
+        image_call("img-r"),
+        reply("could not"),
+        image_call("img-w"),
+        reply("made it"),
+    ]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (read_only, _) = start_thread_with(&mut c, json!({"sandbox": "read-only"})).await;
+    start_turn(&mut c, &read_only, "x").await;
+    let completed = c.notification("turn/completed").await;
+    assert_eq!(completed["turn"]["status"], json!("completed"));
+    assert!(
+        asked_items(&c.drain_backlog()).is_empty(),
+        "blocked, not asked"
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+
+    let (writable, _) = start_thread_with(&mut c, json!({"sandbox": "workspace-write"})).await;
+    start_turn(&mut c, &writable, "y").await;
+    let request = c
+        .server_request("item/commandExecution/requestApproval")
+        .await;
+    assert_eq!(request["params"]["itemId"], json!("img-w"));
+    c.send(json!({"id": request["id"], "result": {"decision": "accept"}}))
+        .await;
+    c.notification("turn/completed").await;
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_mcp_tool_named_image_is_not_the_image_tool() {
+    let origin = hoocode_code_tool_api::ToolOrigin::Mcp {
+        server: "art".into(),
+        tool: "Image".into(),
+        plugin: None,
+    };
+    let runs = Arc::new(AtomicUsize::new(0));
+    let s = setup_tools(
+        false,
+        Some(vec![ScopeEntry::plain("in-scope")]),
+        vec![fake_image(origin, runs.clone())],
+    );
+    use_mode(&s, "build");
+    s.faux
+        .set_responses(vec![image_call("img-m"), reply("drawn")]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) = start_thread_with(&mut c, json!({"approvalPolicy": "never"})).await;
+    start_turn(&mut c, &thread, "draw").await;
+    let completed = c.notification("turn/completed").await;
+    assert_eq!(completed["turn"]["status"], json!("completed"));
+    assert!(asked_items(&c.drain_backlog()).is_empty());
+    assert_eq!(
+        runs.load(Ordering::SeqCst),
+        1,
+        "the MCP tool runs as before"
+    );
 }
 
 // ---------------------------------------------------------------------------

@@ -1,10 +1,13 @@
 //! The images in progress: their ids, the cap, their task-store rows, and the background run.
 //!
-//! Every image is a slot, keyed by its tool call id. A slot is reserved at the placeholder (the
-//! loop makes placeholders in call order), so two calls in one batch get different ids. A slot
-//! stays after its run, so an id is never handed out twice in this process. Only `running`
-//! slots count against the cap. The slots are process-wide: a session is its images folder.
+//! Every image is a slot: its folder, its id, its call id, its row and its abort. The placeholder
+//! always reserves a new slot, so two calls in one batch (or one provider id used twice) get two
+//! ids. A run takes the oldest slot of its call that no run has taken yet, and reserves a new one
+//! only when there is none. A slot leaves the list when its run ends, so a long session does not
+//! grow the list. A folder keeps its highest id, so an id is never handed out twice. The slots are
+//! process-wide: a session is its images folder.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -27,7 +30,7 @@ use hoocode_runtime::io_handle;
 use serde_json::json;
 use tokio::runtime::{Handle, RuntimeFlavor};
 
-use crate::errors::{failed_text, from_provider, no_image, Failure, Reason};
+use crate::errors::{failed_text, from_provider, no_image, sentence, Failure, Reason};
 use crate::files::{ensure_dir, format_id, ids_on_disk, images_dir, save_image_free};
 use crate::header;
 use crate::preflight::Canonical;
@@ -46,23 +49,34 @@ const TITLE_MAX: usize = 60;
 /// Accepted deviation of the picture's shape from the asked ratio, as a fraction.
 const SHAPE_TOLERANCE: f64 = 0.10;
 
-/// One image: its id, its row, its call and its abort.
+/// One image in progress: its folder, id, call, row and abort. `started` is false from the
+/// placeholder until a run takes the slot.
 struct Slot {
     dir: PathBuf,
     id: u32,
     call_id: String,
     key: String,
-    running: bool,
+    started: bool,
     abort: AbortSignal,
 }
 
-static SLOTS: Mutex<Vec<Slot>> = Mutex::new(Vec::new());
+/// The process-wide state: the slots in progress, and the highest id each folder has reserved.
+struct State {
+    slots: Vec<Slot>,
+    highest: BTreeMap<PathBuf, u32>,
+}
 
-fn slots() -> MutexGuard<'static, Vec<Slot>> {
-    SLOTS.lock().unwrap_or_else(|e| e.into_inner())
+static STATE: Mutex<State> = Mutex::new(State {
+    slots: Vec::new(),
+    highest: BTreeMap::new(),
+});
+
+fn state() -> MutexGuard<'static, State> {
+    STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The reservation a call holds.
+#[derive(Clone)]
 struct Claim {
     id: u32,
     key: String,
@@ -70,11 +84,12 @@ struct Claim {
     dir: PathBuf,
 }
 
-/// The images of `dir` that are reserved or running.
+/// The images of `dir` in progress (reserved or running). The cap counts these.
 pub fn running_in(dir: &Path) -> usize {
-    slots()
+    state()
+        .slots
         .iter()
-        .filter(|slot| slot.running && slot.dir.as_path() == dir)
+        .filter(|slot| slot.dir.as_path() == dir)
         .count()
 }
 
@@ -102,32 +117,31 @@ fn format_ext(format: &str) -> &'static str {
     extension_for_image_mime_type(mime).unwrap_or("png")
 }
 
-/// Takes the next free id of `dir`: above every file on disk and every slot of the folder.
+/// Reserves the next id of `dir` (above every file on disk and every id the folder has had) and
+/// a slot for it. `started` says whether a run already holds it. Publishes the row when there is
+/// a store.
 fn reserve(
     call_id: &str,
     dir: &Path,
     prompt: &str,
     model: &str,
     rows: Option<&'static TaskStore>,
+    started: bool,
 ) -> Claim {
+    let on_disk = ids_on_disk(dir).into_iter().max().unwrap_or(0);
     let claim = {
-        let mut all = slots();
-        let on_disk = ids_on_disk(dir).into_iter().max().unwrap_or(0);
-        let in_slots = all
-            .iter()
-            .filter(|slot| slot.dir.as_path() == dir)
-            .map(|slot| slot.id)
-            .max()
-            .unwrap_or(0);
-        let id = on_disk.max(in_slots) + 1;
+        let mut st = state();
+        let highest = st.highest.get(dir).copied().unwrap_or(0);
+        let id = on_disk.max(highest) + 1;
+        st.highest.insert(dir.to_path_buf(), id);
         let key = row_key(dir, id);
         let abort = AbortSignal::new();
-        all.push(Slot {
+        st.slots.push(Slot {
             dir: dir.to_path_buf(),
             id,
             call_id: call_id.to_owned(),
             key: key.clone(),
-            running: true,
+            started,
             abort: abort.clone(),
         });
         Claim {
@@ -143,8 +157,9 @@ fn reserve(
     claim
 }
 
-/// The call's own reservation when it has one (the placeholder made it), else a new one.
-fn claim_or_reserve(
+/// The run of a call takes the oldest slot of its call that no run has taken. It reserves a new
+/// slot only when there is none (a call that had no placeholder).
+fn take_or_reserve(
     call_id: &str,
     dir: &Path,
     prompt: &str,
@@ -152,11 +167,13 @@ fn claim_or_reserve(
     rows: Option<&'static TaskStore>,
 ) -> Claim {
     {
-        let all = slots();
-        if let Some(slot) = all
-            .iter()
-            .find(|slot| slot.running && slot.call_id == call_id)
-        {
+        let mut st = state();
+        let taken = st
+            .slots
+            .iter_mut()
+            .find(|slot| !slot.started && slot.dir.as_path() == dir && slot.call_id == call_id);
+        if let Some(slot) = taken {
+            slot.started = true;
             return Claim {
                 id: slot.id,
                 key: slot.key.clone(),
@@ -165,16 +182,15 @@ fn claim_or_reserve(
             };
         }
     }
-    reserve(call_id, dir, prompt, model, rows)
+    reserve(call_id, dir, prompt, model, rows, true)
 }
 
-/// Frees the call's slot. The slot keeps its id, so it is never reused.
-fn release(call_id: &str) {
-    for slot in slots().iter_mut() {
-        if slot.running && slot.call_id == call_id {
-            slot.running = false;
-        }
-    }
+/// Removes the slot of image `id` in `dir` when its run ends. The folder keeps its highest id, so
+/// the id is never reused.
+fn release(dir: &Path, id: u32) {
+    state()
+        .slots
+        .retain(|slot| !(slot.id == id && slot.dir.as_path() == dir));
 }
 
 /// The prompt as a row title: its first line, at most [`TITLE_MAX`] characters.
@@ -232,20 +248,18 @@ impl RowActions for ImageRows {
         if action != RowAction::Abort {
             return Err("Only an image row can be stopped.".into());
         }
-        let all = slots();
-        match all.iter().find(|slot| slot.key == key) {
-            Some(slot) if slot.running => {
+        match state().slots.iter().find(|slot| slot.key == key) {
+            Some(slot) => {
                 slot.abort.abort();
                 Ok(())
             }
-            Some(_) => Err("That image is already done.".into()),
-            None => Err("That image is gone.".into()),
+            None => Err("That image is already done.".into()),
         }
     }
 }
 
-/// The placeholder of a background call: reserves the id and the row, and says where the file
-/// will be. `None` (the loop's generic line) when the call's arguments are not canonical.
+/// The placeholder of a background call: reserves a new id and row, and says where the file will
+/// be. `None` (the loop's generic line) when the call's arguments are not canonical.
 pub fn placeholder(
     call: &AgentToolCall,
     ctx: Option<&ToolContext>,
@@ -254,12 +268,13 @@ pub fn placeholder(
     let canonical = Canonical::from_args(&call.arguments).ok()?;
     let entry = verified_by_key(&canonical.model)?;
     let dir = images_dir(ctx.and_then(|c| c.session_file.as_deref()));
-    let claim = claim_or_reserve(
+    let claim = reserve(
         &call.id,
         &dir,
         &canonical.prompt,
         &canonical.model,
         options.rows,
+        false,
     );
     let path = claim.dir.join(format!(
         "{}.{}",
@@ -273,13 +288,16 @@ pub fn placeholder(
     ))
 }
 
-/// Frees the call's slot when the run ends, on every path: a result, an error, or a panic
+/// Frees the run's slot when the run ends, on every path: a result, an error, or a panic
 /// (the drop runs while the panic unwinds).
-struct Release(String);
+struct Release {
+    dir: PathBuf,
+    id: u32,
+}
 
 impl Drop for Release {
     fn drop(&mut self) {
-        release(&self.0);
+        release(&self.dir, self.id);
     }
 }
 
@@ -300,10 +318,12 @@ pub fn execute(
 ) -> Result<AgentToolResult, ToolError> {
     let canonical = match Canonical::from_args(&args) {
         Ok(canonical) => canonical,
-        Err(message) => return Err(format!("Image failed: {message}. Not retried.").into()),
+        Err(message) => {
+            return Err(format!("Image failed: {} Not retried.", sentence(&message)).into())
+        }
     };
     let dir = images_dir(ctx.as_ref().and_then(|c| c.session_file.as_deref()));
-    let claim = claim_or_reserve(
+    let claim = take_or_reserve(
         &call_id,
         &dir,
         &canonical.prompt,
@@ -312,7 +332,10 @@ pub fn execute(
     );
     let (id, key, rows) = (format_id(claim.id), claim.key.clone(), options.rows);
     let outcome = run_blocking(async move {
-        let _release = Release(call_id);
+        let _release = Release {
+            dir: claim.dir.clone(),
+            id: claim.id,
+        };
         generate(&canonical, &claim, signal, &options).await
     });
     match outcome {
@@ -358,6 +381,17 @@ fn run_blocking<T: Send + 'static>(future: impl Future<Output = T> + Send + 'sta
     received.ok()
 }
 
+/// The failure of a run whose worker stopped (it panicked). `counted` says the provider may
+/// already have been asked.
+fn stopped(counted: bool) -> Failure {
+    let body = if counted {
+        "the run stopped unexpectedly. The provider may still have counted it."
+    } else {
+        "the run stopped unexpectedly."
+    };
+    Failure::plain(Reason::Error, body)
+}
+
 /// One image run, from the model check to the saved file.
 async fn generate(
     canonical: &Canonical,
@@ -392,7 +426,7 @@ async fn generate(
     }
 
     let source = match &canonical.source {
-        Some(path) => Some(load_source(path)?),
+        Some(path) => Some(load_source_off_thread(path.clone()).await?),
         None => None,
     };
     let ratio = canonical.ratio;
@@ -427,7 +461,7 @@ async fn generate(
         task.abort();
     }
     let message = answer?;
-    save_answer(&message, &model, canonical, claim)
+    save_answer(&message, &model, canonical, claim).await
 }
 
 /// Waits for the answer of one stream. It ends on the run timeout (which aborts `child`, so
@@ -455,6 +489,13 @@ async fn await_answer(
     }
 }
 
+/// Reads the source on the tools pool, so the file and the resize do not block an io worker.
+async fn load_source_off_thread(path: PathBuf) -> Result<(String, String), Failure> {
+    hoocode_runtime::run_blocking(move || load_source(&path))
+        .await
+        .unwrap_or_else(|_| Err(stopped(false)))
+}
+
 /// Reads the source for the model: the bytes as base64, resized to the defaults when needed.
 fn load_source(path: &Path) -> Result<(String, String), Failure> {
     let bytes = std::fs::read(path).map_err(|e| {
@@ -480,8 +521,8 @@ fn load_source(path: &Path) -> Result<(String, String), Failure> {
     Ok((resized.mime_type, resized.data))
 }
 
-/// Takes the first image of the answer, saves it, and makes the result.
-fn save_answer(
+/// Takes the first image of the answer, saves it on the tools pool, and makes the result.
+async fn save_answer(
     message: &AssistantMessage,
     model: &Model,
     canonical: &Canonical,
@@ -500,11 +541,11 @@ fn save_answer(
         }
         _ => {}
     }
-    let image = message.content.iter().find_map(|block| match block {
-        Content::Image(image) => Some(image),
+    let data = message.content.iter().find_map(|block| match block {
+        Content::Image(image) => Some(image.data.clone()),
         _ => None,
     });
-    let Some(image) = image else {
+    let Some(data) = data else {
         let said: String = message
             .content
             .iter()
@@ -516,8 +557,20 @@ fn save_answer(
             .join(" ");
         return Err(no_image(&said));
     };
+    let (canonical, claim) = (canonical.clone(), claim.clone());
+    hoocode_runtime::run_blocking(move || write_answer(&data, &canonical, &claim))
+        .await
+        .unwrap_or_else(|_| Err(stopped(true)))
+}
+
+/// Decodes the answer's image, checks it, saves it, and makes the result. Runs on the tools pool.
+fn write_answer(
+    data: &str,
+    canonical: &Canonical,
+    claim: &Claim,
+) -> Result<AgentToolResult, Failure> {
     let bytes = base64::engine::general_purpose::STANDARD
-        .decode(image.data.as_bytes())
+        .decode(data.as_bytes())
         .map_err(|_| {
             Failure::plain(
                 Reason::Error,
@@ -538,7 +591,7 @@ fn save_answer(
     ensure_dir(&claim.dir).map_err(|e| {
         Failure::plain(
             Reason::Error,
-            format!("{e}. The provider may still have counted it."),
+            format!("{} The provider may still have counted it.", sentence(&e)),
         )
     })?;
     // The name reserved at the placeholder may be taken by now: the image still gets saved,
@@ -547,7 +600,10 @@ fn save_answer(
         save_image_free(&claim.dir, claim.id, ext, &bytes, &unique_token()).map_err(|e| {
             Failure::plain(
                 Reason::Error,
-                format!("the image was made but could not be saved: {e}. The provider may still have counted it."),
+                format!(
+                    "the image was made but could not be saved. {} The provider may still have counted it.",
+                    sentence(&e)
+                ),
             )
         })?;
 
