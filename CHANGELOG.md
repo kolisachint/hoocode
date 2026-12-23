@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`Image` tool, off by default.** Turn it on in `/settings` (Image), then pick an image model. The model creates a picture, or edits one you name (`img-1`), in the background. Each image asks first, even with skip permissions; Always lasts for the session. New files go to the session's `images` folder. Tag the image model in `/scoped-models` with `i`. Only verified models are offered (create only for some). It uses the provider's quota, and an edit uploads your image to that provider. See [images](docs/user/configuration.md#images).
 - **Image jobs in the task panel's Agents tab**: the model, the run clock, then `done`, the failure reason or `cancelled`. `x` twice stops a running one.
 
+### Fixed: provider `maxRetries: 0` reaches Codex chat (2026-12-23)
+- **`maxRetries: 0` now also turns off retries for Codex chat.** It was ignored there before; the request is sent once.
+
 ## [1.0.24] - 2026-12-22
 
 ### Fixed: image settings apply at once (2026-12-23)
