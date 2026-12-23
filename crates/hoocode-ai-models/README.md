@@ -9,8 +9,8 @@ provider's models keep the catalog's order.
 
 
 The model catalog as data. `data/models.json` lists hoocode's LLM models, grouped
-by provider, in hoocode's order. `data/image-models.json` lists the image models.
-Lookup logic lives in `src/lib.rs`.
+by provider, in hoocode's order. `data/image-models.json` lists the chat models verified to
+generate images. Lookup logic lives in `src/lib.rs` and `src/image_models.rs`.
 
 ## Where the data comes from
 
@@ -20,8 +20,18 @@ refreshes what models.dev reports (prices, and new models), and it keeps the
 fields models.dev cannot tell us: `api`, `baseUrl`, `headers`, `compat`,
 `thinkingLevelMap` and `name`.
 
-`image-models.json` is not generated. models.dev lists no image models, so it is
-maintained by hand.
+`image-models.json` is not generated, and it is not a copy of any provider's catalog. It is
+the verified list: each row is a chat model (`provider` and `id` in `models.json`, API
+`openai-responses` or `openai-codex-responses`) that a live check saw return an image through
+the hosted `image_generation` tool. Before this change it listed OpenRouter image models; those
+rows are gone.
+
+A row changes only after a live check. Run `scripts/live/check_image_models.py` by hand (it
+sends one small image per row, so it costs money; the default is a dry run). It records the
+day in `verified` and the file type in `format` (`png` or `jpeg`). Add a row, change a
+row, or drop one only with that check's output in hand. The tests in
+`tests/it/image_models.rs` check the shape of the list (rows exist in `models.json`, the
+format and the date are valid, no duplicates).
 
 ## Regenerate
 

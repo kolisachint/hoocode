@@ -1,4 +1,4 @@
-//! The chat models that were seen to generate images (`data/image-models.json`).
+//! The chat models verified to generate images (`data/image-models.json`).
 //!
 //! Provider catalogs list these as text only, so nothing upstream can tell us. Every row, and
 //! every `true` in it, comes from a live check (`scripts/live/check_image_models.py`): a model or

@@ -817,6 +817,92 @@ async fn retries_transient_http_errors() {
     assert_eq!(requests.lock().unwrap().len(), 2);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn max_retries_zero_sends_once_after_a_transient_http_error() {
+    let (base, requests) = http_server(vec![
+        Reply {
+            status: "503 Service Unavailable",
+            content_type: "text/plain",
+            body: "upstream connect error".into(),
+            hold_open: false,
+        },
+        sse_reply(sse(&events("completed", None, 5), false), false),
+    ])
+    .await;
+    let result = stream_codex_responses(
+        model("gpt-5.1-codex", &base),
+        say_hello(),
+        CodexOptions {
+            max_retries: Some(0),
+            ..sse_options(CodexOptions::default())
+        },
+    )
+    .result()
+    .await;
+    assert_eq!(result.stop_reason, StopReason::Error);
+    assert_eq!(
+        result.error_message.as_deref(),
+        Some("ChatGPT API error (503): upstream connect error")
+    );
+    assert_eq!(requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn max_retries_zero_sends_once_after_a_dropped_connection() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let accepted: Arc<Mutex<usize>> = Arc::default();
+    let counter = accepted.clone();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            *counter.lock().unwrap() += 1;
+            drop(stream);
+        }
+    });
+    let result = stream_codex_responses(
+        model("gpt-5.1-codex", &base),
+        say_hello(),
+        CodexOptions {
+            max_retries: Some(0),
+            ..sse_options(CodexOptions::default())
+        },
+    )
+    .result()
+    .await;
+    assert_eq!(result.stop_reason, StopReason::Error);
+    assert_eq!(*accepted.lock().unwrap(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keeps_a_generated_image_from_the_finished_item() {
+    let image = json!({"type": "response.output_item.done", "item": {
+        "type": "image_generation_call", "status": "completed",
+        "result": "iVBORw0KGgo=", "output_format": "png", "size": "1024x1536",
+    }});
+    let mut stream_events = vec![image];
+    stream_events.extend(events("completed", None, 5).pop());
+    let (base, _requests) = http_server(vec![sse_reply(sse(&stream_events, false), false)]).await;
+    let result = stream_codex_responses(
+        model("gpt-5.1-codex", &base),
+        say_hello(),
+        sse_options(CodexOptions::default()),
+    )
+    .result()
+    .await;
+    assert_eq!(result.error_message, None);
+    let images: Vec<&hoocode_ai_types::ImageContent> = result
+        .content
+        .iter()
+        .filter_map(|c| match c {
+            Content::Image(img) => Some(img),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].media_type, "image/png");
+    assert_eq!(images[0].data, "iVBORw0KGgo=");
+}
+
 // -----------------------------------------------------------------------------
 // AU-3: 401 and 403 with a subscription token
 // -----------------------------------------------------------------------------
