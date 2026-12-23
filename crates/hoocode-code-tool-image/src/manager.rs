@@ -441,6 +441,13 @@ async fn generate(
     // The provider sees the child signal: the panel's Abort, the run's signal and the timeout
     // all fire it.
     let child = claim.abort.clone();
+    // Stopped before anything was sent (while the source was read, say): send nothing.
+    if child.aborted() || signal.as_ref().is_some_and(AbortSignal::aborted) {
+        return Err(Failure::plain(
+            Reason::Cancelled,
+            "cancelled before it was sent. Nothing was generated.",
+        ));
+    }
     let request = request_options(
         new_session_id(),
         child.clone(),

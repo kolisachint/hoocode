@@ -263,14 +263,19 @@ fn an_abort_of_the_run_cancels_it_and_frees_the_slot() {
 }
 
 #[test]
-fn a_run_aborted_before_it_starts_is_cancelled_too() {
+fn a_run_aborted_before_it_starts_sends_nothing() {
     let s = session();
-    let (def, _) = definition(&picker(), Reply::Hang);
+    let (def, calls) = definition(&picker(), Reply::Hang);
     let bg = start(&def, &s.ctx, "call-1", create("a fox")).expect("preflight");
     let signal = AbortSignal::new();
     signal.abort();
     let error = error_text(run(&def, &s.ctx, "call-1", &bg.canonical, Some(signal)));
-    assert!(error.contains("cancelled."), "{error}");
+    assert_eq!(
+        error,
+        "img-1 failed: cancelled before it was sent. Nothing was generated. Not retried."
+    );
+    assert_eq!(calls.count(), 0);
+    assert_eq!(running_images(s.ctx.session_file.as_deref()), 0);
 }
 
 #[test]
