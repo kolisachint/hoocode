@@ -3,11 +3,12 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use hoocode_ai_types::Transport;
+use hoocode_ai_models::image_models;
+use hoocode_ai_types::{Model, Transport};
 use hoocode_code_agent_session::ToolSource;
-use hoocode_code_models::parse_thinking_level;
+use hoocode_code_models::{parse_thinking_level, pick_image_model};
 use hoocode_code_settings::platform_targets::{get_workspace_platforms, set_platforms};
-use hoocode_code_settings::EditorBorder;
+use hoocode_code_settings::{EditorBorder, ImageUse};
 use hoocode_code_tools::light::{measure_prompt_surface, measure_tool_schema_tokens};
 use hoocode_code_tui_selectors::settings_selector::{
     SettingsChange, SettingsConfig, SettingsSelectorComponent, ToolGroupInfo, ToolToggleInfo,
@@ -21,6 +22,48 @@ use crate::input_frame::set_input_frame_border;
 
 use super::*;
 
+/// The `Image` tool's name in the tool list (`hoocode-code-tool-image`).
+const IMAGE_TOOL: &str = "Image";
+
+/// The picker's suffix for a verified image model that cannot edit.
+const CREATE_ONLY: &str = " (create only)";
+
+/// The verified image models the user has a login for, as picker rows:
+/// `provider/id`, with [`CREATE_ONLY`] for a model that cannot edit.
+pub(super) fn image_model_rows(available: &[Model]) -> Vec<String> {
+    image_models()
+        .iter()
+        .filter(|im| {
+            available
+                .iter()
+                .any(|m| m.provider == im.provider && m.id == im.id)
+        })
+        .map(|im| {
+            let reference = format!("{}/{}", im.provider, im.id);
+            if im.edit {
+                reference
+            } else {
+                format!("{reference}{CREATE_ONLY}")
+            }
+        })
+        .collect()
+}
+
+/// `a`, `a or b`, `a, b or c`: the providers of the verified image models.
+fn provider_list() -> String {
+    let mut providers: Vec<&str> = Vec::new();
+    for im in image_models() {
+        if !providers.contains(&im.provider.as_str()) {
+            providers.push(im.provider.as_str());
+        }
+    }
+    match providers.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.to_string(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+    }
+}
+
 impl Mode {
     /// `showSettingsSelector`: the `/settings` pane in the editor's slot,
     /// built from the live session.
@@ -32,11 +75,13 @@ impl Mode {
             let all_tools = self.session.get_all_tools();
             // Union so tools disabled at startup (absent from the live
             // registry) still appear and can be re-enabled for next session.
+            // `Image` has its own row, so it is not listed here too.
             let names: Vec<String> = all_tools
                 .iter()
                 .filter(|t| t.source == ToolSource::Builtin)
                 .map(|t| t.name.clone())
                 .chain(disabled.iter().cloned())
+                .filter(|n| n != IMAGE_TOOL)
                 .collect::<HashSet<_>>()
                 .into_iter()
                 .collect();
@@ -83,6 +128,7 @@ impl Mode {
                 light: settings.light(),
                 plugin_install_scope: settings.plugin_install_scope(),
                 enable_plugin_tools: settings.enable_plugin_tools(),
+                enable_image: settings.enable_image(),
                 project_pinned_settings: settings.project_settings().keys().cloned().collect(),
                 platform: get_workspace_platforms().unwrap_or_default(),
                 steering_mode: self.session.steering_mode(),
@@ -123,7 +169,14 @@ impl Mode {
                     measure_prompt_surface(&session.system_prompt(), &tools.0)
                 })),
                 supports_images: get_capabilities().images.is_some(),
-                scoped_models_summary: match settings.scoped_models().map_or(0, |m| m.len()) {
+                // An `only` entry is no chat scope: a list of those alone is all models.
+                scoped_models_summary: match settings
+                    .scoped_models()
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(|e| e.image != Some(ImageUse::Only))
+                    .count()
+                {
                     0 => "all models".into(),
                     1 => "1 model".into(),
                     n => format!("{n} models"),
@@ -146,15 +199,19 @@ impl Mode {
 
     /// Apply what the settings pane asked for.
     pub(super) fn poll_settings_selector(&mut self) {
-        if !matches!(self.picker, Some(ActivePicker::Settings(_))) {
-            return;
-        }
         let changes = std::mem::take(&mut *self.settings_changes.borrow_mut());
         if changes.is_empty() {
             return;
         }
         for change in changes {
-            self.apply_settings_change(change);
+            // The image picker answers after the pane gave way to it. Any other
+            // change is applied only while the pane is still up (an image pick
+            // may have closed it earlier in this batch).
+            let answer = matches!(change, SettingsChange::ImageModelPicked(_));
+            let open = matches!(self.picker, Some(ActivePicker::Settings(_)));
+            if open || answer {
+                self.apply_settings_change(change);
+            }
         }
         // The pane priced the change before it was applied.
         if let Some(ActivePicker::Settings(selector)) = &self.picker {
@@ -203,6 +260,37 @@ impl Mode {
                         .any(|t| t == "Agent"),
                 );
             }
+            SettingsChange::ImageTool(enabled) => {
+                if !enabled {
+                    self.set_image_tool(false);
+                    return;
+                }
+                let entries = self.session.settings().scoped_models().unwrap_or_default();
+                let available = self.session.get_available_models();
+                if pick_image_model(&entries, &available).is_ok() {
+                    self.set_image_tool(true);
+                    return;
+                }
+                // No usable image model: the pane gives way to a picker of the
+                // verified models the user can use. Esc leaves the tool off.
+                self.close_settings_selector();
+                let rows = image_model_rows(&available);
+                if rows.is_empty() {
+                    self.show_settings_selector();
+                    self.show_error(&format!(
+                        "No login has a verified image model. Use /login for {}.",
+                        provider_list()
+                    ));
+                    return;
+                }
+                let sink = self.settings_changes.clone();
+                let answer: Answer = Box::new(move |choice| {
+                    sink.borrow_mut()
+                        .push(SettingsChange::ImageModelPicked(choice))
+                });
+                self.show_selector("Image model · /settings", rows, answer);
+            }
+            SettingsChange::ImageModelPicked(choice) => self.finish_image_pick(choice),
             SettingsChange::ToolGroup { id, enabled } => {
                 // These gate tool creation: next session.
                 let mut settings = self.session.settings();
@@ -370,5 +458,98 @@ impl Mode {
                 self.show_models_selector();
             }
         }
+    }
+
+    /// The `Image` row's value: `enableImage`, and the tool live when it is
+    /// registered (it is registered at startup when the setting was on).
+    fn set_image_tool(&mut self, enabled: bool) {
+        {
+            let mut settings = self.session.settings();
+            settings.set_enable_image(enabled);
+            // The row is the one switch for the tool, so a `disabledTools`
+            // entry for it must not keep it off.
+            let mut disabled = settings.disabled_tools();
+            disabled.retain(|n| n != IMAGE_TOOL);
+            settings.set_disabled_tools(&disabled);
+        }
+        let registered = self.session.get_tool_definition(IMAGE_TOOL).is_some();
+        let mut active = self.session.get_active_tool_names();
+        active.retain(|n| n != IMAGE_TOOL);
+        if enabled && registered {
+            active.push(IMAGE_TOOL.to_string());
+        }
+        self.session.set_active_tools_by_name(&active);
+        if enabled && !registered {
+            self.show_status("Image is on from the next session");
+        }
+    }
+
+    /// The image picker's answer: tag the chosen model, then turn the tool on.
+    /// Esc (`None`) saves nothing. The pane reopens either way, with its row.
+    fn finish_image_pick(&mut self, choice: Option<String>) {
+        let mut error = None;
+        if let Some(choice) = choice {
+            let reference = choice
+                .strip_suffix(CREATE_ONLY)
+                .unwrap_or(&choice)
+                .to_string();
+            let available = self.session.get_available_models();
+            let model = available
+                .iter()
+                .find(|m| format!("{}/{}", m.provider, m.id) == reference)
+                .cloned();
+            match model.map(|m| self.tag_image_model(&m)) {
+                Some(Ok(())) => self.set_image_tool(true),
+                Some(Err(message)) => error = Some(format!("Image model not saved: {message}")),
+                None => error = Some(format!("{reference} is not available now.")),
+            }
+        }
+        self.show_settings_selector();
+        if let Some(error) = error {
+            self.show_error(&error);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn model(provider: &str, id: &str) -> Model {
+        serde_json::from_value(json!({
+            "id": id, "name": id, "api": "openai-completions", "provider": provider,
+            "baseUrl": "https://example.test", "contextWindow": 1000, "maxTokens": 100,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn image_rows_are_the_verified_models_with_a_login_and_mark_create_only() {
+        // `openai-codex/gpt-6-luna` can edit; `opencode-go/gpt-6-luna` only creates.
+        // `openai/gpt-5` is signed in but not verified; `gpt-5.6-luna` is verified
+        // but has no login here.
+        let available = vec![
+            model("opencode-go", "gpt-6-luna"),
+            model("openai-codex", "gpt-6-luna"),
+            model("openai", "gpt-5"),
+        ];
+        assert_eq!(
+            image_model_rows(&available),
+            vec![
+                "openai-codex/gpt-6-luna".to_string(),
+                "opencode-go/gpt-6-luna (create only)".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn image_rows_are_empty_without_a_login_to_a_verified_model() {
+        assert!(image_model_rows(&[model("openai", "gpt-5")]).is_empty());
+    }
+
+    #[test]
+    fn provider_list_names_the_verified_providers_in_catalog_order() {
+        assert_eq!(provider_list(), "openai-codex or opencode-go");
     }
 }

@@ -785,6 +785,13 @@
    "Model: category"
   ],
   [
+   "app.models.image",
+   [
+    "i"
+   ],
+   "Model: image model"
+  ],
+  [
    "app.tree.foldOrUp",
    [
     "h",

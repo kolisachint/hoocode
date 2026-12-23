@@ -2286,6 +2286,7 @@ dependencies = [
  "hoocode-agent-compaction",
  "hoocode-agent-core",
  "hoocode-agent-types",
+ "hoocode-ai-models",
  "hoocode-ai-oauth",
  "hoocode-ai-provider-faux",
  "hoocode-ai-types",

@@ -26,6 +26,7 @@ hoocode-code-plugins = { workspace = true }
 hoocode-code-auth = { workspace = true }
 hoocode-ai-oauth = { workspace = true }
 hoocode-code-models = { workspace = true }
+hoocode-ai-models = { workspace = true }
 hoocode-code-tools = { workspace = true }
 hoocode-code-tool-api = { workspace = true }
 hoocode-code-media = { workspace = true }

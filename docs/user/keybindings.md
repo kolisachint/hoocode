@@ -186,6 +186,8 @@ These can be rebound like any other key:
 - **Space** toggles the picked row in settings (`app.settings.toggle`). With a non-empty search, Space types into the search instead.
 - **c** cycles the category of the selected model in the scoped models picker
   (`app.models.category`). The hint row shows its key.
+- **i** tags the selected model as the image model in the scoped models picker
+  (`app.models.image`), or untags it. Only a verified image model takes the tag.
 
 ## Terminals
 

@@ -3,7 +3,7 @@
 //! `UPDATE_GOLDENS=1 cargo test -p hoocode-code-tui-selectors scoped_models`.
 
 use hoocode_ai_types::Model;
-use hoocode_code_settings::{ModelCategoryName, ScopedModel};
+use hoocode_code_settings::{ImageUse, ModelCategoryName, ScopedModel};
 use hoocode_code_tui_keybindings::format_key_text;
 use hoocode_code_tui_selectors::scoped_models_selector::ScopedModelsSelectorComponent;
 use hoocode_tui_render::assert_golden;
@@ -116,4 +116,53 @@ fn scoped_models_picker_mono_100() {
     let _g = lock();
     look(Look::Mono);
     check("scoped_models_picker_mono_100", 100);
+}
+
+/// A verified model that is on (`text + image`), a tagged one that is off
+/// (`image model only`), and an unverified one with no fact.
+fn image_fixture() -> (Vec<Model>, Vec<ScopedModel>) {
+    let models = vec![
+        model("openai-codex", "gpt-6-luna", "GPT-6 Luna"),
+        model("opencode-go", "grok-4.7", "Grok 4.7"),
+        model("openai", "gpt-5", "GPT-5"),
+    ];
+    let scoped = vec![
+        ScopedModel {
+            model: "opencode-go/grok-4.7".into(),
+            effort: None,
+            category: None,
+            alias: None,
+            image: None,
+        },
+        ScopedModel {
+            model: "openai-codex/gpt-6-luna".into(),
+            effort: None,
+            category: None,
+            alias: None,
+            image: Some(ImageUse::Only),
+        },
+    ];
+    (models, scoped)
+}
+
+/// Unlike [`check`], this runs on macOS too: its hint row has no `alt` key
+/// (the reason [`check`] skips there), so the bytes match on every platform.
+fn check_image(name: &str, width: u16) {
+    let (models, scoped) = image_fixture();
+    let mut selector = ScopedModelsSelectorComponent::new(models, Some(scoped));
+    let rendered = render_golden(&mut selector, width);
+    assert_golden!(name, rendered);
+}
+
+#[test]
+fn scoped_models_picker_image_100() {
+    let _g = lock();
+    check_image("scoped_models_picker_image_100", 100);
+}
+
+/// The narrow width: the row's fact must still read, or drop as the last part.
+#[test]
+fn scoped_models_picker_image_60() {
+    let _g = lock();
+    check_image("scoped_models_picker_image_60", 60);
 }

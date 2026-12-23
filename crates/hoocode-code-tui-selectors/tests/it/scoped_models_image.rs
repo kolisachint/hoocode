@@ -1,0 +1,216 @@
+//! The image tag in `/scoped-models`: tagging, moving and untagging it, the
+//! unverified notice, `also` and `only` following the row's chat state, and
+//! what a save writes. The key is `app.models.image` (`i` by default).
+
+use hoocode_ai_types::Model;
+use hoocode_code_settings::{ImageUse, ScopedModel};
+use hoocode_code_tui_keybindings::AppKeybindingsManager;
+use hoocode_code_tui_selectors::scoped_models_selector::{
+    ScopedModelsEvent, ScopedModelsSelectorComponent,
+};
+use hoocode_tui_render::Component;
+use serde_json::json;
+
+use crate::support::{agent_dir, lock, strip};
+
+const LUNA: &str = "openai-codex/gpt-6-luna";
+const GROK: &str = "opencode-go/grok-4.7";
+
+fn model(provider: &str, id: &str) -> Model {
+    serde_json::from_value(json!({
+        "id": id, "name": id, "api": "openai-completions", "provider": provider,
+        "baseUrl": "https://example.test", "reasoning": true, "input": ["text"],
+        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+        "contextWindow": 128000, "maxTokens": 8192,
+    }))
+    .unwrap()
+}
+
+/// Rows in this order. `luna` and `grok` are verified for images, `gpt-5` is not.
+fn models() -> Vec<Model> {
+    vec![
+        model("openai-codex", "gpt-6-luna"),
+        model("openai", "gpt-5"),
+        model("opencode-go", "grok-4.7"),
+    ]
+}
+
+fn saved(model: &str, image: Option<ImageUse>) -> ScopedModel {
+    ScopedModel {
+        model: model.into(),
+        effort: None,
+        category: None,
+        alias: None,
+        image,
+    }
+}
+
+fn press(selector: &mut ScopedModelsSelectorComponent, keys: &[&str]) {
+    for key in keys {
+        selector.handle_input(key);
+    }
+}
+
+fn text(selector: &mut ScopedModelsSelectorComponent) -> String {
+    strip(&selector.render(100))
+}
+
+/// Saves (`s`) and returns the entries the picker persists.
+fn save(selector: &mut ScopedModelsSelectorComponent) -> Vec<ScopedModel> {
+    press(selector, &["s"]);
+    selector
+        .take_events()
+        .into_iter()
+        .rev()
+        .find_map(|event| match event {
+            ScopedModelsEvent::Persist(entries) => Some(entries),
+            _ => None,
+        })
+        .expect("a save event")
+}
+
+#[test]
+fn tagging_a_verified_model_tags_it_and_all_models_stay_all_models() {
+    let _g = lock();
+    let mut selector = ScopedModelsSelectorComponent::new(models(), None);
+    assert!(text(&mut selector).contains("text + image"));
+    press(&mut selector, &["i"]);
+    let shown = text(&mut selector);
+    assert!(shown.contains("image model"), "{shown}");
+    assert!(!shown.contains("image model only"), "{shown}");
+    assert!(shown.contains("all 3 on"), "{shown}");
+    // No chat list: the tag alone, as an `only` entry.
+    assert_eq!(save(&mut selector), vec![saved(LUNA, Some(ImageUse::Only))]);
+}
+
+#[test]
+fn tagging_moves_the_tag_to_the_selected_row() {
+    let _g = lock();
+    let mut selector = ScopedModelsSelectorComponent::new(models(), None);
+    press(&mut selector, &["i", "j", "j", "i"]);
+    assert_eq!(save(&mut selector), vec![saved(GROK, Some(ImageUse::Only))]);
+}
+
+#[test]
+fn tagging_the_tagged_row_again_untags_it() {
+    let _g = lock();
+    let mut selector = ScopedModelsSelectorComponent::new(models(), None);
+    press(&mut selector, &["i", "i"]);
+    assert_eq!(save(&mut selector), Vec::new());
+}
+
+#[test]
+fn an_unverified_model_gets_the_notice_and_no_tag() {
+    let _g = lock();
+    let mut selector = ScopedModelsSelectorComponent::new(models(), None);
+    press(&mut selector, &["j", "i"]);
+    let shown = text(&mut selector);
+    assert!(
+        shown.contains("This model is not verified for images."),
+        "{shown}"
+    );
+    assert_eq!(save(&mut selector), Vec::new());
+}
+
+#[test]
+fn a_tag_on_a_row_that_is_off_for_chat_stays_off_and_reads_only() {
+    let _g = lock();
+    let mut selector =
+        ScopedModelsSelectorComponent::new(models(), Some(vec![saved(GROK, Some(ImageUse::Also))]));
+    // Row 0 is grok (on). `j` moves to luna, which is off.
+    press(&mut selector, &["j", "i"]);
+    let shown = text(&mut selector);
+    assert!(shown.contains("image model only"), "{shown}");
+    assert!(shown.contains("1 of 3 on"), "{shown}");
+    assert_eq!(
+        save(&mut selector),
+        vec![saved(GROK, None), saved(LUNA, Some(ImageUse::Only))]
+    );
+}
+
+#[test]
+fn switching_a_tagged_row_on_and_off_switches_also_and_only() {
+    let _g = lock();
+    let mut selector = ScopedModelsSelectorComponent::new(models(), Some(vec![saved(GROK, None)]));
+    press(&mut selector, &["j", "i", "\r"]);
+    assert!(text(&mut selector).contains("image model"));
+    assert_eq!(
+        save(&mut selector),
+        vec![saved(GROK, None), saved(LUNA, Some(ImageUse::Also))]
+    );
+    press(&mut selector, &["\r"]);
+    assert!(text(&mut selector).contains("image model only"));
+    assert_eq!(
+        save(&mut selector),
+        vec![saved(GROK, None), saved(LUNA, Some(ImageUse::Only))]
+    );
+}
+
+#[test]
+fn a_list_of_only_image_tags_is_all_models_and_saves_back_as_it_was() {
+    let _g = lock();
+    let mut selector =
+        ScopedModelsSelectorComponent::new(models(), Some(vec![saved(LUNA, Some(ImageUse::Only))]));
+    let shown = text(&mut selector);
+    assert!(shown.contains("all 3 on"), "{shown}");
+    assert!(!shown.contains("image model only"), "{shown}");
+    assert_eq!(save(&mut selector), vec![saved(LUNA, Some(ImageUse::Only))]);
+}
+
+#[test]
+fn a_model_named_twice_keeps_one_row_that_is_on_for_chat_when_one_entry_is_chat() {
+    let _g = lock();
+    let mut selector = ScopedModelsSelectorComponent::new(
+        models(),
+        Some(vec![saved(GROK, Some(ImageUse::Only)), saved(GROK, None)]),
+    );
+    let shown = text(&mut selector);
+    assert!(shown.contains("1 of 3 on"), "{shown}");
+    assert!(shown.contains("image model"), "{shown}");
+}
+
+#[test]
+fn typing_a_search_does_not_tag_but_types_the_letter() {
+    let _g = lock();
+    let mut selector = ScopedModelsSelectorComponent::new(models(), None);
+    press(&mut selector, &["/", "g", "r", "o", "k", "i"]);
+    let shown = text(&mut selector);
+    assert!(shown.contains("groki"), "{shown}");
+    assert!(!shown.contains("image model"), "{shown}");
+}
+
+#[test]
+fn a_rebound_image_key_tags_and_its_hint_shows_the_new_key() {
+    let _g = lock();
+    // `t` is free in this picker (picker_keymap rebinds `t` the same way).
+    AppKeybindingsManager::from_json_str(r#"{"app.models.image": "t"}"#).install();
+    let mut selector = ScopedModelsSelectorComponent::new(models(), None);
+    press(&mut selector, &["i"]);
+    assert_eq!(save(&mut selector), Vec::new(), "the old key does nothing");
+    press(&mut selector, &["t"]);
+    assert_eq!(save(&mut selector), vec![saved(LUNA, Some(ImageUse::Only))]);
+    // F1 is its escape sequence (`hoocode-tui-keys`), not the text "f1".
+    press(&mut selector, &["\x1bOP"]);
+    let help = text(&mut selector);
+    assert!(help.contains("t image model"), "{help}");
+    AppKeybindingsManager::create(Some(agent_dir())).install();
+}
+
+#[test]
+fn tagging_a_chat_row_keeps_its_alias_and_saves_it_also() {
+    let _g = lock();
+    let aliased = ScopedModel {
+        alias: Some("grok".into()),
+        ..saved(GROK, None)
+    };
+    let mut selector = ScopedModelsSelectorComponent::new(models(), Some(vec![aliased]));
+    // Row 0 is grok, on for chat: the tag makes it `also`, the alias stays.
+    press(&mut selector, &["i"]);
+    assert_eq!(
+        save(&mut selector),
+        vec![ScopedModel {
+            alias: Some("grok".into()),
+            ..saved(GROK, Some(ImageUse::Also))
+        }]
+    );
+}
