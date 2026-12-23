@@ -8,7 +8,7 @@ use hoocode_ai_types::{Model, Transport};
 use hoocode_code_agent_session::ToolSource;
 use hoocode_code_models::{parse_thinking_level, pick_image_model};
 use hoocode_code_settings::platform_targets::{get_workspace_platforms, set_platforms};
-use hoocode_code_settings::{EditorBorder, ImageUse};
+use hoocode_code_settings::{EditorBorder, ImageUse, ScopedModel, SettingsManager};
 use hoocode_code_tools::light::{measure_prompt_surface, measure_tool_schema_tokens};
 use hoocode_code_tui_selectors::settings_selector::{
     SettingsChange, SettingsConfig, SettingsSelectorComponent, ToolGroupInfo, ToolToggleInfo,
@@ -20,6 +20,7 @@ use hoocode_tui_images::get_capabilities;
 
 use crate::input_frame::set_input_frame_border;
 
+use super::models::MODELS_FLAG_NO_SAVE;
 use super::*;
 
 /// The `Image` tool's name in the tool list (`hoocode-code-tool-image`).
@@ -47,6 +48,12 @@ pub(super) fn image_model_rows(available: &[Model]) -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// Whether turning Image on must stop here: `--models` sets the scope for this run, so the image
+/// tag cannot be saved, and no tag is saved on disk already.
+fn image_needs_saved_tag(saved: &[ScopedModel], scope_from_flag: bool) -> bool {
+    scope_from_flag && !saved.iter().any(|entry| entry.image.is_some())
 }
 
 /// `a`, `a or b`, `a, b or c`: the providers of the verified image models.
@@ -265,10 +272,22 @@ impl Mode {
                     self.set_image_tool(false);
                     return;
                 }
-                let entries = self.session.settings().scoped_models().unwrap_or_default();
+                // The tag is read from the settings saved for this cwd, as the tool reads
+                // it, not from the scope in memory (`--models` replaces that one).
+                let saved = SettingsManager::create_default(self.session.cwd())
+                    .scoped_models()
+                    .unwrap_or_default();
                 let available = self.session.get_available_models();
-                if pick_image_model(&entries, &available).is_ok() {
+                if pick_image_model(&saved, &available).is_ok() {
                     self.set_image_tool(true);
+                    return;
+                }
+                // No tag can be saved this run: the image model stays off and the reason shows.
+                let scope_from_flag =
+                    hoocode_code_subagents::instance::scoped_models_override_active();
+                if image_needs_saved_tag(&saved, scope_from_flag) {
+                    self.show_settings_selector();
+                    self.show_error(MODELS_FLAG_NO_SAVE);
                     return;
                 }
                 // No usable image model: the pane gives way to a picker of the
@@ -551,5 +570,27 @@ mod tests {
     #[test]
     fn provider_list_names_the_verified_providers_in_catalog_order() {
         assert_eq!(provider_list(), "openai-codex or opencode-go");
+    }
+
+    #[test]
+    fn image_on_stops_only_when_the_flag_scope_has_no_saved_tag() {
+        let tagged = ScopedModel {
+            model: "openai-codex/gpt-6-luna".into(),
+            effort: None,
+            category: None,
+            alias: None,
+            image: Some(ImageUse::Also),
+        };
+        let untagged = ScopedModel {
+            image: None,
+            ..tagged.clone()
+        };
+        // `--models` and no tag on disk: the tag cannot be saved, so it stops.
+        assert!(image_needs_saved_tag(std::slice::from_ref(&untagged), true));
+        assert!(image_needs_saved_tag(&[], true));
+        // A tag on disk is read by the tool, so the flag does not stop it.
+        assert!(!image_needs_saved_tag(std::slice::from_ref(&tagged), true));
+        // Without `--models` the picker can save the tag, so it is not stopped here.
+        assert!(!image_needs_saved_tag(&[], false));
     }
 }
