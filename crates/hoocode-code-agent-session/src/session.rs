@@ -1617,7 +1617,12 @@ impl AgentSession {
 
     /// Activate registry tools by name (unknown names are ignored) and rebuild
     /// the system prompt. Takes effect on the next turn.
+    ///
+    /// Every activation passes here, so this is where the built-in `Image` tool
+    /// stays out while `enableImage` is off (it is then in neither the schema nor
+    /// the prompt). This takes the settings lock: a caller must not hold it.
     pub fn set_active_tools_by_name(&self, tool_names: &[String]) {
+        let image_on = lock(&self.inner.settings).enable_image();
         let (tools, valid_names): (Vec<AgentTool>, Vec<String>) = {
             let state = lock(&self.inner.state);
             tool_names
@@ -1627,6 +1632,7 @@ impl AgentSession {
                         .tool_registry
                         .iter()
                         .find(|t| t.name == *name)
+                        .filter(|t| image_on || !is_builtin_image(&t.name, &t.origin))
                         .map(|t| (t.clone(), name.clone()))
                 })
                 .unzip()
@@ -2772,6 +2778,15 @@ impl AgentSession {
 /// Whether a tool list (`--tools` / `--disallowed-tools`) takes a tool. An entry is a
 /// selector (`plugin:<p>`, `mcp:<s>`, ... see `ToolSelector`): a name matches the tool of that
 /// model-facing name, and a qualified form matches by origin. A malformed entry matches nothing.
+/// The name the built-in `Image` tool has (`hoocode_code_tool_image::IMAGE_TOOL`).
+const IMAGE_TOOL: &str = "Image";
+
+/// Whether `name` with `origin` is the built-in `Image` tool. A plugin or MCP tool of the same
+/// name is not, and is not held back by `enableImage`.
+fn is_builtin_image(name: &str, origin: &ToolOrigin) -> bool {
+    name == IMAGE_TOOL && *origin == ToolOrigin::BuiltIn
+}
+
 pub(crate) fn tool_listed(list: &HashSet<String>, name: &str, origin: &ToolOrigin) -> bool {
     list.iter().any(|entry| {
         ToolSelector::parse(entry).is_ok_and(|selector| selector.matches(name, origin))

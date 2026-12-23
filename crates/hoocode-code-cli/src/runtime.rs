@@ -28,8 +28,11 @@ use hoocode_code_models::{
 };
 use hoocode_code_resources::DefaultResourceLoaderOptions;
 use hoocode_code_session::SessionManager;
-use hoocode_code_settings::{ScopedModel as ScopedEntry, Settings, SettingsManager};
+use hoocode_code_settings::{ImageUse, ScopedModel as ScopedEntry, Settings, SettingsManager};
 use hoocode_code_tool_api::ToolDefinition;
+use hoocode_code_tool_image::{
+    create_image_tool_definition, ImageStreamFn, ImageToolOptions, ResolveImageModel,
+};
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
@@ -206,6 +209,12 @@ fn model_options(
     options
 }
 
+/// Whether a `scopedModels` entry is part of the chat scope. An `image: only` entry is not: it is
+/// the image model alone, so a list of only those means no scope (all models).
+fn is_chat_entry(entry: &ScopedEntry) -> bool {
+    entry.image != Some(ImageUse::Only)
+}
+
 /// The `--models` patterns as the run's scope entries, in flag order.
 fn cli_scope_entries(patterns: &[String]) -> Vec<ScopedEntry> {
     patterns.iter().map(|p| cli_scope_entry(p)).collect()
@@ -252,7 +261,12 @@ fn resolve_run_scope(
     auth: &dyn AuthLookup,
     diagnostics: &mut Diagnostics,
 ) -> Vec<ResolvedScoped> {
-    let entries = settings.scoped_models().unwrap_or_default();
+    let entries: Vec<ScopedEntry> = settings
+        .scoped_models()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(is_chat_entry)
+        .collect();
     if entries.is_empty() {
         return Vec::new();
     }
@@ -1095,7 +1109,7 @@ fn assemble_session(
         .then(|| background_job_registry(&session_manager, &settings));
     // main.ts: the light preset is an allowlist of the four short-schema tools
     // (their order is the active order), which also keeps extension tools off.
-    let (base_tools, custom, tools) = if light {
+    let (base_tools, mut custom, tools) = if light {
         // Still seeds the subagent env; light mode gets no Agent tool.
         subagent_tools(args, &settings, true, &cwd);
         (
@@ -1161,6 +1175,15 @@ fn assemble_session(
         ),
     );
     let settings = Arc::new(Mutex::new(settings));
+    let model_registry = Arc::new(registry);
+    if image_tool_wanted(args, interactive, is_app_server, light) {
+        custom.push(image_tool(
+            &cwd,
+            model_registry.clone(),
+            auth.clone(),
+            settings.clone(),
+        ));
+    }
     let plugin_settings = settings.clone();
     let plugin_gate = gate.clone();
     let resources = resource_loader(args, light, &cwd, &agent_dir, &settings, plugins);
@@ -1210,7 +1233,7 @@ fn assemble_session(
         agent_dir,
         auth,
         settings,
-        model_registry: Arc::new(registry),
+        model_registry,
         resource_loader: resources,
         diagnostics: Vec::new(),
     };
@@ -1296,6 +1319,63 @@ fn assemble_session(
         );
     }
     (session, services)
+}
+
+/// Whether this process registers the built-in `Image` tool. The tool is then registered even
+/// with `enableImage` off, so the setting can turn it on live (the session keeps it out of the
+/// active set while it is off). Only the interactive TUI, a root rpc process and the app-server:
+/// never print, json, the light preset, a subagent child, a warm worker or a detached run.
+fn image_tool_wanted(args: &Args, interactive: bool, is_app_server: bool, light: bool) -> bool {
+    let in_subagent = args.task_id.is_some()
+        || hoocode_code_subagents::depth::current_subagent_depth(
+            &hoocode_code_subagents::depth::ProcessEnv,
+        ) > 0;
+    if light
+        || in_subagent
+        || env_flag(hoocode_code_permissions::WARM_WORKER_ENV)
+        || crate::detached::is_detached_run()
+    {
+        return false;
+    }
+    interactive || is_app_server || args.mode == Some(Mode::Rpc)
+}
+
+/// The `Image` tool of this process. Its model is read from the settings on disk for the cwd on
+/// every call (`--models` replaces the scope only in memory, so it is not read here), among the
+/// models with auth. Its requests go through the session's auth, with `max_retries` as the
+/// tool asks.
+fn image_tool(
+    cwd: &std::path::Path,
+    registry: Arc<ModelRegistry>,
+    auth: Arc<dyn AuthLookup + Send + Sync>,
+    settings: Arc<Mutex<SettingsManager>>,
+) -> ToolDefinition {
+    let model_cwd = cwd.to_path_buf();
+    let resolve_registry = registry.clone();
+    let resolve_auth = auth.clone();
+    let resolve_model: ResolveImageModel = Arc::new(move || {
+        let settings = SettingsManager::create_default(&model_cwd);
+        let entries = settings.scoped_models().unwrap_or_default();
+        let available: Vec<Model> = resolve_registry
+            .get_available(resolve_auth.as_ref())
+            .into_iter()
+            .cloned()
+            .collect();
+        hoocode_code_models::pick_image_model(&entries, &available)
+    });
+    let shared = hoocode_code_agent_session::services::authorized_stream_fn(
+        registry,
+        auth,
+        settings,
+        Arc::new(Box::new(hoocode_ai_registry::stream_simple)),
+    );
+    let stream: ImageStreamFn =
+        Arc::new(move |model: Model, context, options| shared(model, context, options));
+    create_image_tool_definition(ImageToolOptions {
+        resolve_model,
+        stream,
+        rows: Some(hoocode_code_task_store::task_store()),
+    })
 }
 
 /// MCP servers start in this process only when its tool list can use them: no `--tools` list
@@ -2082,7 +2162,8 @@ impl AppServerSessions {
             .cloned()
             .collect();
         let scoped = resolve_scoped_models(&entries, &available);
-        (settings, !entries.is_empty(), scoped)
+        let has_scope = entries.iter().any(is_chat_entry);
+        (settings, has_scope, scoped)
     }
 
     /// The scope entry `name` (an alias, `id`, `provider/id`, or a part of the
@@ -4096,5 +4177,69 @@ mod run_guard_tests {
         let mut guard = TokenGuard::new(Some(1000));
         assert_eq!(guard.on_turn_end(1200), vec![steer(LIMIT_1000)]);
         assert!(guard.reached);
+    }
+}
+
+#[cfg(test)]
+mod image_tool_tests {
+    use super::{image_tool_wanted, is_chat_entry, Args, ImageUse, ScopedEntry};
+
+    fn args(argv: &[&str]) -> Args {
+        crate::args::parse_args(&argv.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+    }
+
+    fn entry(model: &str, image: Option<ImageUse>) -> ScopedEntry {
+        ScopedEntry {
+            model: model.into(),
+            effort: None,
+            category: None,
+            alias: None,
+            image,
+        }
+    }
+
+    #[test]
+    fn the_image_tool_is_registered_only_in_tui_rpc_and_app_server() {
+        assert!(image_tool_wanted(
+            &args(&["--mode", "rpc"]),
+            false,
+            false,
+            false
+        ));
+        assert!(image_tool_wanted(&args(&[]), true, false, false));
+        assert!(image_tool_wanted(&args(&[]), false, true, false));
+        assert!(!image_tool_wanted(
+            &args(&["-p", "start"]),
+            false,
+            false,
+            false
+        ));
+        assert!(!image_tool_wanted(
+            &args(&["--mode", "json"]),
+            false,
+            false,
+            false
+        ));
+        // Light preset, and a subagent child (a task id) of an rpc run.
+        assert!(!image_tool_wanted(
+            &args(&["--mode", "rpc"]),
+            false,
+            false,
+            true
+        ));
+        assert!(!image_tool_wanted(
+            &args(&["--mode", "rpc", "--task-id", "t1"]),
+            false,
+            false,
+            false
+        ));
+    }
+
+    /// `image: only` is not part of the chat scope; `also` and a plain entry are.
+    #[test]
+    fn an_only_entry_is_not_a_chat_entry() {
+        assert!(!is_chat_entry(&entry("a/b", Some(ImageUse::Only))));
+        assert!(is_chat_entry(&entry("a/b", Some(ImageUse::Also))));
+        assert!(is_chat_entry(&entry("a/b", None)));
     }
 }
