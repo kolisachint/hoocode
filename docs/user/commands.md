@@ -52,6 +52,8 @@ and does not open the picker.
 
 Built-in tools: **Read**, **Shell**, **Edit**, **Write** and **CodeSearch**.
 
+**Image** (creates and edits pictures) is off until you turn it on. See [images](configuration.md#images).
+
 ## Detached sessions
 
 The model can hand work to a fresh session with `SessionSpawn`. Before it starts,

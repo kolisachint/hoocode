@@ -2130,3 +2130,161 @@ fn is_drawn_follows_shown_and_rows() {
     assert!(!panel.toggle_shown(), "hidden");
     assert!(!panel.is_drawn());
 }
+
+// ---- Image rows: an Agents row with its own tag, model, clock and stop ----
+
+use hoocode_code_task_store::Task;
+
+/// An image row the way the `Image` tool publishes it: keyed, with its model,
+/// and the panel's Abort while it runs.
+fn image(key: &str, title: &str, status: TaskStatus, note: Option<&str>) -> Task {
+    task_store().upsert_keyed(
+        key,
+        title,
+        CreateTaskOptions {
+            source: Some(TaskSource::Image),
+            key: Some(key.into()),
+            subagent_mode: Some("mock/pinned".into()),
+            ..Default::default()
+        },
+        TaskPatch {
+            status: Some(status),
+            note: Some(note.map(String::from)),
+            action: Some((status == TaskStatus::InProgress).then_some(RowAction::Abort)),
+            ..Default::default()
+        },
+    )
+}
+
+#[test]
+fn image_rows_list_under_agents_next_to_the_runs_and_count_there() {
+    let _g = lock();
+    create("a plan item");
+    let run = run_with_id("Map the auth module", "bg-run-2");
+    set(run, TaskStatus::Done);
+    image(
+        "image:img-1",
+        "a fox in the snow",
+        TaskStatus::InProgress,
+        None,
+    );
+    let mut panel = TaskPanelComponent::new();
+    let lines = plain(&mut panel, 120);
+    assert!(lines[0].contains("agents 1 running"), "{lines:#?}");
+    panel.set_view(TaskPanelView::Subagents);
+    let agents = plain(&mut panel, 120);
+    let row = find(&agents, "a fox in the snow");
+    assert!(row.contains("image  a fox in the snow"), "{row}");
+    assert!(row.contains("pinned"), "the model's short name: {row}");
+    assert!(!row.contains("mock/pinned"), "{row}");
+    assert!(!row.contains("open its log") && !row.contains('◈'), "{row}");
+    assert!(find(&agents, "Map the auth module").contains("explore"));
+}
+
+#[test]
+fn an_image_row_shows_its_clock_and_model_while_it_runs() {
+    let _g = lock();
+    image("image:img-1", "a fox", TaskStatus::InProgress, None);
+    let mut panel = TaskPanelComponent::new();
+    panel.set_view(TaskPanelView::Subagents);
+    let lines = plain(&mut panel, 120);
+    let row = find(&lines, "a fox");
+    assert!(row.contains('◉'), "{row}");
+    assert!(
+        row.contains("s · pinned"),
+        "the clock, then the model: {row}"
+    );
+    assert!(panel.ticking(), "a running image row ticks the clock");
+}
+
+#[test]
+fn an_image_row_ends_done_failed_or_cancelled_with_its_reason() {
+    let _g = lock();
+    image("image:img-1", "a fox", TaskStatus::Done, None);
+    image(
+        "image:img-2",
+        "a lighthouse",
+        TaskStatus::Failed,
+        Some("quota or rate limit"),
+    );
+    image(
+        "image:img-3",
+        "a city map",
+        TaskStatus::Cancelled,
+        Some("cancelled"),
+    );
+    let mut panel = TaskPanelComponent::new();
+    panel.set_view(TaskPanelView::Subagents);
+    let lines = plain(&mut panel, 120);
+    assert!(
+        find(&lines, "a fox").contains("done · pinned"),
+        "{lines:#?}"
+    );
+    assert!(
+        find(&lines, "a lighthouse").contains("quota or rate limit · pinned"),
+        "{lines:#?}"
+    );
+    assert!(find(&lines, "a city map").contains("cancelled · pinned"));
+    assert!(!panel.ticking(), "nothing runs");
+}
+
+#[test]
+fn enter_on_an_image_row_opens_nothing() {
+    let _g = lock();
+    image("image:img-1", "a fox", TaskStatus::InProgress, None);
+    let mut panel = focused();
+    render(&mut panel, 120);
+    press(&mut panel, ENTER);
+    assert!(panel.take_events().is_empty(), "no transcript to open");
+}
+
+#[test]
+fn x_twice_on_an_image_row_aborts_it_through_its_row_action() {
+    let _g = lock();
+    let row = image("image:img-1", "a fox", TaskStatus::InProgress, None);
+    let mut panel = focused();
+    render(&mut panel, 120);
+    press(&mut panel, "x");
+    assert!(panel.take_events().is_empty(), "the first x only arms");
+    press(&mut panel, "x");
+    assert_eq!(
+        panel.take_events(),
+        vec![PanelEvent::Perform {
+            task_id: row.id,
+            action: RowAction::Abort,
+        }]
+    );
+}
+
+#[test]
+fn the_image_hint_names_stop_and_no_open_while_it_runs() {
+    let _g = lock();
+    let row = image("image:img-1", "a fox", TaskStatus::InProgress, None);
+    let foot = foot_on(TaskPanelView::Subagents);
+    assert!(foot.contains("· x stop"), "{foot}");
+    assert!(!foot.contains("enter") && !foot.contains("open"), "{foot}");
+    task_store().update(
+        row.id,
+        TaskPatch {
+            status: Some(TaskStatus::Done),
+            action: Some(None),
+            ..Default::default()
+        },
+    );
+    let foot = foot_on(TaskPanelView::Subagents);
+    assert!(
+        !foot.contains("stop"),
+        "a done image offers no stop: {foot}"
+    );
+}
+
+#[test]
+fn an_armed_image_stop_says_stop() {
+    let _g = lock();
+    image("image:img-1", "a fox", TaskStatus::InProgress, None);
+    let mut panel = focused();
+    render(&mut panel, 120);
+    press(&mut panel, "x");
+    let text = plain(&mut panel, 120).join("\n");
+    assert!(text.contains("press x again to stop"), "{text}");
+}
