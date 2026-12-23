@@ -78,6 +78,9 @@ pub struct CodexOptions {
     pub service_tier: Option<String>,
     /// `low` (default), `medium` or `high`.
     pub text_verbosity: Option<String>,
+    /// Retries of a failed SSE send. `Some(0)` turns them off; any other
+    /// value keeps the built-in count.
+    pub max_retries: Option<u32>,
     pub on_payload: Option<OnPayload>,
     /// Called for every SSE response, retried failures included.
     pub on_response: Option<OnResponse>,
@@ -165,6 +168,9 @@ pub fn stream(
         headers: options.headers.clone(),
         transport: options.transport,
         reasoning_effort: base.reasoning_effort,
+        max_retries: options
+            .max_retries
+            .map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
         on_payload: options.on_payload.clone(),
         on_response: options.on_response.clone(),
         ..CodexOptions::default()
@@ -322,6 +328,7 @@ async fn run(
         body_json,
         signal,
         options.on_response.as_ref(),
+        options.max_retries,
     )
     .await?;
     sender.push(AssistantMessageEvent::Start {
@@ -380,19 +387,25 @@ async fn sleep(ms: u64, signal: Option<&AbortSignal>) -> Result<(), CodexError> 
 
 /// The POST with retries for rate limits and transient errors. Any failure
 /// other than a usage limit or a rejected token (401, 403) is retried, as in
-/// the TS loop.
+/// the TS loop. `max_retries: Some(0)` sends once; any other value keeps
+/// `MAX_RETRIES`.
 async fn fetch_with_retries(
     model: &Model,
     headers: &[(String, String)],
     body_json: String,
     signal: Option<&AbortSignal>,
     on_response: Option<&OnResponse>,
+    max_retries: Option<u32>,
 ) -> Result<reqwest::Response, CodexError> {
     let client = hoocode_ai_util::tls::http_client_builder()
         .build()
         .map_err(|e| CodexError::other(format!("failed to build HTTP client: {e}")))?;
     let url = resolve_codex_url(&model.base_url);
-    for attempt in 0..=MAX_RETRIES {
+    let max_retries = match max_retries {
+        Some(0) => 0,
+        _ => MAX_RETRIES,
+    };
+    for attempt in 0..=max_retries {
         if aborted(signal) {
             return Err(CodexError::Aborted);
         }
@@ -417,7 +430,7 @@ async fn fetch_with_retries(
                 let error_text = abortable(signal, response.text())
                     .await?
                     .unwrap_or_default();
-                if attempt < MAX_RETRIES && is_retryable_error(status.as_u16(), &error_text) {
+                if attempt < max_retries && is_retryable_error(status.as_u16(), &error_text) {
                     sleep(BASE_DELAY_MS * 2u64.pow(attempt), signal).await?;
                     continue;
                 }
@@ -437,7 +450,7 @@ async fn fetch_with_retries(
                 error
             }
         };
-        if attempt < MAX_RETRIES && !error.message().contains("usage limit") {
+        if attempt < max_retries && !error.message().contains("usage limit") {
             sleep(BASE_DELAY_MS * 2u64.pow(attempt), signal).await?;
             continue;
         }

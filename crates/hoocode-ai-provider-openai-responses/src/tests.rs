@@ -340,6 +340,24 @@ fn http_errors_and_failed_responses_end_in_error() {
     );
 }
 
+#[test]
+fn max_retries_zero_sends_once_on_a_server_error() {
+    let server = serve_script(vec![(
+        "HTTP/1.1 500 Internal Server Error",
+        "application/json",
+        r#"{"error":{"message":"boom"}}"#,
+    )]);
+    let mut model = catalog("openai", "gpt-5.4");
+    model.base_url = server.base_url.clone();
+    let options = ResponsesOptions {
+        max_retries: Some(0),
+        ..key(ResponsesOptions::default())
+    };
+    let m = stream_responses(model, hi(), options).result_blocking();
+    assert_eq!(m.stop_reason, StopReason::Error);
+    assert_eq!(server.requests().len(), 1);
+}
+
 // --- live e2e (need OPENAI_API_KEY) ---
 
 fn live_model(id: &str) -> Option<(Model, String)> {
