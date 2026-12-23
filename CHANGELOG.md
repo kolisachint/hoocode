@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: Image is in the Tools list (2026-12-23)
+- **`Image` is a row of the Tools list in `/settings`**, with its schema cost, instead of its own top-level row. Turn it on or off there; it still uses `enableImage`. The row shows the model tagged in `/scoped-models`, or says that none is set yet.
+- **`/scoped-models` is the one place to choose the image model** (the `i` key).
+- **Images category renamed** to `Image display & input`. The Block images row now says an Image tool edit still uploads its source, after you approve it. The behaviour is unchanged.
+
 ### Fixed: a failed image says why (2026-12-23)
 - **The provider's reason is shown when an image call fails** (for example `moderation_blocked`), in place of "the model answered without an image". When the provider gives no reason, the message says so. After a refusal the model is told not to reword the prompt to get around it.
 - **The `Image` tool's description guides the prompt**: keep the user's subject, warn before asking for real, named people, and say what an edit must leave alone.

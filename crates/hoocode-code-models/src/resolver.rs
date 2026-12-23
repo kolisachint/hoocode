@@ -407,7 +407,7 @@ pub fn resolve_scoped_models(entries: &[ScopedEntry], available: &[Model]) -> Ve
 pub fn pick_image_model(entries: &[ScopedEntry], available: &[Model]) -> Result<Model, String> {
     let Some(entry) = entries.iter().find(|e| e.image.is_some()) else {
         return Err(
-            "No image model is set. The user can pick one in /settings (Image) or /scoped-models."
+            "No image model is set. The user can pick one in /settings (Tools, Image) or /scoped-models."
                 .into(),
         );
     };
@@ -435,7 +435,7 @@ pub fn pick_image_model(entries: &[ScopedEntry], available: &[Model]) -> Result<
     };
     if hoocode_ai_models::image_model(provider, id).is_none() {
         return Err(format!(
-            "{} is not verified for images. Pick a verified model in /settings (Image) or /scoped-models.",
+            "{} is not verified for images. Pick a verified model in /settings (Tools, Image) or /scoped-models.",
             entry.model
         ));
     }

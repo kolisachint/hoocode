@@ -272,8 +272,7 @@ fn opens_something_from_every_top_level_row() {
     let pane = SettingsSelectorComponent::new(pane_config(), ignore);
     for item in pane.settings_list().borrow().items() {
         // The Models row is an action: Enter asks the host for the picker.
-        // The Image row is a switch, not a submenu.
-        if item.id == "models" || item.id == "image" {
+        if item.id == "models" {
             continue;
         }
         assert!(

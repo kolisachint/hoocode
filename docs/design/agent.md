@@ -50,7 +50,7 @@ Numbers a contributor needs:
 parts: `hoocode-code-tool-image` (schema, preflight, manager, files, request, errors), the gate in
 `hoocode-code-permissions` (`GATED_TOOLS`, `describe_image`, the session-only Always), the setting
 `enableImage` and the tag in `hoocode-code-settings`, `pick_image_model` in `hoocode-code-models`,
-the `i` tag in the scoped models picker and the Image row in `/settings`, and the rows in the
+the `i` tag in the scoped models picker and the Image row in the Tools pane of `/settings`, and the rows in the
 task panel's Agents tab (`TaskSource::Image`, `RowAction::Abort`).
 
 Flow of one call:
@@ -369,6 +369,7 @@ rpc (`--mode rpc`):
 | 2026-12-23 | Only verified image models can be used: the list is `image-models.json`, and a row is added only after the live check passes. Decided with the user. |
 | 2026-12-23 | Image is build mode only, and not in print, json or subagent runs. It is off by default (`enableImage`). It works in the TUI, rpc and app-server. Decided with the user. |
 | 2026-12-23 | No retry and no fallback to another model when an image fails. The failure says why and ends with `Not retried.`. Decided with the user. |
+| 2026-12-23 | `Image` is a row of the Tools list in `/settings`, with its schema cost, and its value is `enableImage`. `/scoped-models` (the `i` tag) is the one home for its model. The Image row shows the tagged model. Decided with the user. |
 
 ## Open
 

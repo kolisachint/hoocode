@@ -1,15 +1,15 @@
   Settings  /settings  4,140 tokens per turn · prompt 1,430 · tools 2,710
- › Tools        1 on                  Tools
-   Tool output  200 lines · 8 KB      current   1 on
-   Image        false                 price     2,710 tok/turn
-   Models       all models
-   Context      3 settings            Enable or disable tools and tool groups (web, semantic
-   Behavior     6 settings            search), each priced by what its schema costs per turn.
-   Interface    8 settings            Changes persist across sessions.
-   Plugins      3 settings
-   Images       2 settings            per turn  4,140 tokens
-   Learning     5 settings            prompt    1,430 tokens
-   (1/11)                             tools     2,710 tokens
+ › Tools                  1 on        Tools
+   Tool output            200 line…   current   1 on
+   Models                 all mode…   price     2,710 tok/turn
+   Context                3 settin…
+   Behavior               6 settin…   Enable or disable tools and tool groups (web, semantic
+   Interface              8 settin…   search), each priced by what its schema costs per turn.
+   Plugins                3 settin…   Changes persist across sessions.
+   Image display & input  2 settin…
+   Learning               5 settin…   per turn  4,140 tokens
+   Advanced               6 settin…   prompt    1,430 tokens
+                                      tools     2,710 tokens
                                       Read 162 · Shell 128
  ▏ filter
  ↑↓ move · space toggle · enter open · esc close
@@ -25,64 +25,62 @@ r1 c0 fg=#2b2f36 bg=#b6d5d5
 r1 c1 fg=#00625c bg=#b6d5d5
 r1 c2 fg=#2b2f36 bg=#b6d5d5
 r1 c3-7 fg=#2b2f36 bg=#b6d5d5 bold
-r1 c8-15 fg=#2b2f36 bg=#b6d5d5
-r1 c16-19 fg=#555763 bg=#b6d5d5
-r1 c20-35 fg=#2b2f36 bg=#b6d5d5
+r1 c8-25 fg=#2b2f36 bg=#b6d5d5
+r1 c26-29 fg=#555763 bg=#b6d5d5
+r1 c30-35 fg=#2b2f36 bg=#b6d5d5
 r1 c36 fg=#2b2f36 bg=#dfdfea
 r1 c37-99 fg=#2b2f36 bg=#cdd2e6
-r2 c0-15 fg=#2b2f36 bg=#dfdfea
-r2 c16-31 fg=#555763 bg=#dfdfea
-r2 c32-36 fg=#2b2f36 bg=#dfdfea
+r2 c0-25 fg=#2b2f36 bg=#dfdfea
+r2 c26-34 fg=#555763 bg=#dfdfea
+r2 c35-36 fg=#2b2f36 bg=#dfdfea
 r2 c37 fg=#2b2f36 bg=#cdd2e6
 r2 c38-47 fg=#555763 bg=#cdd2e6
 r2 c48-99 fg=#2b2f36 bg=#cdd2e6
-r3 c0-15 fg=#2b2f36 bg=#dfdfea
-r3 c16-20 fg=#555763 bg=#dfdfea
-r3 c21-36 fg=#2b2f36 bg=#dfdfea
+r3 c0-25 fg=#2b2f36 bg=#dfdfea
+r3 c26-34 fg=#555763 bg=#dfdfea
+r3 c35-36 fg=#2b2f36 bg=#dfdfea
 r3 c37 fg=#2b2f36 bg=#cdd2e6
 r3 c38-47 fg=#555763 bg=#cdd2e6
 r3 c48-99 fg=#2b2f36 bg=#cdd2e6
-r4 c0-15 fg=#2b2f36 bg=#dfdfea
-r4 c16-25 fg=#555763 bg=#dfdfea
-r4 c26-36 fg=#2b2f36 bg=#dfdfea
+r4 c0-25 fg=#2b2f36 bg=#dfdfea
+r4 c26-34 fg=#555763 bg=#dfdfea
+r4 c35-36 fg=#2b2f36 bg=#dfdfea
 r4 c37-99 fg=#2b2f36 bg=#cdd2e6
-r5 c0-15 fg=#2b2f36 bg=#dfdfea
-r5 c16-25 fg=#555763 bg=#dfdfea
-r5 c26-36 fg=#2b2f36 bg=#dfdfea
+r5 c0-25 fg=#2b2f36 bg=#dfdfea
+r5 c26-34 fg=#555763 bg=#dfdfea
+r5 c35-36 fg=#2b2f36 bg=#dfdfea
 r5 c37 fg=#2b2f36 bg=#cdd2e6
 r5 c38-91 fg=#555763 bg=#cdd2e6
 r5 c92-99 fg=#2b2f36 bg=#cdd2e6
-r6 c0-15 fg=#2b2f36 bg=#dfdfea
-r6 c16-25 fg=#555763 bg=#dfdfea
-r6 c26-36 fg=#2b2f36 bg=#dfdfea
+r6 c0-25 fg=#2b2f36 bg=#dfdfea
+r6 c26-34 fg=#555763 bg=#dfdfea
+r6 c35-36 fg=#2b2f36 bg=#dfdfea
 r6 c37 fg=#2b2f36 bg=#cdd2e6
 r6 c38-92 fg=#555763 bg=#cdd2e6
 r6 c93-99 fg=#2b2f36 bg=#cdd2e6
-r7 c0-15 fg=#2b2f36 bg=#dfdfea
-r7 c16-25 fg=#555763 bg=#dfdfea
-r7 c26-36 fg=#2b2f36 bg=#dfdfea
+r7 c0-25 fg=#2b2f36 bg=#dfdfea
+r7 c26-34 fg=#555763 bg=#dfdfea
+r7 c35-36 fg=#2b2f36 bg=#dfdfea
 r7 c37 fg=#2b2f36 bg=#cdd2e6
 r7 c38-69 fg=#555763 bg=#cdd2e6
 r7 c70-99 fg=#2b2f36 bg=#cdd2e6
-r8 c0-15 fg=#2b2f36 bg=#dfdfea
-r8 c16-25 fg=#555763 bg=#dfdfea
-r8 c26-36 fg=#2b2f36 bg=#dfdfea
+r8 c0-25 fg=#2b2f36 bg=#dfdfea
+r8 c26-34 fg=#555763 bg=#dfdfea
+r8 c35-36 fg=#2b2f36 bg=#dfdfea
 r8 c37-99 fg=#2b2f36 bg=#cdd2e6
-r9 c0-15 fg=#2b2f36 bg=#dfdfea
-r9 c16-25 fg=#555763 bg=#dfdfea
-r9 c26-36 fg=#2b2f36 bg=#dfdfea
+r9 c0-25 fg=#2b2f36 bg=#dfdfea
+r9 c26-34 fg=#555763 bg=#dfdfea
+r9 c35-36 fg=#2b2f36 bg=#dfdfea
 r9 c37 fg=#2b2f36 bg=#cdd2e6
 r9 c38-47 fg=#555763 bg=#cdd2e6
 r9 c48-99 fg=#2b2f36 bg=#cdd2e6
-r10 c0-15 fg=#2b2f36 bg=#dfdfea
-r10 c16-25 fg=#555763 bg=#dfdfea
-r10 c26-36 fg=#2b2f36 bg=#dfdfea
+r10 c0-25 fg=#2b2f36 bg=#dfdfea
+r10 c26-34 fg=#555763 bg=#dfdfea
+r10 c35-36 fg=#2b2f36 bg=#dfdfea
 r10 c37 fg=#2b2f36 bg=#cdd2e6
 r10 c38-47 fg=#555763 bg=#cdd2e6
 r10 c48-99 fg=#2b2f36 bg=#cdd2e6
-r11 c0 fg=#2b2f36 bg=#dfdfea
-r11 c1-8 fg=#555763 bg=#dfdfea
-r11 c9-36 fg=#2b2f36 bg=#dfdfea
+r11 c0-36 fg=#2b2f36 bg=#dfdfea
 r11 c37 fg=#2b2f36 bg=#cdd2e6
 r11 c38-47 fg=#555763 bg=#cdd2e6
 r11 c48-99 fg=#2b2f36 bg=#cdd2e6

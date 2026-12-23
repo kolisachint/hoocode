@@ -249,10 +249,10 @@ is no header, logo or frame; dialogs open as panes in the prompt's place.
 The `Image` tool lets the model create a picture, or edit one you name, in the
 background. It is **off** until you turn it on.
 
-1. Open `/settings` and turn **Image** on. If no image model is set, a picker
-   lists the verified models you have a login for. Pick one. Esc leaves the tool off.
+1. Open `/settings`, then **Tools**, and turn **Image** on. If no image model is set, a
+   picker lists the verified models you have a login for. Pick one. Esc leaves the tool off.
    (The same switch is `"enableImage": true` in `settings.json`.)
-2. To choose the model yourself, open `/scoped-models`, move to a model and press
+2. The image model is chosen in `/scoped-models`. Move to a model and press
    `i`. Only a verified model takes the tag (see the list below). The tag is kept in
    `scopedModels` as `"image": "also"`: the model is also a chat model, shown as
    `image model`. Turn the model off for chat and the tag becomes

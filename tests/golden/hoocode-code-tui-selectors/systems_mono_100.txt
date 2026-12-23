@@ -1,18 +1,18 @@
 ┌─ Settings ─ /settings  4,140 tokens per turn · prompt 1,430 · tools 2,710 ───────────────────────┐
-│ › Tools        1 on               │ Tools                                                        │
-│   Tool output  200 lines · 8 KB   │ current   1 on                                               │
-│   Image        false              │ price     2,710 tok/turn                                     │
-│   Models       all models         │                                                              │
-│   Context      3 settings         │ Enable or disable tools and tool groups (web, semantic       │
-│   Behavior     6 settings         │ search), each priced by what its schema costs per turn.      │
-│   Interface    8 settings         │ Changes persist across sessions.                             │
-│   Plugins      3 settings         │                                                              │
-│   Images       2 settings         │ per turn  4,140 tokens                                       │
-│   Learning     5 settings         │ prompt    1,430 tokens                                       │
-│   (1/11)                          │ tools     2,710 tokens                                       │
+│ › Tools                  1 on     │ Tools                                                        │
+│   Tool output            200 lin… │ current   1 on                                               │
+│   Models                 all mod… │ price     2,710 tok/turn                                     │
+│   Context                3 setti… │                                                              │
+│   Behavior               6 setti… │ Enable or disable tools and tool groups (web, semantic       │
+│   Interface              8 setti… │ search), each priced by what its schema costs per turn.      │
+│   Plugins                3 setti… │ Changes persist across sessions.                             │
+│   Image display & input  2 setti… │                                                              │
+│   Learning               5 setti… │ per turn  4,140 tokens                                       │
+│   Advanced               6 setti… │ prompt    1,430 tokens                                       │
+│                                   │ tools     2,710 tokens                                       │
 │                                   │ Read 162 · Shell 128                                         │
 │ ▏ filter                                                                                         │
 │ ↑↓ move · space toggle · enter open · esc close                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 --- styles ---
-r1 c1-20 bold
+r1 c1-30 bold

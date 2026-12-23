@@ -136,8 +136,9 @@ pub struct SettingsConfig {
     /// The "Models" row's value: `all models`, or `N models` for a saved
     /// `scopedModels` list. Enter opens the `/scoped-models` picker.
     pub scoped_models_summary: String,
-    /// The `Image` row: `enableImage`.
-    pub enable_image: bool,
+    /// The `Image` tool's model: the `provider/id` tagged `image` in
+    /// `scopedModels`, or `None` when no model is tagged yet.
+    pub image_model: Option<String>,
 }
 
 impl Default for SettingsConfig {
@@ -192,7 +193,7 @@ impl Default for SettingsConfig {
             measure_token_surface: None,
             supports_images: false,
             scoped_models_summary: "all models".into(),
-            enable_image: false,
+            image_model: None,
         }
     }
 }
@@ -209,8 +210,6 @@ pub enum SettingsChange {
         id: String,
         enabled: bool,
     },
-    /// The `Image` row. Turning it on may open the image model picker first.
-    ImageTool(bool),
     /// The answer of that picker: the chosen `provider/id` (with ` (create only)`
     /// for a model that cannot edit), or `None` for Esc.
     ImageModelPicked(Option<String>),
@@ -674,6 +673,19 @@ fn platform_submenu(
 const CORE_TOOLS: &[&str] = &["Read", "Shell", "Edit", "Write"];
 const GROUP_PREFIX: &str = "group:";
 
+/// The built-in `Image` tool (`hoocode-code-tool-image`). Its row is `enableImage`.
+const IMAGE_TOOL: &str = "Image";
+
+/// The `Image` row's detail: what the tool does, the model it uses or that
+/// none is set yet, then the project-pinned note (`pinned`, with its lead space).
+fn image_row_detail(image_model: Option<&str>, pinned: &str) -> String {
+    let model = match image_model {
+        Some(model) => format!("Model: {model}. Change it in /scoped-models."),
+        None => "No image model yet: turning this on asks for one.".to_string(),
+    };
+    format!("Let the model create and edit images. Each image asks first.\n{model}{pinned}")
+}
+
 /// The name hoocode-ts gives a tool, the key its Tools pane sorts by
 /// (`[...].sort()` over the TS names). hoocode renamed the tools, so the rows
 /// are ordered by these keys to keep the same order (Shell, Edit, Read, Write
@@ -694,10 +706,11 @@ pub fn tool_row_sort_key(name: &str) -> &str {
 }
 
 /// `ToolsSubmenu`: group switches first, then one on/off row per tool. The
-/// last core tool cannot be turned off.
+/// last core tool cannot be turned off. `image_detail` is the `Image` row's text.
 fn tools_submenu(
     tools: &[ToolToggleInfo],
     groups: &[ToolGroupInfo],
+    image_detail: &str,
     on_change: impl Fn(&str, bool) + 'static,
     on_group_change: impl Fn(&str, bool) + 'static,
     slot: DoneSlot,
@@ -727,10 +740,14 @@ fn tools_submenu(
             .then_with(|| a.name.cmp(&b.name))
     });
     let tool_items = tools.into_iter().map(|tool| {
-        let description = if CORE_TOOLS.contains(&tool.name.as_str()) {
+        let description = if tool.name == IMAGE_TOOL {
+            image_detail.to_string()
+        } else if CORE_TOOLS.contains(&tool.name.as_str()) {
             "Core tool. Disabling leaves the agent unable to perform this action in every session."
+                .to_string()
         } else {
             "Disable to remove this tool from the agent this session and every future session."
+                .to_string()
         };
         Leaf::cycle(
             &tool.name,
@@ -1447,6 +1464,8 @@ impl SettingsSelectorComponent {
             measure: config.measure_token_surface.clone(),
             last: Rc::new(RefCell::new(initial_surface.clone())),
         };
+        let image_detail =
+            image_row_detail(config.image_model.as_deref(), &pinned_note("enableImage"));
         let tools_on = config.tools.iter().filter(|t| t.enabled).count();
         let tools_off = config.tools.len() - tools_on;
 
@@ -1482,7 +1501,7 @@ impl SettingsSelectorComponent {
         leaves.push(Leaf::toggle(
             "block-images",
             "Block images",
-            "Prevent images from being sent to LLM providers",
+            "Keep images in the chat from being sent to the model. An Image tool edit still uploads its source, after you approve it.",
             config.block_images,
         ));
         leaves.push(Leaf::toggle(
@@ -1832,6 +1851,7 @@ impl SettingsSelectorComponent {
             let config = config.clone();
             let callback = callback.clone();
             let surface = surface.clone();
+            let image_detail = image_detail.clone();
             top.push(
                 Leaf::opens(
                     "tools",
@@ -1849,6 +1869,7 @@ impl SettingsSelectorComponent {
                         tools_submenu(
                             &config.tools,
                             &config.tool_groups,
+                            &image_detail,
                             move |name, enabled| {
                                 emit(
                                     &tool_callback,
@@ -1902,15 +1923,6 @@ impl SettingsSelectorComponent {
                 }),
             ));
         }
-        top.push(Leaf::toggle(
-            "image",
-            "Image",
-            format!(
-                "Let the model create and edit images. Each image asks first.{}",
-                pinned_note("enableImage")
-            ),
-            config.enable_image,
-        ));
         top.push(Leaf::cycle(
             "models",
             "Models",
@@ -1950,7 +1962,6 @@ impl SettingsSelectorComponent {
                     "skill-commands" => Some(SettingsChange::EnableSkillCommands(on)),
                     "light" => Some(SettingsChange::Light(on)),
                     "plugin-tools" => Some(SettingsChange::EnablePluginTools(on)),
-                    "image" => Some(SettingsChange::ImageTool(on)),
                     "plugin-install-scope" => {
                         PluginInstallScope::parse(value).map(SettingsChange::PluginInstallScope)
                     }
@@ -2090,8 +2101,8 @@ impl SettingsSelectorComponent {
         ));
         top.push(category_row(
             "cat-images",
-            "Images",
-            "Inline image rendering and resizing.",
+            "Image display & input",
+            "Show images in the terminal, and resize or block images in the chat.",
             ids(&[
                 "show-images",
                 "image-width-cells",
@@ -2289,8 +2300,11 @@ fn setting_detail(item: &SettingItem, inner: usize) -> Vec<Line<'static>> {
     }
     if let Some(description) = &item.description {
         detail.push(Line::raw(""));
-        for line in wrap_text_with_ansi(description, wrap_at) {
-            detail.push(Line::from(vec![Span::styled(line, pal.dim())]));
+        // A description may run to several paragraphs (`\n`), as the Image row's does.
+        for paragraph in description.split('\n') {
+            for line in wrap_text_with_ansi(paragraph, wrap_at) {
+                detail.push(Line::from(vec![Span::styled(line, pal.dim())]));
+            }
         }
     }
     detail

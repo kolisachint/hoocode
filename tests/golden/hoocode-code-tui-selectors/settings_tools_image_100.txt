@@ -1,0 +1,68 @@
+  Tools  /settings  2 settings
+ › Image  off                         Image
+   Read   on                          current   off
+                                      price     612 tok/turn
+
+                                      Let the model create and edit images. Each image asks
+                                      first.
+                                      Model: openai-codex/gpt-6-luna. Change it in
+                                      /scoped-models.
+ ▏ filter
+ ↑↓ move · space toggle · enter change · esc back
+--- styles ---
+r0 c0 fg=#e5e5e7 bg=#303043
+r0 c1-7 fg=#14141c bg=#5cc8bb bold
+r0 c8 fg=#e5e5e7 bg=#303043
+r0 c9-17 fg=#a7a7a7 bg=#303043
+r0 c18-19 fg=#e5e5e7 bg=#303043
+r0 c20-29 fg=#a7a7a7 bg=#303043
+r0 c30-99 fg=#e5e5e7 bg=#303043
+r1 c0 fg=#e5e5e7 bg=#2c3f47
+r1 c1 fg=#5cc8bb bg=#2c3f47
+r1 c2 fg=#e5e5e7 bg=#2c3f47
+r1 c3-7 fg=#e5e5e7 bg=#2c3f47 bold
+r1 c8-9 fg=#e5e5e7 bg=#2c3f47
+r1 c10-12 fg=#a7a7a7 bg=#2c3f47
+r1 c13-35 fg=#e5e5e7 bg=#2c3f47
+r1 c36 fg=#e5e5e7 bg=#303043
+r1 c37-99 fg=#e5e5e7 bg=#363854
+r2 c0-9 fg=#e5e5e7 bg=#303043
+r2 c10-11 fg=#a7a7a7 bg=#303043
+r2 c12-36 fg=#e5e5e7 bg=#303043
+r2 c37 fg=#e5e5e7 bg=#363854
+r2 c38-47 fg=#a7a7a7 bg=#363854
+r2 c48-99 fg=#e5e5e7 bg=#363854
+r3 c0-36 fg=#e5e5e7 bg=#303043
+r3 c37 fg=#e5e5e7 bg=#363854
+r3 c38-47 fg=#a7a7a7 bg=#363854
+r3 c48-99 fg=#e5e5e7 bg=#363854
+r4 c0-36 fg=#e5e5e7 bg=#303043
+r4 c37-99 fg=#e5e5e7 bg=#363854
+r5 c0-36 fg=#e5e5e7 bg=#303043
+r5 c37 fg=#e5e5e7 bg=#363854
+r5 c38-90 fg=#a7a7a7 bg=#363854
+r5 c91-99 fg=#e5e5e7 bg=#363854
+r6 c0-36 fg=#e5e5e7 bg=#303043
+r6 c37 fg=#e5e5e7 bg=#363854
+r6 c38-43 fg=#a7a7a7 bg=#363854
+r6 c44-99 fg=#e5e5e7 bg=#363854
+r7 c0-36 fg=#e5e5e7 bg=#303043
+r7 c37 fg=#e5e5e7 bg=#363854
+r7 c38-81 fg=#a7a7a7 bg=#363854
+r7 c82-99 fg=#e5e5e7 bg=#363854
+r8 c0-36 fg=#e5e5e7 bg=#303043
+r8 c37 fg=#e5e5e7 bg=#363854
+r8 c38-52 fg=#a7a7a7 bg=#363854
+r8 c53-99 fg=#e5e5e7 bg=#363854
+r9 c0-1 fg=#e5e5e7 bg=#393949
+r9 c2-8 fg=#a7a7a7 bg=#393949
+r9 c9-99 fg=#e5e5e7 bg=#393949
+r10 c0-2 fg=#e5e5e7 bg=#303043
+r10 c3-10 fg=#a7a7a7 bg=#303043
+r10 c11-15 fg=#e5e5e7 bg=#303043
+r10 c16-25 fg=#a7a7a7 bg=#303043
+r10 c26-30 fg=#e5e5e7 bg=#303043
+r10 c31-40 fg=#a7a7a7 bg=#303043
+r10 c41-43 fg=#e5e5e7 bg=#303043
+r10 c44-48 fg=#a7a7a7 bg=#303043
+r10 c49-99 fg=#e5e5e7 bg=#303043
