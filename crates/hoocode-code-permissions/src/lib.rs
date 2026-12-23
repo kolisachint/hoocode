@@ -1063,10 +1063,14 @@ fn plain_text(text: &str) -> String {
     kept.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The label that starts the Image call's prompt line (every field line is a label 8 columns wide,
+/// then its value).
+pub const IMAGE_PROMPT_LABEL: &str = "Prompt  ";
+
 /// The Image call's approval detail, one line per field the call gave: what it makes, the source
 /// image of an edit and the provider it is uploaded to, the model and the shape. The prompt is
-/// cut at 600 characters. `input` is the preflighted call, so `model` and the absolute
-/// `source_image` are there.
+/// cut at 600 characters, and the cut says how many characters it left out. `input` is the
+/// preflighted call, so `model` and the absolute `source_image` are there.
 fn describe_image(input: &Value) -> String {
     const PROMPT_CHARS: usize = 600;
     let field = |k: &str| {
@@ -1082,11 +1086,12 @@ fn describe_image(input: &Value) -> String {
         None => "Image".to_string(),
     }];
     if let Some(prompt) = field("prompt") {
+        let total = prompt.chars().count();
         let mut cut: String = prompt.chars().take(PROMPT_CHARS).collect();
-        if prompt.chars().count() > PROMPT_CHARS {
-            cut.push('…');
+        if total > PROMPT_CHARS {
+            cut = format!("{cut}… (+{} more characters)", total - PROMPT_CHARS);
         }
-        lines.push(format!("Prompt  {cut}"));
+        lines.push(format!("{IMAGE_PROMPT_LABEL}{cut}"));
     }
     let model = field("model");
     if action.as_deref() == Some("edit") {
