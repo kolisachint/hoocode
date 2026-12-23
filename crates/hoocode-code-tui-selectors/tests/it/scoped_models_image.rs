@@ -108,7 +108,7 @@ fn an_unverified_model_gets_the_notice_and_no_tag() {
     let shown = text(&mut selector);
     assert!(
         shown.contains(
-            "This model is not verified for images. Search \"image\", move to one, esc twice, then i."
+            "Not verified for images. Search \"image\", pick one, esc twice, then i, then s."
         ),
         "{shown}"
     );
@@ -238,17 +238,32 @@ fn the_not_verified_notice_fits_one_row_and_cuts_with_an_ellipsis_when_narrow() 
         }
         let notice = lines
             .iter()
-            .find(|l| l.contains("not verified"))
+            .find(|l| l.contains("Not verified"))
             .expect("the notice row");
-        if width == 100 {
+        // Whole at 80 and wider; cut with `…` below that.
+        if width >= 80 {
             assert!(
-                notice.contains("move to one, esc twice, then i."),
-                "cut at 100: {notice}"
+                notice.contains("pick one, esc twice, then i, then s."),
+                "cut at {width}: {notice}"
             );
+            assert!(!notice.contains('…'), "{notice}");
         } else {
             assert!(notice.contains('…'), "not cut at {width}: {notice}");
         }
     }
+}
+
+/// The notice names the keys the keymap gives, so a rebound key is the one it shows.
+#[test]
+fn the_notice_names_the_rebound_image_and_save_keys() {
+    let _g = lock();
+    AppKeybindingsManager::from_json_str(r#"{"app.models.image": "t", "app.models.save": "w"}"#)
+        .install();
+    let mut selector = ScopedModelsSelectorComponent::new(models(), None);
+    press(&mut selector, &["j", "t"]);
+    let shown = text(&mut selector);
+    assert!(shown.contains("then t, then w."), "{shown}");
+    AppKeybindingsManager::create(Some(agent_dir())).install();
 }
 
 #[test]

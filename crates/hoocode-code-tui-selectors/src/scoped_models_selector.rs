@@ -13,6 +13,7 @@ use hoocode_code_settings::{ImageUse, ModelCategoryName, ScopedModel};
 use hoocode_code_tui_keybindings::{key_hint_text, key_text};
 use hoocode_code_tui_theme::style_input;
 use hoocode_code_tui_widgets::console::{help_rows, query_row, Console};
+use hoocode_code_tui_widgets::pane::PaneStyle;
 use hoocode_tui_components::{Input, PickerCursor};
 use hoocode_tui_fuzzy::fuzzy_filter;
 use hoocode_tui_keys::{get_keybindings, matches_key};
@@ -608,10 +609,10 @@ impl ScopedModelsSelectorComponent {
                 extras.image = None;
             }
         } else if image_model(&item.model.provider, &item.model.id).is_none() {
-            state.notice = Some(
-                "This model is not verified for images. Search \"image\", move to one, esc twice, then i."
-                    .into(),
-            );
+            let (image, save) = (key_text("app.models.image"), key_text("app.models.save"));
+            state.notice = Some(format!(
+                "Not verified for images. Search \"image\", pick one, esc twice, then {image}, then {save}."
+            ));
             return;
         } else {
             for extras in state.extras.values_mut() {
@@ -656,8 +657,11 @@ impl Component for ScopedModelsSelectorComponent {
         console.rows = rows;
         console.selected = selected;
         if let Some(notice) = &state.notice {
-            // One row: a notice wider than the row is cut with `…` at a word.
-            let text = truncate_at_word(&format!("  {notice}"), console.row_width(width as usize));
+            // One row. A bottom row is padded a cell at each side of the pane, and the
+            // monochrome frame takes two more; a notice wider than that is cut with `…` at a word.
+            let frame = if PaneStyle::current().mono { 2 } else { 0 };
+            let budget = (width as usize).saturating_sub(frame + 2);
+            let text = truncate_at_word(&format!(" {notice}"), budget);
             console.bottom = vec![Line::from(vec![Span::styled(text, pal.dim())])];
         } else if state.filtered.is_empty() {
             console.bottom = vec![Line::from(vec![Span::styled(

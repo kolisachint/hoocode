@@ -8,10 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed: Image is in the Tools list (2026-12-23)
-- **`Image` is a row of the Tools list in `/settings`**, with its schema cost, instead of its own top-level row. Turn it on or off there; it still uses `enableImage`. The row shows the model tagged in `/scoped-models`, or says that none is set yet.
-- **`/scoped-models` is the one place to choose the image model** (the `i` key). Press `/` and type `image` to list the image models first. To tag one, move to it, press esc twice, then `i`.
-- **Review fixes:** a Tools toggle holds when the submenu reopens, and the Tools value counts it. `Image` no longer copies a repo's `disabledTools` into your settings. A pick shows `Image is on, with <model>`. The repo note on `enableImage` says it applies at once.
-- **Images category renamed** to `Image display`. The Block images row now says an Image tool edit still uploads its source, after you approve it. The behaviour is unchanged.
+- **`Image` is a row of the Tools list** in `/settings`, with its schema cost. It replaces the top-level row and still uses `enableImage`. The row names the model tagged in `/scoped-models`, or says none is set yet.
+- **Search `image` in `/scoped-models`** to list the image models first. To tag one: move to it, press `esc` twice, `i`, then `s` to save.
+- **The Images category is `Image display`.** Block images now says an Image tool edit still uploads its source, after you approve it.
+
+### Fixed: Tools list fixes (2026-12-23)
+- **A toggle holds when you reopen the Tools list**, and the count on the Tools row is current.
+- **A repo's `enableImage` wins.** Image follows it, and the status says when the repo keeps Image off or on.
+- **Image no longer copies a repo's `disabledTools` into your settings.**
+- **Esc after a search keeps the cursor on the same model** in `/scoped-models`.
 
 ### Fixed: a failed image says why (2026-12-23)
 - **The provider's reason is shown when an image call fails** (for example `moderation_blocked`), in place of "the model answered without an image". When the provider gives no reason, the message says so. After a refusal the model is told not to reword the prompt to get around it.

@@ -57,6 +57,16 @@ fn image_needs_saved_tag(pick_failed: bool, scope_from_flag: bool) -> bool {
     pick_failed && scope_from_flag
 }
 
+/// The status when a repo's `enableImage` wins over the value asked for; `None`
+/// when the two agree.
+fn repo_keeps_image(asked: bool, effective: bool) -> Option<&'static str> {
+    match (asked, effective) {
+        (true, false) => Some("This repo's settings keep Image off"),
+        (false, true) => Some("This repo's settings keep Image on"),
+        _ => None,
+    }
+}
+
 /// The `Image` row's switch: `enableImage`. The user's own `disabledTools`
 /// loses `Image` when it holds it, and is written only then. The merged list
 /// (with a repo's entries) is not used: `set` writes the global file, so a
@@ -530,17 +540,27 @@ impl Mode {
         self.show_selector("Image model · /settings", rows, answer);
     }
 
-    /// Sets `enableImage` and the live tool (see `write_image_switch`).
+    /// Sets `enableImage` and the live tool (see `write_image_switch`). The
+    /// merged value applies, so a repo's `enableImage` wins over the user's: the
+    /// live tool and the status follow it. When it differs from `enabled`, an
+    /// open pane is rebuilt to show the value that applies.
     fn set_image_tool(&mut self, enabled: bool) {
         write_image_switch(&mut self.session.settings(), enabled);
+        let effective = self.session.settings().enable_image();
         let registered = self.session.get_tool_definition(IMAGE_TOOL).is_some();
         let mut active = self.session.get_active_tool_names();
         active.retain(|n| n != IMAGE_TOOL);
-        if enabled && registered {
+        if effective && registered {
             active.push(IMAGE_TOOL.to_string());
         }
+        // No settings lock is held here: `set_active_tools_by_name` takes it.
         self.session.set_active_tools_by_name(&active);
-        if enabled && !registered {
+        if let Some(note) = repo_keeps_image(enabled, effective) {
+            self.show_status(note);
+            if matches!(self.picker, Some(ActivePicker::Settings(_))) {
+                self.show_settings_selector();
+            }
+        } else if effective && !registered {
             self.show_status("Image is on from the next session");
         }
     }
@@ -563,8 +583,14 @@ impl Mode {
             match model.map(|m| self.tag_image_model(&m)) {
                 Some(Ok(())) => {
                     self.set_image_tool(true);
-                    // Not registered yet: `set_image_tool` already said it is on from the next session.
-                    if self.session.get_tool_definition(IMAGE_TOOL).is_some() {
+                    // Said only when it is on now: `set_image_tool` names a repo's pin
+                    // and a tool that is on from the next session.
+                    if self
+                        .session
+                        .get_active_tool_names()
+                        .iter()
+                        .any(|t| t == IMAGE_TOOL)
+                    {
                         self.show_status(&format!("Image is on, with {reference}"));
                     }
                 }
@@ -640,6 +666,41 @@ mod tests {
     fn user_file(agent: &tempfile::TempDir) -> serde_json::Value {
         let text = std::fs::read_to_string(agent.path().join("settings.json")).unwrap();
         serde_json::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn the_pin_decides_the_effective_image_value_and_the_note_names_it() {
+        // (repo pin, user asks, effective, note)
+        let cases = [
+            (
+                Some(false),
+                true,
+                false,
+                Some("This repo's settings keep Image off"),
+            ),
+            (
+                Some(true),
+                false,
+                true,
+                Some("This repo's settings keep Image on"),
+            ),
+            (None, true, true, None),
+            (None, false, false, None),
+        ];
+        for (pin, asked, effective, note) in cases {
+            let repo = match pin {
+                Some(value) => json!({"enableImage": value}),
+                None => json!({}),
+            };
+            let (_agent, _cwd, mut settings) = scoped_settings(json!({}), repo);
+            write_image_switch(&mut settings, asked);
+            assert_eq!(
+                settings.enable_image(),
+                effective,
+                "pin {pin:?}, asked {asked}"
+            );
+            assert_eq!(repo_keeps_image(asked, settings.enable_image()), note);
+        }
     }
 
     #[test]
