@@ -9,10 +9,12 @@ use std::future::Future;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use base64::Engine as _;
 use hoocode_agent_types::{AgentToolCall, AgentToolResult};
 use hoocode_ai_models::{image_model, image_models, ImageModel};
+use hoocode_ai_stream::AssistantMessageEventStream;
 use hoocode_ai_types::{AbortSignal, AssistantMessage, Content, Model, StopReason};
 use hoocode_code_media::clipboard_image::extension_for_image_mime_type;
 use hoocode_code_media::{detect_supported_image_mime_type, resize_image, ImageResizeOptions};
@@ -26,7 +28,7 @@ use serde_json::json;
 use tokio::runtime::{Handle, RuntimeFlavor};
 
 use crate::errors::{failed_text, from_provider, no_image, Failure, Reason};
-use crate::files::{ensure_dir, format_id, ids_on_disk, images_dir, save_image};
+use crate::files::{ensure_dir, format_id, ids_on_disk, images_dir, save_image_free};
 use crate::header;
 use crate::preflight::Canonical;
 use crate::request::{
@@ -419,28 +421,38 @@ async fn generate(
     });
     let answer = match (options.stream)(model.clone(), context, request) {
         Err(error) => Err(from_provider(&model.provider, &error.to_string())),
-        Ok(stream) => tokio::select! {
-            result = tokio::time::timeout(RUN_TIMEOUT, stream.result()) => match result {
-                Ok(message) => Ok(message),
-                Err(_) => {
-                    child.abort();
-                    Err(Failure::plain(
-                        Reason::Timeout,
-                        "the image did not finish in 4 minutes. The provider may still have counted it.",
-                    ))
-                }
-            },
-            _ = child.cancelled() => Err(Failure::plain(
-                Reason::Cancelled,
-                "cancelled. The provider may still have counted it.",
-            )),
-        },
+        Ok(stream) => await_answer(stream, child, RUN_TIMEOUT).await,
     };
     if let Some(task) = forward {
         task.abort();
     }
     let message = answer?;
     save_answer(&message, &model, canonical, claim)
+}
+
+/// Waits for the answer of one stream. It ends on the run timeout (which aborts `child`, so
+/// the provider stops too) or on the abort of `child` (the panel's Abort, the run's signal).
+async fn await_answer(
+    stream: AssistantMessageEventStream,
+    child: AbortSignal,
+    timeout: Duration,
+) -> Result<AssistantMessage, Failure> {
+    tokio::select! {
+        result = tokio::time::timeout(timeout, stream.result()) => match result {
+            Ok(message) => Ok(message),
+            Err(_) => {
+                child.abort();
+                Err(Failure::plain(
+                    Reason::Timeout,
+                    "the image did not finish in 4 minutes. The provider may still have counted it.",
+                ))
+            }
+        },
+        _ = child.cancelled() => Err(Failure::plain(
+            Reason::Cancelled,
+            "cancelled. The provider may still have counted it.",
+        )),
+    }
 }
 
 /// Reads the source for the model: the bytes as base64, resized to the defaults when needed.
@@ -529,19 +541,28 @@ fn save_answer(
             format!("{e}. The provider may still have counted it."),
         )
     })?;
-    let path = save_image(&claim.dir, claim.id, ext, &bytes, &unique_token()).map_err(|e| {
-        Failure::plain(
-            Reason::Error,
-            format!("the image was made but could not be saved: {e}. The provider may still have counted it."),
-        )
-    })?;
+    // The name reserved at the placeholder may be taken by now: the image still gets saved,
+    // under the next free id, and the result names that id.
+    let (saved, path) =
+        save_image_free(&claim.dir, claim.id, ext, &bytes, &unique_token()).map_err(|e| {
+            Failure::plain(
+                Reason::Error,
+                format!("the image was made but could not be saved: {e}. The provider may still have counted it."),
+            )
+        })?;
 
-    let label = format_id(claim.id);
+    let label = format_id(saved);
     let mut text = format!(
         "{label} done. Saved to {} ({width}\u{d7}{height}, {}). Use Read to look at it.",
         path.display(),
         canonical.model
     );
+    if saved != claim.id {
+        text.push_str(&format!(
+            " {} was taken, so the image is {label}.",
+            format_id(claim.id)
+        ));
+    }
     if let Some(ratio) = canonical.ratio {
         if shape_is_off(width, height, ratio) {
             text.push_str(&format!(
@@ -592,6 +613,20 @@ mod tests {
         assert!(!shape_is_off(1024, 1820, AspectRatio::Tall916));
         assert!(shape_is_off(1024, 1024, AspectRatio::Tall916));
         assert!(!shape_is_off(1024, 1024, AspectRatio::Square));
+    }
+
+    #[test]
+    fn a_stream_that_never_ends_times_out_and_stops_the_provider() {
+        let stream = hoocode_ai_stream::create_assistant_message_event_stream();
+        let child = AbortSignal::new();
+        let failure = hoocode_runtime::block_on_entry(await_answer(
+            stream,
+            child.clone(),
+            Duration::from_millis(20),
+        ))
+        .expect_err("no answer in time");
+        assert_eq!(failure.reason, Reason::Timeout);
+        assert!(child.aborted(), "the provider's signal is fired");
     }
 
     #[test]

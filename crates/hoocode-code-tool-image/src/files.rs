@@ -122,6 +122,40 @@ pub fn check_source_file(path: &Path, shown: &str) -> Result<&'static str, Strin
         .ok_or_else(|| format!("source_image \"{shown}\" is not a PNG, JPEG, GIF or WebP image."))
 }
 
+/// How many ids [`save_image_free`] tries before it gives up.
+const SAVE_TRIES: u32 = 100;
+
+/// Why [`save_image`] did not write.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SaveError {
+    /// The name is taken. Nothing was written, nothing was overwritten.
+    Taken,
+    /// Anything else, as the message the model reads.
+    Failed(String),
+}
+
+/// Saves `bytes` as the first free `img-<n>.<ext>` from `first` up. Returns the id it took and
+/// the path. A paid image is never lost to a name that is taken: the next free id is used.
+pub fn save_image_free(
+    dir: &Path,
+    first: u32,
+    ext: &str,
+    bytes: &[u8],
+    tag: &str,
+) -> Result<(u32, PathBuf), String> {
+    for n in first..first.saturating_add(SAVE_TRIES) {
+        match save_image(dir, n, ext, bytes, tag) {
+            Ok(path) => return Ok((n, path)),
+            Err(SaveError::Taken) => continue,
+            Err(SaveError::Failed(message)) => return Err(message),
+        }
+    }
+    Err(format!(
+        "the names from {} on are all taken",
+        format_id(first)
+    ))
+}
+
 /// Saves `bytes` as `img-<n>.<ext>` in `dir` and returns the path. The bytes go to a temp file
 /// first, then are linked to the final name, which fails when the name is taken. An existing
 /// file is never overwritten.
@@ -131,7 +165,7 @@ pub fn save_image(
     ext: &str,
     bytes: &[u8],
     tag: &str,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, SaveError> {
     let target = dir.join(format!("{}.{ext}", format_id(n)));
     let temp = dir.join(format!(".{}.{tag}.tmp", format_id(n)));
     let mut options = OpenOptions::new();
@@ -146,18 +180,18 @@ pub fn save_image(
         .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()));
     if let Err(e) = written {
         let _ = std::fs::remove_file(&temp);
-        return Err(format!("cannot write {}: {e}", temp.display()));
+        return Err(SaveError::Failed(format!(
+            "cannot write {}: {e}",
+            temp.display()
+        )));
     }
     let saved = match std::fs::hard_link(&temp, &target) {
         Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(format!(
-            "{} exists already; it was not overwritten",
-            target.display()
-        )),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(SaveError::Taken),
         // No hard links on this file system: rename, after checking the name is free.
         Err(_) if !target.exists() => std::fs::rename(&temp, &target)
-            .map_err(|e| format!("cannot save {}: {e}", target.display())),
-        Err(e) => Err(format!("cannot save {}: {e}", target.display())),
+            .map_err(|e| SaveError::Failed(format!("cannot save {}: {e}", target.display()))),
+        Err(_) => Err(SaveError::Taken),
     };
     let _ = std::fs::remove_file(&temp);
     saved.map(|()| target)
@@ -191,7 +225,7 @@ mod tests {
         let first = save_image(root.path(), 1, "png", b"one", "a").expect("first save");
         assert_eq!(std::fs::read(&first).unwrap(), b"one");
         let second = save_image(root.path(), 1, "png", b"two", "b");
-        assert!(second.is_err(), "the name is taken");
+        assert_eq!(second, Err(SaveError::Taken), "the name is taken");
         assert_eq!(
             std::fs::read(&first).unwrap(),
             b"one",
@@ -199,6 +233,21 @@ mod tests {
         );
         let leftovers: Vec<_> = std::fs::read_dir(root.path()).unwrap().flatten().collect();
         assert_eq!(leftovers.len(), 1, "no temp file is left behind");
+    }
+
+    #[test]
+    fn a_taken_name_takes_the_next_free_id() {
+        let root = tempfile::tempdir().expect("temp dir");
+        ensure_dir(root.path()).expect("dir");
+        std::fs::write(root.path().join("img-2.png"), b"theirs").unwrap();
+        let (n, path) = save_image_free(root.path(), 2, "png", b"ours", "a").expect("saved");
+        assert_eq!(n, 3);
+        assert_eq!(path.file_name().unwrap(), "img-3.png");
+        assert_eq!(
+            std::fs::read(root.path().join("img-2.png")).unwrap(),
+            b"theirs"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"ours");
     }
 
     #[test]

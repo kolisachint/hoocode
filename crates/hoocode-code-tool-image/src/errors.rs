@@ -91,8 +91,24 @@ fn contains_any(message: &str, words: &[&str]) -> bool {
     words.iter().any(|word| message.contains(word))
 }
 
+/// Whether the status number `code` is in `message` as a whole number: `429` matches in
+/// `HTTP 429` but not in a request id such as `4290123` or `x1429`.
+fn has_status(message: &str, code: &str) -> bool {
+    let bytes = message.as_bytes();
+    message.match_indices(code).any(|(at, _)| {
+        let before = at.checked_sub(1).and_then(|i| bytes.get(i));
+        let after = bytes.get(at + code.len());
+        !before.is_some_and(u8::is_ascii_digit) && !after.is_some_and(u8::is_ascii_digit)
+    })
+}
+
+/// Words that are in `message`, or status numbers that are (as whole numbers).
+fn mentions(message: &str, words: &[&str], codes: &[&str]) -> bool {
+    contains_any(message, words) || codes.iter().any(|code| has_status(message, code))
+}
+
 /// The class of a provider's error message. Policy is checked before login: a policy refusal
-/// can come with a 403. Words are matched in lower case.
+/// can come with a 403. Words are matched in lower case; status numbers only as whole numbers.
 pub fn classify(message: &str) -> Reason {
     let lower = message.to_lowercase();
     if contains_any(
@@ -107,7 +123,7 @@ pub fn classify(message: &str) -> Reason {
         ],
     ) {
         Reason::Policy
-    } else if contains_any(
+    } else if mentions(
         &lower,
         &[
             "usage limit",
@@ -116,21 +132,18 @@ pub fn classify(message: &str) -> Reason {
             "rate_limit",
             "ratelimit",
             "too many requests",
-            "429",
             "insufficient",
             "out of credit",
             "credit balance",
             "billing",
             "payment required",
-            "402",
         ],
+        &["429", "402"],
     ) {
         Reason::Quota
-    } else if contains_any(
+    } else if mentions(
         &lower,
         &[
-            "401",
-            "403",
             "unauthorized",
             "forbidden",
             "token expired",
@@ -140,11 +153,13 @@ pub fn classify(message: &str) -> Reason {
             "api key",
             "authentication",
         ],
+        &["401", "403"],
     ) {
         Reason::Login
-    } else if contains_any(
+    } else if mentions(
         &lower,
-        &["400", "bad request", "invalid_request", "invalid request"],
+        &["bad request", "invalid_request", "invalid request"],
+        &["400"],
     ) {
         Reason::Rejected
     } else if contains_any(
@@ -229,6 +244,18 @@ mod tests {
         );
         assert_eq!(classify("403 Forbidden"), Reason::Login);
         assert_eq!(classify("401 invalid_api_key"), Reason::Login);
+    }
+
+    #[test]
+    fn status_numbers_match_only_as_whole_numbers() {
+        assert_eq!(classify("HTTP 429: slow down"), Reason::Quota);
+        assert_eq!(classify("status=403"), Reason::Login);
+        assert_eq!(classify("error 400"), Reason::Rejected);
+        assert_eq!(classify("request 4290123 failed"), Reason::Error);
+        assert_eq!(classify("request id 14012"), Reason::Error);
+        assert_eq!(classify("trace 1400ms"), Reason::Error);
+        assert_eq!(classify("req_4001"), Reason::Error);
+        assert_eq!(classify("x1429"), Reason::Error);
     }
 
     #[test]

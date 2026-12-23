@@ -29,9 +29,6 @@ pub const DESCRIPTION: &str = "Create a new image, or edit an existing one. Alwa
 /// `prompt_snippet`: one line for the system prompt's tool list.
 pub const PROMPT_SNIPPET: &str = "Create or edit an image in the background; it is saved to a file";
 
-/// `prompt_guidelines`: at most one line.
-pub const PROMPT_GUIDELINE: &str = "Image: one call per image; use Read to look at the saved file.";
-
 /// What `action` asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -166,44 +163,80 @@ pub fn parameters_schema() -> Value {
     })
 }
 
-/// `prepare_arguments`: runs before schema validation. It makes the four parameters strings
-/// (a missing or null `action` or `prompt` becomes `""`, which preflight reports; a null
-/// optional is dropped; any other value becomes its JSON text), so validation never stops a
-/// call with its own message. Unknown keys are kept as sent: preflight refuses them.
+/// `prepare_arguments`: runs before schema validation, so the schema's enums see only good
+/// values and the friendly text of preflight wins.
+///
+/// - Private keys the model sent are dropped; only this function sets them.
+/// - `action` and `aspect_ratio` accept the spellings [`Action::parse`] and
+///   [`AspectRatio::parse`] take, and are written in their canonical form.
+/// - A value that is not accepted moves to [`BAD_ACTION`] or [`BAD_ASPECT_RATIO`]. The real
+///   `aspect_ratio` key is removed; `action` gets the stand-in `create` (it is required).
+///   Preflight reads the private key and always refuses the call.
+/// - A missing or null `action` or `prompt` is `""` (preflight reports it); a null optional is
+///   dropped; any other value becomes its JSON text.
+///
+/// Unknown keys are kept as sent: preflight refuses them.
 pub fn prepare_arguments(args: Value) -> Value {
-    let Value::Object(mut map) = args else {
-        return json!({});
+    let mut map = match args {
+        Value::Object(map) => map,
+        _ => Map::new(),
     };
-    for key in ["action", "prompt"] {
-        let text = match map.get(key) {
-            None | Some(Value::Null) => String::new(),
-            Some(Value::String(text)) => text.clone(),
-            Some(other) => other.to_string(),
-        };
-        map.insert(key.to_owned(), Value::String(text));
+    map.retain(|key, _| !key.starts_with(PRIVATE_PREFIX));
+
+    let action = text_of_value(map.remove("action"));
+    match Action::parse(&action) {
+        Some(parsed) => {
+            map.insert("action".into(), json!(parsed.as_str()));
+        }
+        None => {
+            map.insert("action".into(), json!("create"));
+            map.insert(BAD_ACTION.into(), json!(action));
+        }
     }
-    for key in ["source_image", "aspect_ratio"] {
-        let replacement = match map.get(key) {
-            None | Some(Value::Null) => None,
-            Some(Value::String(_)) => continue,
-            Some(other) => Some(other.to_string()),
-        };
-        match replacement {
-            Some(text) => {
-                map.insert(key.to_owned(), Value::String(text));
-            }
-            None => {
-                map.remove(key);
+
+    let prompt = text_of_value(map.remove("prompt"));
+    map.insert("prompt".into(), json!(prompt));
+
+    match map.remove("source_image") {
+        None | Some(Value::Null) => {}
+        Some(value) => {
+            map.insert("source_image".into(), json!(text_of_value(Some(value))));
+        }
+    }
+
+    match map.remove("aspect_ratio") {
+        None | Some(Value::Null) => {}
+        Some(value) => {
+            let raw = text_of_value(Some(value));
+            if !raw.trim().is_empty() {
+                match AspectRatio::parse(&raw) {
+                    Some(ratio) => {
+                        map.insert("aspect_ratio".into(), json!(ratio.label()));
+                    }
+                    None => {
+                        map.insert(BAD_ASPECT_RATIO.into(), json!(raw));
+                    }
+                }
             }
         }
     }
     Value::Object(map)
 }
 
-/// The keys a call carried, for the unknown-parameter check.
+/// An argument's text: a string as it is, a missing or null one as `""`, anything else as its
+/// JSON text.
+fn text_of_value(value: Option<Value>) -> String {
+    match value {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(text)) => text,
+        Some(other) => other.to_string(),
+    }
+}
+
+/// The keys a call carried, for the unknown-parameter check. Private keys are not listed.
 pub fn unknown_keys(args: &Map<String, Value>) -> Vec<String> {
     args.keys()
-        .filter(|key| !PARAMS.contains(&key.as_str()))
+        .filter(|key| !key.starts_with(PRIVATE_PREFIX) && !PARAMS.contains(&key.as_str()))
         .cloned()
         .collect()
 }
@@ -239,22 +272,73 @@ mod tests {
     }
 
     #[test]
-    fn prepare_fills_required_and_drops_null_optionals() {
+    fn prepare_writes_accepted_spellings_in_canonical_form() {
         let prepared = prepare_arguments(json!({
-            "action": null,
+            "action": " Create ",
+            "prompt": "a fox",
+            "aspect_ratio": "16x9",
+        }));
+        assert_eq!(prepared["action"], json!("create"));
+        assert_eq!(prepared["aspect_ratio"], json!("16:9"));
+        assert!(prepared.get(BAD_ACTION).is_none());
+        assert!(prepared.get(BAD_ASPECT_RATIO).is_none());
+    }
+
+    #[test]
+    fn prepare_moves_a_refused_action_to_its_private_key_with_a_stand_in() {
+        let prepared = prepare_arguments(json!({"action": "make", "prompt": "a fox"}));
+        assert_eq!(prepared["action"], json!("create"));
+        assert_eq!(prepared[BAD_ACTION], json!("make"));
+        let missing = prepare_arguments(json!({"prompt": "a fox"}));
+        assert_eq!(missing["action"], json!("create"));
+        assert_eq!(missing[BAD_ACTION], json!(""));
+        let number = prepare_arguments(json!({"action": 3, "prompt": "a fox"}));
+        assert_eq!(number[BAD_ACTION], json!("3"));
+    }
+
+    #[test]
+    fn prepare_moves_a_refused_ratio_and_removes_the_real_key() {
+        let prepared = prepare_arguments(json!({"action": "create", "aspect_ratio": "vertical"}));
+        assert!(prepared.get("aspect_ratio").is_none());
+        assert_eq!(prepared[BAD_ASPECT_RATIO], json!("vertical"));
+        let numeric = prepare_arguments(json!({"action": "create", "aspect_ratio": 16}));
+        assert_eq!(numeric[BAD_ASPECT_RATIO], json!("16"));
+        let empty = prepare_arguments(json!({"action": "create", "aspect_ratio": "  "}));
+        assert!(empty.get("aspect_ratio").is_none());
+        assert!(empty.get(BAD_ASPECT_RATIO).is_none());
+    }
+
+    #[test]
+    fn prepare_fills_prompt_and_drops_null_optionals_and_keeps_unknown_keys() {
+        let prepared = prepare_arguments(json!({
+            "action": "create",
             "source_image": null,
-            "aspect_ratio": 16,
             "size": "big",
         }));
-        assert_eq!(prepared["action"], json!(""));
         assert_eq!(prepared["prompt"], json!(""));
         assert!(prepared.get("source_image").is_none());
-        assert_eq!(prepared["aspect_ratio"], json!("16"));
         assert_eq!(prepared["size"], json!("big"), "unknown keys stay as sent");
     }
 
     #[test]
-    fn prepare_turns_a_non_object_into_an_empty_call() {
-        assert_eq!(prepare_arguments(json!("x")), json!({}));
+    fn prepare_drops_private_keys_the_model_sent() {
+        let prepared = prepare_arguments(json!({
+            "action": "create",
+            "prompt": "a fox",
+            "__bad_action": "forged",
+            "__other": 1,
+        }));
+        assert!(prepared.get(BAD_ACTION).is_none());
+        assert!(prepared.get("__other").is_none());
+        assert_eq!(prepared["action"], json!("create"));
+    }
+
+    #[test]
+    fn a_non_object_becomes_a_call_with_both_problems_flagged() {
+        let prepared = prepare_arguments(json!("x"));
+        assert_eq!(
+            prepared,
+            json!({"action": "create", "prompt": "", (BAD_ACTION): ""})
+        );
     }
 }

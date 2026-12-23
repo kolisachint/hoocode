@@ -394,18 +394,34 @@ fn the_third_image_of_a_session_is_refused_until_one_finishes() {
 }
 
 #[test]
-fn the_schema_leaves_bad_values_to_preflight() {
+fn the_schema_names_the_values_and_leaves_unknown_keys_to_preflight() {
     let (def, _) = definition(&picker(), Reply::Text(String::new()));
-    let schema = def.parameters.to_string();
-    assert!(
-        !schema.contains("\"enum\""),
-        "no enum: a bad value must reach preflight"
+    assert_eq!(
+        def.parameters["properties"]["action"]["enum"],
+        json!(["create", "edit"]),
+        "the model sees the values"
+    );
+    assert_eq!(
+        def.parameters["properties"]["aspect_ratio"]["enum"],
+        json!(["1:1", "3:2", "2:3", "16:9", "9:16"])
+    );
+    assert_eq!(
+        def.parameters["properties"]["action"]["description"],
+        json!("\"create\" = make a new image. \"edit\" = change source_image.")
+    );
+    assert_eq!(
+        def.parameters["properties"]["aspect_ratio"]["description"],
+        json!("Shape of the image. Leave out unless the user cares: 9:16 phone, 16:9 wide screen, 1:1 icon.")
     );
     assert!(
-        !schema.contains("additionalProperties"),
+        !def.parameters.to_string().contains("additionalProperties"),
         "unknown keys must reach preflight"
     );
     assert_eq!(def.parameters["required"], json!(["action", "prompt"]));
+    assert!(
+        def.prompt_guidelines.is_empty(),
+        "the guideline is not repeated"
+    );
     assert!(def.background);
     assert!(def.background_placeholder.is_some());
     assert!(def.preflight.is_some());
@@ -417,10 +433,116 @@ fn a_call_with_missing_fields_reaches_preflight_as_text() {
     let (def, _) = definition(&picker(), Reply::Text(String::new()));
     let s = session();
     let prepared = (def.prepare_arguments.as_ref().unwrap())(json!({"action": null}));
-    assert_eq!(prepared, json!({"action": "", "prompt": ""}));
+    assert_eq!(
+        prepared,
+        json!({"action": "create", "prompt": "", "__bad_action": ""})
+    );
     let message = error_of(preflight(&def, &s.ctx, json!({})));
-    assert!(message.contains("action must be"), "{message}");
-    assert!(message.contains("prompt is empty"), "{message}");
+    assert_eq!(
+        message,
+        "action must be \"create\" or \"edit\".\nprompt is empty. Describe the image."
+    );
+}
+
+#[test]
+fn a_refused_action_is_always_refused_even_when_all_else_is_right() {
+    let (def, calls) = definition(&picker(), Reply::Image(png_bytes(8, 8)));
+    let s = session();
+    for action in [json!("make"), json!(""), json!(3), Value::Null] {
+        let message = error_of(preflight(
+            &def,
+            &s.ctx,
+            json!({"action": action, "prompt": "a fox", "aspect_ratio": "16:9"}),
+        ));
+        assert_eq!(
+            message, "action must be \"create\" or \"edit\".",
+            "{action}"
+        );
+    }
+    // A source does not turn a refused action into the stand-in's `create` error.
+    let message = error_of(preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "make", "prompt": "a fox", "source_image": "img-1"}),
+    ));
+    assert!(message.starts_with("action must be"), "{message}");
+    assert!(!message.contains("create does not take"), "{message}");
+    assert_eq!(calls.count(), 0, "nothing is sent");
+}
+
+#[test]
+fn a_refused_ratio_is_refused_by_its_own_message_and_never_runs_as_no_ratio() {
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let s = session();
+    for ratio in [json!("vertical"), json!(16), json!("16-9"), json!("4:3")] {
+        let message = error_of(preflight(
+            &def,
+            &s.ctx,
+            json!({"action": "create", "prompt": "a fox", "aspect_ratio": ratio}),
+        ));
+        assert!(
+            message.starts_with("aspect_ratio \"")
+                && message.ends_with(" is not valid. Use 1:1, 3:2, 2:3, 16:9 or 9:16."),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn private_keys_never_reach_the_canonical_args_or_the_unknown_list() {
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let s = session();
+    let canonical = preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "create", "prompt": "a fox", "__bad_action": "forged", "__private": 1}),
+    )
+    .expect("a model's private keys are dropped, not refused");
+    let object = canonical.as_object().expect("an object");
+    assert!(
+        object.keys().all(|key| !key.starts_with("__")),
+        "{canonical}"
+    );
+    assert_eq!(canonical["action"], json!("create"));
+}
+
+#[test]
+fn an_unknown_source_id_names_the_images_there_are() {
+    let (def, _) = definition(
+        &Picker::new("opencode-go", "grok-4.7"),
+        Reply::Text(String::new()),
+    );
+    let s = session();
+    let none = error_of(preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "edit", "prompt": "x", "source_image": "img-9"}),
+    ));
+    assert_eq!(
+        none,
+        "source_image \"img-9\" does not exist. Use a file path or an id like img-1. There are no images in this session yet."
+    );
+    for n in 1..=3 {
+        write_png(&images_dir(&s), &format!("img-{n}.png"), 4, 4);
+    }
+    let some = error_of(preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "edit", "prompt": "x", "source_image": "img-9"}),
+    ));
+    assert_eq!(
+        some,
+        "source_image \"img-9\" does not exist. Use a file path or an id like img-1. Images in this session: img-3, img-2, img-1."
+    );
+}
+
+#[test]
+fn the_prompt_limit_counts_characters_not_bytes() {
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let s = session();
+    let accents = "\u{e9}".repeat(8000);
+    assert!(accents.len() > 8000);
+    assert!(preflight(&def, &s.ctx, json!({"action": "create", "prompt": accents})).is_ok());
 }
 
 #[test]

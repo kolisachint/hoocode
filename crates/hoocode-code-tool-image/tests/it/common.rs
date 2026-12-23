@@ -11,6 +11,7 @@ use hoocode_ai_types::{
     AbortSignal, AssistantMessage, Content, Context, ImageContent, Model, SimpleStreamOptions,
     StopReason,
 };
+use hoocode_ai_util::SchemaOrigin;
 use hoocode_code_media::clipboard_image::rgba_to_png;
 use hoocode_code_tool_api::{ToolContext, ToolDefinition, ToolError, ToolOrigin};
 use hoocode_code_tool_image::{ImageStreamFn, ImageToolOptions};
@@ -247,10 +248,19 @@ pub fn start(
     })
 }
 
-/// Preflight alone, as the loop runs it before the gate.
+/// Preflight, as the loop runs it: `prepare_arguments`, then the real schema validator (the
+/// TypeBox origin, as the built-in tools use), then the preflight hook. A schema refusal is a
+/// test failure: the friendly text must come from preflight, never from the validator.
 pub fn preflight(def: &ToolDefinition, ctx: &ToolContext, args: Value) -> Result<Value, String> {
     let prepared = (def.prepare_arguments.as_ref().expect("prepare"))(args);
-    (def.preflight.as_ref().expect("preflight"))(prepared, Some(ctx))
+    let validated = hoocode_ai_util::validate_tool_arguments(
+        &def.name,
+        &def.parameters,
+        &prepared,
+        SchemaOrigin::TypeBox,
+    )
+    .unwrap_or_else(|message| panic!("the schema refused the call before preflight: {message}"));
+    (def.preflight.as_ref().expect("preflight"))(validated, Some(ctx))
 }
 
 /// Runs the background execute with the canonical arguments.

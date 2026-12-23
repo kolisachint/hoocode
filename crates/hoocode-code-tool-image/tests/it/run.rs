@@ -69,6 +69,35 @@ fn the_result_carries_no_pixels() {
 }
 
 #[test]
+fn a_name_taken_after_the_placeholder_gets_the_next_free_id_and_nothing_is_lost() {
+    let s = session();
+    let (def, _) = definition(&picker(), Reply::Image(png_bytes(18, 32)));
+    let bg = start(&def, &s.ctx, "call-1", create("a fox")).expect("preflight");
+    assert!(bg.placeholder.starts_with("img-1 started."));
+    // Another process takes img-1 while the run is in progress.
+    let theirs = write_png(&images_dir(&s), "img-1.png", 4, 4);
+    let theirs_before = std::fs::read(&theirs).unwrap();
+
+    let result = run(&def, &s.ctx, "call-1", &bg.canonical, None).expect("the image is saved");
+    let saved = images_dir(&s).join("img-2.png");
+    assert_eq!(
+        text_of(&result),
+        format!(
+            "img-2 done. Saved to {} (18\u{d7}32, opencode-go/gpt-6-luna). Use Read to look at it. img-1 was taken, so the image is img-2.",
+            saved.display()
+        )
+    );
+    assert_eq!(result.details["imageId"], json!("img-2"));
+    assert_eq!(result.details["path"], json!(saved.to_string_lossy()));
+    assert!(std::fs::read(&saved).unwrap().starts_with(b"\x89PNG"));
+    assert_eq!(
+        std::fs::read(&theirs).unwrap(),
+        theirs_before,
+        "not overwritten"
+    );
+}
+
+#[test]
 fn the_real_type_wins_over_the_reserved_extension() {
     let s = session();
     // gpt-6-luna is reserved as png, but the provider sent a JPEG.
@@ -418,6 +447,24 @@ fn the_cap_holds_two_and_frees_one_when_a_run_ends() {
         1,
         "a failure frees its slot"
     );
+}
+
+#[test]
+fn a_panic_frees_its_slot_for_the_cap() {
+    let s = session();
+    let (reserving, _) = definition(&picker(), Reply::Hang);
+    let first = start(&reserving, &s.ctx, "call-a", create("one")).expect("first");
+    let _second = start(&reserving, &s.ctx, "call-b", create("two")).expect("second");
+    assert!(preflight(&reserving, &s.ctx, create("three")).is_err());
+
+    let (panicking, _) = definition(&picker(), Reply::Panic);
+    assert_eq!(
+        error_text(run(&panicking, &s.ctx, "call-a", &first.canonical, None)),
+        "img-1 failed: the run stopped unexpectedly. Not retried."
+    );
+    assert_eq!(running_images(s.ctx.session_file.as_deref()), 1);
+    let third = start(&reserving, &s.ctx, "call-c", create("three")).expect("a slot is free");
+    assert!(third.placeholder.starts_with("img-3 started."));
 }
 
 #[test]

@@ -10,7 +10,7 @@ use serde_json::{json, Map, Value};
 
 use crate::files::{check_source_file, id_number, newest_ids};
 use crate::manager::running_in;
-use crate::schema::{ratio_list, unknown_keys, Action, AspectRatio};
+use crate::schema::{ratio_list, unknown_keys, Action, AspectRatio, BAD_ACTION, BAD_ASPECT_RATIO};
 use crate::{ImageToolOptions, MAX_RUNNING};
 
 /// The longest prompt the image model is sent.
@@ -54,8 +54,13 @@ pub fn preflight(
         ));
     }
 
-    let action = text_of(object, "action");
-    let parsed_action = Action::parse(&action);
+    // `prepare_arguments` sets the private key when the action was refused; the stand-in in
+    // `action` is never a choice the model made, so the call is refused.
+    let parsed_action = if object.contains_key(BAD_ACTION) {
+        None
+    } else {
+        Action::parse(&text_of(object, "action"))
+    };
     if parsed_action.is_none() {
         problems.push("action must be \"create\" or \"edit\".".into());
     }
@@ -71,7 +76,10 @@ pub fn preflight(
         ));
     }
 
-    let ratio_raw = text_of(object, "aspect_ratio");
+    let ratio_raw = match object.get(BAD_ASPECT_RATIO).and_then(Value::as_str) {
+        Some(refused) => refused.to_owned(),
+        None => text_of(object, "aspect_ratio"),
+    };
     let ratio = if ratio_raw.trim().is_empty() {
         None
     } else {

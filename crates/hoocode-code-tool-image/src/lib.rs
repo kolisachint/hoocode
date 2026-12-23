@@ -68,7 +68,7 @@ pub fn create_image_tool_definition(options: ImageToolOptions) -> ToolDefinition
         label: "Image".into(),
         description: schema::DESCRIPTION.into(),
         prompt_snippet: Some(schema::PROMPT_SNIPPET.into()),
-        prompt_guidelines: vec![schema::PROMPT_GUIDELINE.into()],
+        prompt_guidelines: Vec::new(),
         parameters: schema::parameters_schema(),
         prepare_arguments: Some(prepare),
         execution_mode: None,
