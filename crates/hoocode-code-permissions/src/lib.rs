@@ -19,13 +19,15 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// plugin's network request is asked as it (`ext_tools.rs`, once per origin). No built-in tool
 /// has that name, and a plugin tool named `WebFetch` is not gated by name. `SessionSpawn` starts
 /// a detached session that runs unattended, so it always asks unless `auto_allow` names it.
-pub const GATED_TOOLS: [&str; 6] = [
+/// `Image` makes a file and costs quota: it asks like a `dangerous` tool (see [`evaluate`]).
+pub const GATED_TOOLS: [&str; 7] = [
     "Shell",
     "Write",
     "Edit",
     "WebFetch",
     "ShellKill",
     "SessionSpawn",
+    "Image",
 ];
 
 /// The plugin lifecycle tools. They are not in [`GATED_TOOLS`]; in fail-closed
@@ -255,6 +257,17 @@ pub fn reach_for(tool_name: &str, input: &Value) -> Reach {
         "WebFetch" | "WebSearch" => Reach {
             read: ReachCell::off(),
             write: ReachCell::off(),
+            network: ReachCell::on(None),
+            pipe: ReachCell::off(),
+        },
+        // Image sends the prompt (and the source image, when edit names one) to the provider
+        // and saves a new file in the session's images folder.
+        "Image" => Reach {
+            read: match input.get("source_image").and_then(Value::as_str) {
+                Some(path) if !path.is_empty() => ReachCell::on(Some(path.to_string())),
+                _ => ReachCell::off(),
+            },
+            write: ReachCell::on(None),
             network: ReachCell::on(None),
             pipe: ReachCell::off(),
         },
@@ -938,6 +951,11 @@ fn describe_tool_with_origin(tool_name: &str, origin: &ToolOrigin, input: &Value
             return format!("plugin {plugin} tool {own}");
         }
     }
+    // The built-in Image detail is for the built-in tool only; an MCP or plugin tool named
+    // Image keeps its bare name.
+    if tool_name == "Image" && *origin != ToolOrigin::BuiltIn {
+        return tool_name.to_string();
+    }
     describe_tool_inner(tool_name, input)
 }
 
@@ -1028,8 +1046,70 @@ fn describe_tool_inner(tool_name: &str, input: &Value) -> String {
         ),
         "WebFetch" => format!("WebFetch {}", field("url")),
         "WebSearch" => format!("WebSearch \"{}\"", field("query")),
+        "Image" => describe_image(input),
         _ => tool_name.to_string(),
     }
+}
+
+/// One Image field as card text: control characters and bidi overrides dropped, and every run
+/// of whitespace (a newline too) one space. A model's text then cannot add card rows or send
+/// terminal escapes.
+fn plain_text(text: &str) -> String {
+    let kept: String = text
+        .chars()
+        .filter(|c| !(c.is_control() && !c.is_whitespace()))
+        .filter(|c| !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .collect();
+    kept.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The Image call's approval detail, one line per field the call gave: what it makes, the source
+/// image of an edit and the provider it is uploaded to, the model and the shape. The prompt is
+/// cut at 600 characters. `input` is the preflighted call, so `model` and the absolute
+/// `source_image` are there.
+fn describe_image(input: &Value) -> String {
+    const PROMPT_CHARS: usize = 600;
+    let field = |k: &str| {
+        input
+            .get(k)
+            .and_then(Value::as_str)
+            .map(plain_text)
+            .filter(|s| !s.is_empty())
+    };
+    let action = field("action");
+    let mut lines = vec![match &action {
+        Some(action) => format!("Image {action}"),
+        None => "Image".to_string(),
+    }];
+    if let Some(prompt) = field("prompt") {
+        let mut cut: String = prompt.chars().take(PROMPT_CHARS).collect();
+        if prompt.chars().count() > PROMPT_CHARS {
+            cut.push('…');
+        }
+        lines.push(format!("Prompt  {cut}"));
+    }
+    let model = field("model");
+    if action.as_deref() == Some("edit") {
+        if let Some(source) = field("source_image") {
+            // The provider is the part of the model id before its first `/`.
+            let provider = model
+                .as_deref()
+                .and_then(|m| m.split_once('/'))
+                .map(|(provider, _)| provider)
+                .filter(|provider| !provider.is_empty());
+            lines.push(match provider {
+                Some(provider) => format!("Source  {source}  (uploaded to {provider})"),
+                None => format!("Source  {source}"),
+            });
+        }
+    }
+    if let Some(model) = &model {
+        lines.push(format!("Model   {model}"));
+    }
+    if let Some(shape) = field("aspect_ratio") {
+        lines.push(format!("Shape   {shape}"));
+    }
+    lines.join("\n")
 }
 
 /// The gate's verdict before any prompt.
@@ -1087,6 +1167,7 @@ pub fn evaluate(
     let builtin = *origin == ToolOrigin::BuiltIn;
     let shell = builtin && tool_name == "Shell";
     let writes = builtin && (tool_name == "Write" || tool_name == "Edit");
+    let image = builtin && tool_name == "Image";
     let list = |key: &str| config::mode_list(config, &mode, key);
 
     // An unreadable deny or allow-list blocks: a malformed deny would otherwise deny nothing.
@@ -1118,6 +1199,17 @@ pub fn evaluate(
             ))
         }
         Ok(_) => {}
+    }
+    // Image makes a file and costs quota, so plan mode and any mode that denies Write or Edit
+    // block it. This comes before every allow below (auto_allow, skip_permissions).
+    if image
+        && (mode.trim().eq_ignore_ascii_case("plan")
+            || takes(&denied, "Write", &ToolOrigin::BuiltIn)
+            || takes(&denied, "Edit", &ToolOrigin::BuiltIn))
+    {
+        return Verdict::Block(format!(
+            "Tool \"Image\" is denied in mode \"{mode}\" (it makes files and costs quota). Switch to \"/mode build\" to use it."
+        ));
     }
     if shell {
         let command = input.get("command").and_then(Value::as_str).unwrap_or("");
@@ -1154,7 +1246,9 @@ pub fn evaluate(
             "Tool \"{tool_name}\" is denied in mode \"{mode}\" (it acts, and the mode denies Write/Edit)."
         ));
     }
-    let dangerous = native_hint == Some(NativeToolHint::Dangerous);
+    // Image asks like a `dangerous` native tool: skip_permissions does not let it through, and a
+    // channel that cannot ask blocks it unless `auto_allow` names it.
+    let dangerous = image || native_hint == Some(NativeToolHint::Dangerous);
     let fail_closed = match channel {
         ApprovalChannel::Ui => false,
         // print/json: nobody is asked, and the CLI prints one notice per run. A `dangerous`
@@ -1204,9 +1298,9 @@ pub fn evaluate(
     }
     // `skip_permissions` (config or `--skip-permissions`): nothing is
     // asked. The mode rules above still hold — except a `dangerous`
-    // native tool, which always asks (or is blocked where nobody can
-    // answer) unless `auto_allow` names it.
-    if config::skip_permissions(config) && native_hint != Some(NativeToolHint::Dangerous) {
+    // tool (a native one, or Image), which always asks (or is blocked
+    // where nobody can answer) unless `auto_allow` names it.
+    if config::skip_permissions(config) && !dangerous {
         return Verdict::Allow;
     }
     // `safe_shell`: a read-only command runs in every mode without asking.
@@ -1303,7 +1397,9 @@ fn session_programs(cwd: &Path, mode: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// hoocode's permission gate for one working directory.
+/// hoocode's permission gate for one working directory. One gate is built per session; its
+/// clones share the session's approvals.
+#[derive(Clone)]
 pub struct HooPermissionGate {
     cwd: PathBuf,
     channel: ApprovalChannel,
@@ -1315,7 +1411,10 @@ pub struct HooPermissionGate {
     relay: Option<Arc<dyn ClearanceRelay>>,
     /// What a detached run does with a call it parks on. Set once, after the
     /// session exists (the gate is built before it); unset means such a call is blocked.
-    park: OnceLock<ParkHandler>,
+    park: Arc<OnceLock<ParkHandler>>,
+    /// The modes in which "Always" was chosen for Image. Session-only: never written to
+    /// config, and a new gate starts empty.
+    image_always: Arc<Mutex<HashSet<String>>>,
 }
 
 impl HooPermissionGate {
@@ -1325,7 +1424,8 @@ impl HooPermissionGate {
             channel,
             ui,
             relay: None,
-            park: OnceLock::new(),
+            park: Arc::new(OnceLock::new()),
+            image_always: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
@@ -1333,6 +1433,14 @@ impl HooPermissionGate {
     /// after which the call stays blocked. Only the first handler is kept.
     pub fn set_park_handler(&self, handler: ParkHandler) {
         let _ = self.park.set(handler);
+    }
+
+    /// Whether "Always" was chosen for Image in `mode` on this session.
+    fn image_always_in(&self, mode: &str) -> bool {
+        self.image_always
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(mode)
     }
 
     /// A gate that hands every call needing approval to `relay`. Use it with
@@ -1398,6 +1506,13 @@ impl HooPermissionGate {
                 Some(reason)
             }
             Verdict::Prompt => {
+                // Image "Always" lasts for this session, in the mode it was chosen in.
+                if *origin == ToolOrigin::BuiltIn && tool_name == "Image" {
+                    let mode = config::active_mode(&merged).unwrap_or_else(|| "build".into());
+                    if self.image_always_in(&mode) {
+                        return None;
+                    }
+                }
                 if let Some(relay) = self.relay.as_ref() {
                     return relay.ask(&RelayRequest {
                         via: None,
@@ -1442,7 +1557,16 @@ impl HooPermissionGate {
                         let mut latest = config::read_config();
                         let mode = config::active_mode(&merged).unwrap_or_else(|| "build".into());
                         let shell = *origin == ToolOrigin::BuiltIn && tool_name == "Shell";
-                        if shell && !mode.trim().eq_ignore_ascii_case("plan") {
+                        let image = *origin == ToolOrigin::BuiltIn && tool_name == "Image";
+                        if image {
+                            // Session-only: remembered in this gate, never in config.
+                            self.image_always
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .insert(mode);
+                            ui.notify("Image always allowed in this session");
+                            None
+                        } else if shell && !mode.trim().eq_ignore_ascii_case("plan") {
                             let command =
                                 input.get("command").and_then(Value::as_str).unwrap_or("");
                             match shell_program(command).filter(|p| {
@@ -2130,6 +2254,21 @@ mod tests {
             "SessionSpawn",
             &plugin_origin("p", "SessionSpawn")
         ));
+    }
+
+    #[test]
+    fn image_card_detail_is_for_the_built_in_only() {
+        let input = json!({"action": "create", "prompt": "a fox"});
+        assert_eq!(
+            describe_tool_with_origin("Image", &ToolOrigin::BuiltIn, &input),
+            "Image create\nPrompt  a fox"
+        );
+        let mcp = ToolOrigin::Mcp {
+            server: "srv".into(),
+            tool: "Image".into(),
+            plugin: None,
+        };
+        assert_eq!(describe_tool_with_origin("Image", &mcp, &input), "Image");
     }
 
     #[test]
