@@ -194,22 +194,23 @@ fn output_fact(item: &Item) -> Option<&'static str> {
     }
 }
 
-/// The search: a model whose output fact matches the query comes first, so
-/// `image` lists the image models above the rest. Every other model follows,
-/// in the order its provider and id match (as before). The fact is matched on
-/// its own: `fuzzy_filter` takes the earliest letters, so in one text the id
-/// would take the letters of `image` and the fact would not rank.
+/// The search. A query of three characters or more that is part of a model's
+/// output fact (`image`, `text`) lists those models first, in list order. The
+/// rest follow in `fuzzy_filter` order of their provider and id, as before. A
+/// shorter query matches the provider and id only.
 fn search(items: &[Item], query: &str) -> Vec<Item> {
-    let mut found = fuzzy_filter(items, query, |i| output_fact(i).unwrap_or("").to_string());
-    let fact_hits: HashSet<String> = found.iter().map(|i| i.full_id.clone()).collect();
-    let by_id = fuzzy_filter(items, query, |i| {
+    let needle = query.trim().to_lowercase();
+    let (mut found, rest): (Vec<Item>, Vec<Item>) = if needle.chars().count() >= 3 {
+        items
+            .iter()
+            .cloned()
+            .partition(|i| output_fact(i).is_some_and(|fact| fact.to_lowercase().contains(&needle)))
+    } else {
+        (Vec::new(), items.to_vec())
+    };
+    found.extend(fuzzy_filter(&rest, query, |i| {
         format!("{} {}", i.model.id, i.model.provider)
-    });
-    found.extend(
-        by_id
-            .into_iter()
-            .filter(|i| !fact_hits.contains(&i.full_id)),
-    );
+    }));
     found
 }
 
@@ -477,6 +478,26 @@ impl ScopedModelsSelectorComponent {
         state.cursor.set_query(len);
     }
 
+    /// Clears the search. The cursor stays on the model it was on: the same
+    /// index would name another model in the full list.
+    fn clear_query(&mut self) {
+        let kept = {
+            let state = self.state.borrow();
+            state
+                .filtered
+                .get(state.cursor.selected())
+                .map(|i| i.full_id.clone())
+        };
+        self.search.borrow_mut().set_value("");
+        self.refresh();
+        if let Some(id) = kept {
+            let mut state = self.state.borrow_mut();
+            if let Some(index) = state.filtered.iter().position(|i| i.full_id == id) {
+                state.cursor.select(index);
+            }
+        }
+    }
+
     fn notify_change(&mut self) {
         let enabled = self.state.borrow().enabled.clone();
         self.events.push(ScopedModelsEvent::Change(enabled));
@@ -588,7 +609,7 @@ impl ScopedModelsSelectorComponent {
             }
         } else if image_model(&item.model.provider, &item.model.id).is_none() {
             state.notice = Some(
-                "This model is not verified for images. Search \"image\" to find the ones that are."
+                "This model is not verified for images. Search \"image\", move to one, esc twice, then i."
                     .into(),
             );
             return;
@@ -812,18 +833,14 @@ impl Component for ScopedModelsSelectorComponent {
             if query_empty {
                 self.events.push(ScopedModelsEvent::Cancel);
             } else {
-                self.search.borrow_mut().set_value("");
-                self.refresh();
+                self.clear_query();
             }
             return;
         }
 
         if matches_key(data, "escape") {
             match self.gate.escape(query_empty) {
-                EscapeAction::ClearQuery => {
-                    self.search.borrow_mut().set_value("");
-                    self.refresh();
-                }
+                EscapeAction::ClearQuery => self.clear_query(),
                 EscapeAction::LeaveTyping => {}
                 EscapeAction::Close => self.events.push(ScopedModelsEvent::Cancel),
             }

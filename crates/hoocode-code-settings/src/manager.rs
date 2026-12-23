@@ -723,6 +723,11 @@ impl SettingsManager {
         self.set("disabledTools", Some(strings(names)));
     }
 
+    /// Removes the global `disabledTools` key (an empty list is not written).
+    pub fn clear_disabled_tools(&mut self) {
+        self.set("disabledTools", None);
+    }
+
     /// `fullscreen`: the app runs on the alternate screen (M1). On by default;
     /// `HOOCODE_FULLSCREEN=0` turns it off for one run.
     pub fn fullscreen(&self) -> bool {

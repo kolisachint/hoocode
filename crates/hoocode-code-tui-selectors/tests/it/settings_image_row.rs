@@ -12,9 +12,9 @@ use hoocode_code_tui_selectors::settings_selector::{
 };
 use hoocode_tui_components::SettingsList;
 use hoocode_tui_render::golden::render_golden;
-use hoocode_tui_render::{assert_golden, ComponentHandle};
+use hoocode_tui_render::{assert_golden, Component, ComponentHandle};
 
-use crate::support::lock;
+use crate::support::{lock, strip};
 
 /// Raw input for moving down, the app's arrow sequence.
 const DOWN: &str = "\x1b[B";
@@ -184,7 +184,53 @@ fn the_image_detail_carries_the_project_pinned_note() {
     );
     let (_handle, tools) = tools_pane(&pane);
     let description = image_row(&tools.borrow()).description.expect("a detail");
-    assert!(description.contains("sets enableImage"), "{description}");
+    assert!(
+        description.contains("sets enableImage, which overrides this row at once."),
+        "{description}"
+    );
+}
+
+/// The top level has no `image` row, so a filter for `image` must find the Tools row,
+/// which holds the tool by its name.
+#[test]
+fn a_filter_for_image_finds_the_tools_row() {
+    let _g = lock();
+    let pane = SettingsSelectorComponent::new(config(false, None), ignore);
+    let list = pane.settings_list();
+    list.borrow_mut().apply_filter("image");
+    let ids: Vec<String> = list
+        .borrow()
+        .filtered_items()
+        .iter()
+        .map(|i| i.id.clone())
+        .collect();
+    assert!(ids.iter().any(|id| id == "tools"), "{ids:?}");
+}
+
+/// Toggle Image in the Tools submenu, close it with Esc, reopen it: Image and
+/// the Tools row's summary show the new value.
+#[test]
+fn image_toggled_in_the_tools_pane_holds_when_it_reopens() {
+    let _g = lock();
+    let mut pane = SettingsSelectorComponent::new(config(false, None), ignore);
+    let list = pane.settings_list();
+    pane.handle_input("\r");
+    let submenu = list.borrow().open_submenu().expect("the Tools submenu");
+    submenu_list(&submenu)
+        .expect("a settings list")
+        .borrow_mut()
+        .emit_change("Image", "on");
+    pane.handle_input("\x1b");
+    assert!(list.borrow().open_submenu().is_none());
+    assert!(rendered(&mut pane).contains("2 on"), "summary not updated");
+    pane.handle_input("\r");
+    let submenu = list.borrow().open_submenu().expect("reopened");
+    let tools = submenu_list(&submenu).expect("a settings list");
+    assert_eq!(image_row(&tools.borrow()).current_value, "on");
+}
+
+fn rendered(pane: &mut SettingsSelectorComponent) -> String {
+    strip(&pane.render(100))
 }
 
 #[test]

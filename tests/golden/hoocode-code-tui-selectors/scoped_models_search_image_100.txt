@@ -1,13 +1,7 @@
-  Scoped models  /scoped-models  all 1115 on · this session only
- › ● gpt-5.6-luna  openai-codex · on · text + image
-   ● gpt-5.6-terra  openai-codex · on · text + image
-   ● gpt-6-luna  openai-codex · on · text + image
-   ● gpt-5.6-luna  opencode-go · on · text + image
-   ● gpt-6-luna  opencode-go · on · text + image
+  Scoped models  /scoped-models  all 4 on · this session only
+ › ● gpt-6-luna  openai-codex · on · text + image
    ● grok-4.7  opencode-go · on · text + image
-   ● google/gemini-3-pro-image  openrouter · on
-   ● ibm-granite/granite-4.2-8b  huggingface · on
-   (1/138)
+   ● image-lite  acme · on
  image
  enter on / off · c category · s save to settings · esc close · f1 more
 --- styles ---
@@ -16,74 +10,38 @@ r0 c1-15 fg=#14141c bg=#5cc8bb bold
 r0 c16 fg=#e5e5e7 bg=#303043
 r0 c17-30 fg=#a7a7a7 bg=#303043
 r0 c31-32 fg=#e5e5e7 bg=#303043
-r0 c33-63 fg=#a7a7a7 bg=#303043
-r0 c64-99 fg=#e5e5e7 bg=#303043
+r0 c33-60 fg=#a7a7a7 bg=#303043
+r0 c61-99 fg=#e5e5e7 bg=#303043
 r1 c0 fg=#e5e5e7 bg=#2c3f47
 r1 c1 fg=#5cc8bb bg=#2c3f47
 r1 c2-4 fg=#e5e5e7 bg=#2c3f47
-r1 c5-16 fg=#e5e5e7 bg=#2c3f47 bold
-r1 c17-18 fg=#e5e5e7 bg=#2c3f47
-r1 c19-33 fg=#a7a7a7 bg=#2c3f47
-r1 c34-35 fg=#e5e5e7 bg=#2c3f47
-r1 c36-50 fg=#a7a7a7 bg=#2c3f47
-r1 c51-99 fg=#e5e5e7 bg=#2c3f47
+r1 c5-14 fg=#e5e5e7 bg=#2c3f47 bold
+r1 c15-16 fg=#e5e5e7 bg=#2c3f47
+r1 c17-31 fg=#a7a7a7 bg=#2c3f47
+r1 c32-33 fg=#e5e5e7 bg=#2c3f47
+r1 c34-48 fg=#a7a7a7 bg=#2c3f47
+r1 c49-99 fg=#e5e5e7 bg=#2c3f47
 r2 c0-4 fg=#e5e5e7 bg=#303043
-r2 c5-17 fg=#e5e5e7 bg=#303043 bold
-r2 c18-19 fg=#e5e5e7 bg=#303043
-r2 c20-34 fg=#a7a7a7 bg=#303043
-r2 c35-36 fg=#e5e5e7 bg=#303043
-r2 c37-51 fg=#a7a7a7 bg=#303043
-r2 c52-99 fg=#e5e5e7 bg=#303043
+r2 c5-12 fg=#e5e5e7 bg=#303043 bold
+r2 c13-14 fg=#e5e5e7 bg=#303043
+r2 c15-28 fg=#a7a7a7 bg=#303043
+r2 c29-30 fg=#e5e5e7 bg=#303043
+r2 c31-45 fg=#a7a7a7 bg=#303043
+r2 c46-99 fg=#e5e5e7 bg=#303043
 r3 c0-4 fg=#e5e5e7 bg=#303043
 r3 c5-14 fg=#e5e5e7 bg=#303043 bold
 r3 c15-16 fg=#e5e5e7 bg=#303043
-r3 c17-31 fg=#a7a7a7 bg=#303043
-r3 c32-33 fg=#e5e5e7 bg=#303043
-r3 c34-48 fg=#a7a7a7 bg=#303043
-r3 c49-99 fg=#e5e5e7 bg=#303043
-r4 c0-4 fg=#e5e5e7 bg=#303043
-r4 c5-16 fg=#e5e5e7 bg=#303043 bold
-r4 c17-18 fg=#e5e5e7 bg=#303043
-r4 c19-32 fg=#a7a7a7 bg=#303043
-r4 c33-34 fg=#e5e5e7 bg=#303043
-r4 c35-49 fg=#a7a7a7 bg=#303043
-r4 c50-99 fg=#e5e5e7 bg=#303043
-r5 c0-4 fg=#e5e5e7 bg=#303043
-r5 c5-14 fg=#e5e5e7 bg=#303043 bold
-r5 c15-16 fg=#e5e5e7 bg=#303043
-r5 c17-30 fg=#a7a7a7 bg=#303043
-r5 c31-32 fg=#e5e5e7 bg=#303043
-r5 c33-47 fg=#a7a7a7 bg=#303043
-r5 c48-99 fg=#e5e5e7 bg=#303043
-r6 c0-4 fg=#e5e5e7 bg=#303043
-r6 c5-12 fg=#e5e5e7 bg=#303043 bold
-r6 c13-14 fg=#e5e5e7 bg=#303043
-r6 c15-28 fg=#a7a7a7 bg=#303043
-r6 c29-30 fg=#e5e5e7 bg=#303043
-r6 c31-45 fg=#a7a7a7 bg=#303043
-r6 c46-99 fg=#e5e5e7 bg=#303043
-r7 c0-4 fg=#e5e5e7 bg=#303043
-r7 c5-29 fg=#e5e5e7 bg=#303043 bold
-r7 c30-31 fg=#e5e5e7 bg=#303043
-r7 c32-44 fg=#a7a7a7 bg=#303043
-r7 c45-99 fg=#e5e5e7 bg=#303043
-r8 c0-4 fg=#e5e5e7 bg=#303043
-r8 c5-30 fg=#e5e5e7 bg=#303043 bold
-r8 c31-32 fg=#e5e5e7 bg=#303043
-r8 c33-46 fg=#a7a7a7 bg=#303043
-r8 c47-99 fg=#e5e5e7 bg=#303043
-r9 c0 fg=#e5e5e7 bg=#303043
-r9 c1-9 fg=#a7a7a7 bg=#303043
-r9 c10-99 fg=#e5e5e7 bg=#303043
-r10 c0-99 fg=#e5e5e7 bg=#393949
-r11 c0-5 fg=#e5e5e7 bg=#303043
-r11 c6-17 fg=#a7a7a7 bg=#303043
-r11 c18 fg=#e5e5e7 bg=#303043
-r11 c19-30 fg=#a7a7a7 bg=#303043
-r11 c31 fg=#e5e5e7 bg=#303043
-r11 c32-51 fg=#a7a7a7 bg=#303043
-r11 c52-54 fg=#e5e5e7 bg=#303043
-r11 c55-63 fg=#a7a7a7 bg=#303043
-r11 c64-65 fg=#e5e5e7 bg=#303043
-r11 c66-70 fg=#a7a7a7 bg=#303043
-r11 c71-99 fg=#e5e5e7 bg=#303043
+r3 c17-23 fg=#a7a7a7 bg=#303043
+r3 c24-99 fg=#e5e5e7 bg=#303043
+r4 c0-99 fg=#e5e5e7 bg=#393949
+r5 c0-5 fg=#e5e5e7 bg=#303043
+r5 c6-17 fg=#a7a7a7 bg=#303043
+r5 c18 fg=#e5e5e7 bg=#303043
+r5 c19-30 fg=#a7a7a7 bg=#303043
+r5 c31 fg=#e5e5e7 bg=#303043
+r5 c32-51 fg=#a7a7a7 bg=#303043
+r5 c52-54 fg=#e5e5e7 bg=#303043
+r5 c55-63 fg=#a7a7a7 bg=#303043
+r5 c64-65 fg=#e5e5e7 bg=#303043
+r5 c66-70 fg=#a7a7a7 bg=#303043
+r5 c71-99 fg=#e5e5e7 bg=#303043

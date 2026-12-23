@@ -253,7 +253,7 @@ background. It is **off** until you turn it on.
    picker lists the verified models you have a login for. Pick one. Esc leaves the tool off.
    (The same switch is `"enableImage": true` in `settings.json`.)
 2. The image model is chosen in `/scoped-models`. Move to a model and press
-   `i`. To find the image models, press `/` and type `image`: they are listed first. Only a verified model takes the tag (see the list below). The tag is kept in
+   `i`. To find the image models, press `/` and type `image`: they are listed first. To tag one, move to it, press `esc` twice (the first clears the search, the second leaves typing), then `i`. Only a verified model takes the tag (see the list below). The tag is kept in
    `scopedModels` as `"image": "also"`: the model is also a chat model, shown as
    `image model`. Turn the model off for chat and the tag becomes
    `"image": "only"`: it is used for images only, and never for chat, model cycling,

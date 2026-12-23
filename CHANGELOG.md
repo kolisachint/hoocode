@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed: Image is in the Tools list (2026-12-23)
 - **`Image` is a row of the Tools list in `/settings`**, with its schema cost, instead of its own top-level row. Turn it on or off there; it still uses `enableImage`. The row shows the model tagged in `/scoped-models`, or says that none is set yet.
-- **`/scoped-models` is the one place to choose the image model** (the `i` key). Press `/` and type `image` to list the image models first; the notice on `i` for an unverified model says so.
+- **`/scoped-models` is the one place to choose the image model** (the `i` key). Press `/` and type `image` to list the image models first. To tag one, move to it, press esc twice, then `i`.
+- **Review fixes:** a Tools toggle holds when the submenu reopens, and the Tools value counts it. `Image` no longer copies a repo's `disabledTools` into your settings. A pick shows `Image is on, with <model>`. The repo note on `enableImage` says it applies at once.
 - **Images category renamed** to `Image display`. The Block images row now says an Image tool edit still uploads its source, after you approve it. The behaviour is unchanged.
 
 ### Fixed: a failed image says why (2026-12-23)

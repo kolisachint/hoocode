@@ -57,13 +57,33 @@ fn image_needs_saved_tag(pick_failed: bool, scope_from_flag: bool) -> bool {
     pick_failed && scope_from_flag
 }
 
-/// The `Image` row's switch in the settings: `enableImage`. The row is the one
-/// switch for the tool, so a `disabledTools` entry for it is removed and never added.
+/// The `Image` row's switch: `enableImage`. The user's own `disabledTools`
+/// loses `Image` when it holds it, and is written only then. The merged list
+/// (with a repo's entries) is not used: `set` writes the global file, so a
+/// repo's list would be copied into it. An empty list is removed, not written.
 fn write_image_switch(settings: &mut SettingsManager, enabled: bool) {
     settings.set_enable_image(enabled);
-    let mut disabled = settings.disabled_tools();
-    disabled.retain(|n| n != IMAGE_TOOL);
-    settings.set_disabled_tools(&disabled);
+    let global: Vec<String> = settings
+        .global_settings()
+        .get("disabledTools")
+        .and_then(serde_json::Value::as_array)
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    if !global.iter().any(|n| n == IMAGE_TOOL) {
+        return;
+    }
+    let kept: Vec<String> = global.into_iter().filter(|n| n != IMAGE_TOOL).collect();
+    if kept.is_empty() {
+        settings.clear_disabled_tools();
+    } else {
+        settings.set_disabled_tools(&kept);
+    }
 }
 
 /// `a`, `a or b`, `a, b or c`: the providers of the verified image models.
@@ -510,7 +530,7 @@ impl Mode {
         self.show_selector("Image model · /settings", rows, answer);
     }
 
-    /// Sets `enableImage` and the live tool. Never writes `disabledTools`.
+    /// Sets `enableImage` and the live tool (see `write_image_switch`).
     fn set_image_tool(&mut self, enabled: bool) {
         write_image_switch(&mut self.session.settings(), enabled);
         let registered = self.session.get_tool_definition(IMAGE_TOOL).is_some();
@@ -526,7 +546,8 @@ impl Mode {
     }
 
     /// The image picker's answer: tag the chosen model, then turn the tool on.
-    /// Esc (`None`) saves nothing. The pane reopens either way, with its row.
+    /// Esc (`None`) saves nothing. The pane reopens at the top either way, so
+    /// a pick says what is on in the status line.
     fn finish_image_pick(&mut self, choice: Option<String>) {
         let mut error = None;
         if let Some(choice) = choice {
@@ -540,7 +561,13 @@ impl Mode {
                 .find(|m| format!("{}/{}", m.provider, m.id) == reference)
                 .cloned();
             match model.map(|m| self.tag_image_model(&m)) {
-                Some(Ok(())) => self.set_image_tool(true),
+                Some(Ok(())) => {
+                    self.set_image_tool(true);
+                    // Not registered yet: `set_image_tool` already said it is on from the next session.
+                    if self.session.get_tool_definition(IMAGE_TOOL).is_some() {
+                        self.show_status(&format!("Image is on, with {reference}"));
+                    }
+                }
                 Some(Err(message)) => error = Some(format!("Image model not saved: {message}")),
                 None => error = Some(format!("{reference} is not available now.")),
             }
@@ -594,20 +621,66 @@ mod tests {
         assert_eq!(provider_list(), "openai-codex or opencode-go");
     }
 
+    /// The user file and the repo file under two temp dirs, loaded as the app
+    /// loads them. Returns the dirs (kept alive) and the manager.
+    fn scoped_settings(
+        user: serde_json::Value,
+        repo: serde_json::Value,
+    ) -> (tempfile::TempDir, tempfile::TempDir, SettingsManager) {
+        let agent = tempfile::tempdir().unwrap();
+        let cwd = tempfile::tempdir().unwrap();
+        std::fs::write(agent.path().join("settings.json"), user.to_string()).unwrap();
+        std::fs::create_dir_all(cwd.path().join(".hoocode")).unwrap();
+        std::fs::write(cwd.path().join(".hoocode/settings.json"), repo.to_string()).unwrap();
+        let manager = SettingsManager::create(cwd.path(), agent.path());
+        (agent, cwd, manager)
+    }
+
+    /// The user file as written.
+    fn user_file(agent: &tempfile::TempDir) -> serde_json::Value {
+        let text = std::fs::read_to_string(agent.path().join("settings.json")).unwrap();
+        serde_json::from_str(&text).unwrap()
+    }
+
     #[test]
-    fn the_image_switch_never_writes_disabled_tools() {
-        let mut settings = SettingsManager::in_memory(serde_json::Map::new());
-        settings.set_disabled_tools(&["Image".to_string(), "Read".to_string()]);
+    fn the_image_switch_does_not_copy_a_repo_list_into_the_user_file() {
+        let (agent, _cwd, mut settings) =
+            scoped_settings(json!({}), json!({"disabledTools": ["Read"]}));
         write_image_switch(&mut settings, true);
-        assert!(settings.enable_image());
-        assert_eq!(settings.disabled_tools(), ["Read".to_string()]);
+        let user = user_file(&agent);
+        assert_eq!(user["enableImage"], json!(true));
+        assert!(user.get("disabledTools").is_none(), "{user}");
+    }
+
+    #[test]
+    fn the_image_switch_takes_image_out_of_the_user_list_and_keeps_the_rest() {
+        let (agent, _cwd, mut settings) = scoped_settings(
+            json!({"disabledTools": ["Image", "Shell"]}),
+            json!({"disabledTools": ["Read"]}),
+        );
+        write_image_switch(&mut settings, true);
+        assert_eq!(user_file(&agent)["disabledTools"], json!(["Shell"]));
+    }
+
+    #[test]
+    fn the_image_switch_removes_a_user_list_that_only_held_image() {
+        let (agent, _cwd, mut settings) =
+            scoped_settings(json!({"disabledTools": ["Image"]}), json!({}));
+        write_image_switch(&mut settings, true);
+        let user = user_file(&agent);
+        assert!(user.get("disabledTools").is_none(), "{user}");
+    }
+
+    #[test]
+    fn the_image_switch_off_adds_nothing_to_disabled_tools() {
+        let (agent, _cwd, mut settings) = scoped_settings(
+            json!({"enableImage": true}),
+            json!({"disabledTools": ["Read"]}),
+        );
         write_image_switch(&mut settings, false);
-        assert!(!settings.enable_image());
-        assert_eq!(settings.disabled_tools(), ["Read".to_string()]);
-        // Off with no entry before: still no entry.
-        settings.set_disabled_tools(&[]);
-        write_image_switch(&mut settings, false);
-        assert!(settings.disabled_tools().is_empty());
+        let user = user_file(&agent);
+        assert_eq!(user["enableImage"], json!(false));
+        assert!(user.get("disabledTools").is_none(), "{user}");
     }
 
     #[test]

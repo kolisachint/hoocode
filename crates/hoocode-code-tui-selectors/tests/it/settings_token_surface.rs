@@ -151,6 +151,48 @@ fn prices_each_tool_beside_its_switch_including_the_ones_that_are_off() {
     assert_eq!(suffix("WebSearch"), None);
 }
 
+/// Toggle a tool in the Tools submenu, close it with Esc, reopen it: the tool
+/// and the Tools row's `N on · M off` value show the change.
+#[test]
+fn a_tool_toggled_in_the_tools_pane_holds_when_it_reopens() {
+    let _g = lock();
+    let mut pane = SettingsSelectorComponent::new(pane_config(), ignore);
+    let list = pane.settings_list();
+    assert_eq!(tools_value(&list), "2 on · 1 off");
+    pane.handle_input("\r");
+    let submenu = list.borrow().open_submenu().expect("the Tools submenu");
+    submenu_list(&submenu)
+        .expect("a settings list")
+        .borrow_mut()
+        .emit_change("WebSearch", "off");
+    pane.handle_input("\x1b");
+    assert!(list.borrow().open_submenu().is_none());
+    assert!(rendered(&mut pane).contains("1 on · 2 off"));
+    assert_eq!(tools_value(&list), "1 on · 2 off");
+    pane.handle_input("\r");
+    let submenu = list.borrow().open_submenu().expect("reopened");
+    let tools = submenu_list(&submenu).expect("a settings list");
+    let web = tools
+        .borrow()
+        .items()
+        .iter()
+        .find(|i| i.id == "WebSearch")
+        .expect("WebSearch")
+        .current_value
+        .clone();
+    assert_eq!(web, "off");
+}
+
+fn tools_value(list: &Rc<RefCell<SettingsList>>) -> String {
+    list.borrow()
+        .items()
+        .iter()
+        .find(|i| i.id == "tools")
+        .expect("the Tools row")
+        .current_value
+        .clone()
+}
+
 /// The tool rows come in hoocode-ts's order (its names: bash, edit, read,
 /// write, SearchCodebase), whatever order the session lists them in.
 #[test]
