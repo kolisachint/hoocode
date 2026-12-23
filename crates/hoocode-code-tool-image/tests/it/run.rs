@@ -190,7 +190,7 @@ fn an_error_for_every_class_says_what_to_do_and_is_not_retried() {
         ),
         (
             Reply::Error("403 content policy violation".into()),
-            "img-1 failed: the provider refused this prompt. Do not send the same prompt again. Provider message: \"403 content policy violation\". Not retried.",
+            "img-1 failed: the provider refused this prompt. Do not send it again or reword it to get around the refusal; tell the user. Provider message: \"403 content policy violation\". Not retried.",
         ),
         (
             Reply::Error("400 bad size".into()),
@@ -210,7 +210,14 @@ fn an_error_for_every_class_says_what_to_do_and_is_not_retried() {
         ),
         (
             Reply::Text("I cannot draw that.".into()),
-            "img-1 failed: the model answered without an image. It said: \"I cannot draw that.\". This may have used quota. Not retried.",
+            "img-1 failed: the model did not call the image tool. The model said: \"I cannot draw that.\". This may have used quota. Not retried.",
+        ),
+        (
+            Reply::Diagnostic(serde_json::json!({
+                "type": "image_generation_call", "status": "failed",
+                "error": {"code": "moderation_blocked", "message": "Rejected by the safety system."},
+            })),
+            "img-1 failed: the provider refused this prompt. Do not send it again or reword it to get around the refusal; tell the user. Provider message: \"moderation_blocked: Rejected by the safety system.\". Not retried.",
         ),
     ];
     for (reply, expected) in cases {
@@ -235,7 +242,7 @@ fn an_answer_with_no_image_and_no_text_still_says_it_may_have_used_quota() {
     let bg = start(&def, &s.ctx, "call-1", create("a fox")).expect("preflight");
     assert_eq!(
         error_text(run(&def, &s.ctx, "call-1", &bg.canonical, None)),
-        "img-1 failed: the model answered without an image. This may have used quota. Not retried."
+        "img-1 failed: the model did not call the image tool. The provider gave no reason. Do not guess one. This may have used quota. Not retried."
     );
 }
 

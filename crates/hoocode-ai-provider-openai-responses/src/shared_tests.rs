@@ -757,16 +757,58 @@ fn image_media_type_is_sniffed_without_an_output_format() {
 }
 
 #[test]
-fn an_image_call_without_a_result_or_a_failed_status_adds_nothing() {
-    for item in [
-        json!({"type": "image_generation_call", "status": "completed"}),
-        json!({"type": "image_generation_call", "status": "completed", "result": ""}),
-        json!({"type": "image_generation_call", "status": "failed", "result": "iVBORw0KGgo="}),
+fn an_image_call_without_an_image_adds_no_block_but_keeps_its_status() {
+    for (item, status) in [
+        (
+            json!({"type": "image_generation_call", "status": "completed"}),
+            "completed",
+        ),
+        (
+            json!({"type": "image_generation_call", "status": "completed", "result": ""}),
+            "completed",
+        ),
+        (
+            json!({"type": "image_generation_call", "status": "failed", "result": "iVBORw0KGgo="}),
+            "failed",
+        ),
     ] {
         let (_events, output, result) = process(&responses_model(), &[image_done(item)]);
         assert!(result.is_ok());
         assert!(output.content.is_empty());
+        assert_eq!(
+            output.diagnostics,
+            Some(vec![
+                json!({"type": "image_generation_call", "status": status})
+            ])
+        );
     }
+}
+
+/// The failed item as Codex sent it (2026-12-23). The response itself completes.
+#[test]
+fn a_blocked_image_call_keeps_the_providers_reason() {
+    let (_events, output, result) = process(
+        &responses_model(),
+        &[image_done(json!({
+            "type": "image_generation_call", "id": "ig_1", "status": "failed",
+            "error": {
+                "code": "moderation_blocked", "type": "image_generation_user_error",
+                "message": "Your request was rejected by the safety system.", "param": null,
+                "moderation_details": {"moderation_stage": "output", "categories": ["other"]},
+            },
+        }))],
+    );
+    assert!(result.is_ok());
+    assert_eq!(
+        output.diagnostics,
+        Some(vec![json!({
+            "type": "image_generation_call", "status": "failed",
+            "error": {
+                "code": "moderation_blocked",
+                "message": "Your request was rejected by the safety system.",
+            },
+        })])
+    );
 }
 
 /// The image is appended while a message is still open: the open block keeps

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: a failed image says why (2026-12-23)
+- **The provider's reason is shown when an image call fails** (for example `moderation_blocked`), in place of "the model answered without an image". When the provider gives no reason, the message says so. After a refusal the model is told not to reword the prompt to get around it.
+- **The `Image` tool's description guides the prompt**: keep the user's subject, warn before asking for real, named people, and say what an edit must leave alone.
+
 ## [1.0.25] - 2026-12-23
 
 ### Added: images (2026-12-23)

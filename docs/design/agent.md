@@ -85,6 +85,9 @@ tool would add a call and a place to show the pixels twice.
 Why no retry and no fallback: a retry or a second model is a second charge the user did not ask for,
 and a different model makes a different picture from the one they chose. A failure says why (quota,
 login, policy, rejected, no image, timeout, dropped, cancelled, provider error) and ends with `Not retried.`.
+An image call can fail inside a response that completes: the Responses provider keeps its status and error
+in the message's `diagnostics`, and `no_image` (`errors.rs`) reads them. With no reason from the provider the
+text says so and tells the model not to guess; a refusal tells it not to reword the prompt to get around it.
 
 Verified models: `crates/hoocode-ai-models/data/image-models.json`. A row, or a `true` flag, is added
 only after `scripts/live/check_image_models.py --spend` passes for it (see `docs/design/README.md`).

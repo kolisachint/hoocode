@@ -2,6 +2,7 @@
 //! and keeps the provider's own message (max 300 characters, control characters removed).
 
 use hoocode_code_task_store::TaskStatus;
+use serde_json::Value;
 
 /// The most characters of a provider's message the model is shown.
 pub const PROVIDER_MESSAGE_MAX: usize = 300;
@@ -17,7 +18,7 @@ pub enum Reason {
     Policy,
     /// A 400: the request itself was refused.
     Rejected,
-    /// The model finished without an image.
+    /// The answer had no image, and the provider gave no error.
     NoImage,
     /// Our own run timeout passed.
     Timeout,
@@ -209,7 +210,7 @@ pub fn from_provider(provider: &str, message: &str) -> Failure {
             &detail,
         ),
         Reason::Policy => with_detail(
-            "the provider refused this prompt. Do not send the same prompt again.".into(),
+            "the provider refused this prompt. Do not send it again or reword it to get around the refusal; tell the user.".into(),
             &detail,
         ),
         Reason::Rejected => with_detail("the provider rejected the request.".into(), &detail),
@@ -230,23 +231,43 @@ fn with_detail(sentence: String, detail: &str) -> String {
     }
 }
 
-/// The model answered without an image. Its text, if any, is shown; a model that answers
-/// in text may have used quota.
-pub fn no_image(text: &str) -> Failure {
-    let said = clean_provider_text(text);
-    let body = if said.is_empty() {
-        "the model answered without an image. This may have used quota.".to_owned()
-    } else {
-        format!(
-            "the model answered without an image. It said: \"{said}\". This may have used quota."
-        )
+/// The answer had no image. `diagnostics` are the message's: the provider layer leaves one for
+/// each image call that gave none. `text` is what the model said, if anything.
+pub fn no_image(provider: &str, diagnostics: &[Value], text: &str) -> Failure {
+    let call = diagnostics
+        .iter()
+        .rev()
+        .find(|d| d["type"] == "image_generation_call");
+    if let Some(call) = call {
+        let parts: Vec<&str> = ["code", "message"]
+            .iter()
+            .filter_map(|key| call["error"][*key].as_str())
+            .collect();
+        if !parts.is_empty() {
+            return from_provider(provider, &parts.join(": "));
+        }
+    }
+    let what = match call {
+        Some(call) if call["status"] == "failed" => "the image call failed.",
+        Some(_) => "the image call finished with no image data.",
+        None => "the model did not call the image tool.",
     };
-    Failure::plain(Reason::NoImage, body)
+    let said = clean_provider_text(text);
+    let why = if said.is_empty() {
+        "The provider gave no reason. Do not guess one.".to_owned()
+    } else {
+        format!("The model said: \"{said}\".")
+    };
+    Failure::plain(
+        Reason::NoImage,
+        format!("{what} {why} This may have used quota."),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn policy_is_checked_before_login_so_a_403_policy_is_not_auth() {
@@ -284,7 +305,7 @@ mod tests {
         let policy = from_provider("p", "safety system blocked it");
         assert!(policy
             .body
-            .starts_with("the provider refused this prompt. Do not send the same prompt again."));
+            .starts_with("the provider refused this prompt. Do not send it again or reword it"));
         let rejected = from_provider("p", "400 bad size");
         assert_eq!(
             rejected.body,
@@ -305,18 +326,38 @@ mod tests {
     }
 
     #[test]
-    fn no_image_shows_the_text_when_there_is_some() {
-        let with_text = no_image("I cannot draw that.");
+    fn no_image_names_the_case_and_never_invites_a_guess() {
+        let call = |status: &str| vec![json!({"type": "image_generation_call", "status": status})];
+        let body = |diagnostics: &[Value], text: &str| no_image("p", diagnostics, text).body;
         assert_eq!(
-            with_text.body,
-            "the model answered without an image. It said: \"I cannot draw that.\". This may have used quota."
+            body(&call("failed"), "  "),
+            "the image call failed. The provider gave no reason. Do not guess one. This may have used quota."
         );
-        let bare = no_image("  ");
         assert_eq!(
-            bare.body,
-            "the model answered without an image. This may have used quota."
+            body(&call("completed"), ""),
+            "the image call finished with no image data. The provider gave no reason. Do not guess one. This may have used quota."
         );
-        assert_eq!(failed_text("img-2", &bare.body), "img-2 failed: the model answered without an image. This may have used quota. Not retried.");
+        assert_eq!(
+            body(&[], "I cannot draw that."),
+            "the model did not call the image tool. The model said: \"I cannot draw that.\". This may have used quota."
+        );
+        // A diagnostic of another kind is not an image call.
+        assert!(body(&[json!({"type": "transport"})], "")
+            .starts_with("the model did not call the image tool."));
+    }
+
+    #[test]
+    fn a_blocked_image_call_is_a_policy_refusal() {
+        let diagnostics = [json!({
+            "type": "image_generation_call", "status": "failed",
+            "error": {"code": "moderation_blocked", "message": "Rejected by the safety system."},
+        })];
+        let failure = no_image("p", &diagnostics, "I couldn't generate that image.");
+        assert_eq!(failure.reason, Reason::Policy);
+        assert_eq!(
+            failure.body,
+            "the provider refused this prompt. Do not send it again or reword it to get around the refusal; tell the user. Provider message: \"moderation_blocked: Rejected by the safety system.\"."
+        );
     }
 
     #[test]
