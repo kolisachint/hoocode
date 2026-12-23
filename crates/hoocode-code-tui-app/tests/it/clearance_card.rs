@@ -687,14 +687,63 @@ fn image_card_fits_a_small_terminal_and_says_how_many_prompt_rows_are_hidden() {
             .find_map(|word| word.parse().ok())
             .unwrap();
         let shown = notice - at;
-        // The prompt keeps 600 characters and the note after them, wrapped at the value's width.
-        let note = "… (+50 more characters)".chars().count();
+        // The prompt keeps 600 characters, wrapped at the value's width. The note is not cut.
         let value_width = width as usize - 12;
-        assert_eq!(
-            shown + hidden,
-            (600 + note).div_ceil(value_width),
-            "at {width}"
+        assert_eq!(shown + hidden, 600usize.div_ceil(value_width), "at {width}");
+        assert!(
+            joined(&rows).contains("(+50 more characters)"),
+            "the note stays visible at {width}: {rows:?}"
         );
+    }
+}
+
+#[test]
+fn image_card_with_an_8000_character_prompt_keeps_the_note_source_model_and_choices() {
+    let _g = lock(Some("dark"));
+    hoocode_code_tui_keybindings::AppKeybindingsManager::default().install();
+    let prompt = "abcdefghij".repeat(800);
+    for width in [60u16, 80] {
+        let (mut card, _) = card(edit_info(LONG_SOURCE, &prompt));
+        let rows = rows(&mut card, width);
+        let text = joined(&rows);
+        assert!(text.contains("(+7400 more characters)"), "{rows:?}");
+        assert!(
+            text.contains("source-picture-final-version.png"),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.contains("Model   openai-codex/gpt-6-luna")),
+            "{rows:?}"
+        );
+        for choice in [
+            "1  yes",
+            "2  yes, always for Image this session",
+            "3  no, tell it why",
+        ] {
+            assert!(rows.iter().any(|r| r.contains(choice)), "{rows:?}");
+        }
+    }
+}
+
+#[test]
+fn image_card_skips_a_cut_that_would_hide_one_row() {
+    let _g = lock(Some("dark"));
+    hoocode_code_tui_keybindings::AppKeybindingsManager::default().install();
+    // A two-row prompt and a source path long enough to push the card past its rows: a cut
+    // would hide one row, so it is skipped and no row says "1 more rows".
+    let prompt = "abcdefghij".repeat(6);
+    let source = format!("/{}/final.png", "folder/".repeat(60));
+    for width in [60u16, 80] {
+        let (mut card, _) = card(edit_info(&source, &prompt));
+        let rows = rows(&mut card, width);
+        assert!(
+            !rows.iter().any(|r| r.contains("more rows hidden")),
+            "{rows:?}"
+        );
+        assert!(!rows.iter().any(|r| r.contains("1 more")), "{rows:?}");
+        assert!(joined(&rows).contains(&prompt), "{rows:?}");
+        assert!(joined(&rows).contains("final.png"), "{rows:?}");
     }
 }
 

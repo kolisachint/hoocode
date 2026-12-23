@@ -164,7 +164,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `code-task-store` | In-process task store for the hoocode coding agent (TodoWrite plan items, subagent runs) | 9 | 1165 / 0 | keep |
 | `code-tool-api` | Shared tool plumbing for the hoocode coding agent: tool definitions, output truncation, path resolution | 13 | 1157 / 125 | keep |
 | `code-tool-bash` | The Shell tool for the hoocode coding agent: shell resolution, process-tree kill, streamed and truncated output, background jobs (ShellOutput, ShellKill) | 5 | 3209 / 1911 | keep |
-| `code-tool-image` | The Image tool for the hoocode coding agent: creates and edits images in the background through a chat model's hosted image tool | 1 | 2438 / 1708 | keep |
+| `code-tool-image` | The Image tool for the hoocode coding agent: creates and edits images in the background through a chat model's hosted image tool | 1 | 2438 / 1717 | keep |
 | `code-tool-search` | CodeSearch for the hoocode coding agent: ranked lexical code search (ripgrep libraries), fusion and reranking | 1 | 1958 / 1185 | keep |
 | `code-tools` | Coding tools for the hoocode coding agent | 4 | 1259 / 0 | keep |
 | `code-tools-fs` | File tools for the hoocode coding agent: read (with read-dedup) | 4 | 3627 / 2832 | keep |
@@ -176,7 +176,7 @@ in those tables; the generator keeps each crate's Status by name.
 
 | Crate | Does | Used by | src / tests lines | Status |
 |---|---|---|---|---|
-| `code-tui-app` | The coding agent's interactive mode on the hoocode TUI | 1 | 31157 / 8800 | keep |
+| `code-tui-app` | The coding agent's interactive mode on the hoocode TUI | 1 | 31176 / 8849 | keep |
 | `code-tui-keybindings` | The coding agent's keyboard map: app keybindings, keybindings.json loading and hint text | 4 | 2032 / 2375 | keep |
 | `code-tui-selectors` | The coding agent's pickers and dialogs on the hoocode TUI | 1 | 9771 / 6649 | keep |
 | `code-tui-theme` | Color themes for the hoocode coding agent's interactive mode | 6 | 3042 / 3383 | keep |

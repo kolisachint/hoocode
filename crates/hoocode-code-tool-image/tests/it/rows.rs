@@ -165,7 +165,7 @@ fn row_id_of(store: &TaskStore, suffix: &str) -> u64 {
 fn a_repeated_call_id_has_a_row_and_an_abort_for_each_image() {
     let store = leak_store();
     let picked = Picker::new("opencode-go", "gpt-6-luna");
-    let (stream, calls) = fake_stream(Reply::Hang);
+    let (stream, calls) = fake_stream(Reply::Image(png_bytes(18, 32)));
     let def = hoocode_code_tool_image::create_image_tool_definition(options(
         &picked,
         stream,
@@ -179,13 +179,14 @@ fn a_repeated_call_id_has_a_row_and_an_abort_for_each_image() {
     store
         .perform(row_id_of(store, ":img-1"), RowAction::Abort, notifier())
         .expect("img-1 can be aborted");
-    // The first run takes the oldest slot of the call, img-1, which is already aborted.
+    // The first run takes the oldest slot of the call, img-1, which is already aborted: it sends nothing.
     let error = error_text(run(&def, &s.ctx, "call_0", &first.canonical, None));
     assert_eq!(
         error,
-        "img-1 failed: cancelled. The provider may still have counted it. Not retried."
+        "img-1 failed: cancelled before it was sent. Nothing was generated. Not retried."
     );
-    // img-2 is still in progress, with its own Abort.
+    assert_eq!(calls.count(), 0);
+    // img-2 is still in progress, with its own Abort, and runs to its end.
     let rows = image_rows(store);
     let left = rows
         .iter()
@@ -194,19 +195,21 @@ fn a_repeated_call_id_has_a_row_and_an_abort_for_each_image() {
     assert_eq!(left.status, TaskStatus::InProgress);
     assert_eq!(left.action, Some(RowAction::Abort));
 
-    store
-        .perform(row_id_of(store, ":img-2"), RowAction::Abort, notifier())
-        .expect("img-2 can be aborted");
-    let error = error_text(run(&def, &s.ctx, "call_0", &second.canonical, None));
-    assert!(error.starts_with("img-2 failed: cancelled."), "{error}");
-    assert_eq!(calls.count(), 2);
+    let result = run(&def, &s.ctx, "call_0", &second.canonical, None).expect("img-2 runs");
+    assert!(
+        text_of(&result).starts_with("img-2 done."),
+        "{}",
+        text_of(&result)
+    );
+    assert!(images_dir(&s).join("img-2.png").is_file());
+    assert_eq!(calls.count(), 1);
 }
 
 #[test]
 fn the_same_call_id_in_two_sessions_has_rows_and_aborts_apart() {
     let store = leak_store();
     let picked = Picker::new("opencode-go", "gpt-6-luna");
-    let (stream, _) = fake_stream(Reply::Hang);
+    let (stream, calls) = fake_stream(Reply::Image(png_bytes(18, 32)));
     let def = hoocode_code_tool_image::create_image_tool_definition(options(
         &picked,
         stream,
@@ -227,7 +230,10 @@ fn the_same_call_id_in_two_sessions_has_rows_and_aborts_apart() {
         .perform(row_a, RowAction::Abort, notifier())
         .expect("a can be aborted");
     let error = error_text(run(&def, &a.ctx, "call_0", &in_a.canonical, None));
-    assert!(error.starts_with("img-1 failed: cancelled."), "{error}");
+    assert_eq!(
+        error,
+        "img-1 failed: cancelled before it was sent. Nothing was generated. Not retried."
+    );
 
     let row_b = image_rows(store)
         .into_iter()
@@ -235,9 +241,12 @@ fn the_same_call_id_in_two_sessions_has_rows_and_aborts_apart() {
         .expect("b's row");
     assert_eq!(row_b.status, TaskStatus::InProgress, "b is not aborted");
     assert_eq!(row_b.action, Some(RowAction::Abort));
-    store
-        .perform(row_b.id, RowAction::Abort, notifier())
-        .expect("b can be aborted");
-    let error = error_text(run(&def, &b.ctx, "call_0", &in_b.canonical, None));
-    assert!(error.starts_with("img-1 failed: cancelled."), "{error}");
+    let result = run(&def, &b.ctx, "call_0", &in_b.canonical, None).expect("b runs");
+    assert!(
+        text_of(&result).starts_with("img-1 done."),
+        "{}",
+        text_of(&result)
+    );
+    assert!(images_dir(&b).join("img-1.png").is_file());
+    assert_eq!(calls.count(), 1);
 }

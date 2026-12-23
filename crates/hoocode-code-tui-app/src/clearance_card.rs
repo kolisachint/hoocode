@@ -323,7 +323,9 @@ impl ClearanceCard {
     /// The Image card's rows above the choices: the action line, then one row per field. Each
     /// value is hard-wrapped by width under its label, so a long path or a prompt with no spaces
     /// shows in full. `keep` shows that many prompt rows and one more row that says how many are
-    /// hidden. The second value is the prompt's row count before any cut.
+    /// hidden. The prompt's note (`… (+N more characters)`) is never cut: it stays under the
+    /// hidden row. A cut that would hide one row is skipped. The second value is the prompt's
+    /// row count before any cut, without the note.
     fn image_rows(&self, width: usize, keep: Option<usize>) -> (Vec<Line<'static>>, usize) {
         let st = PaneStyle::current();
         let indent = " ".repeat(2 + FIELD_LABEL_COLUMNS);
@@ -344,7 +346,13 @@ impl ClearanceCard {
             // Two cells of pad, the label and the value must fit in the row's `width - 2`.
             let value_width = width.saturating_sub(4 + FIELD_LABEL_COLUMNS);
             let start = rows.len();
-            for (n, part) in hard_wrap(&value, value_width).into_iter().enumerate() {
+            let is_prompt = label == IMAGE_PROMPT_LABEL;
+            let (text, note) = if is_prompt {
+                split_note(&value)
+            } else {
+                (value, String::new())
+            };
+            for (n, part) in hard_wrap(&text, value_width).into_iter().enumerate() {
                 let lead = if n == 0 {
                     Span::styled(format!("  {label}"), st.dim_style())
                 } else {
@@ -352,12 +360,20 @@ impl ClearanceCard {
                 };
                 rows.push(Line::from(vec![lead, Span::styled(part, st.text_style())]));
             }
-            if label == IMAGE_PROMPT_LABEL {
+            if is_prompt {
                 prompt = start..rows.len();
+                if !note.is_empty() {
+                    for part in hard_wrap(&note, value_width) {
+                        rows.push(Line::from(vec![
+                            Span::raw(indent.clone()),
+                            Span::styled(part, st.text_style()),
+                        ]));
+                    }
+                }
             }
         }
         let total = prompt.len();
-        if let Some(keep) = keep.filter(|keep| *keep < total) {
+        if let Some(keep) = keep.filter(|keep| total.saturating_sub(*keep) >= 2) {
             let hidden = total - keep;
             rows.drain(prompt.start + keep..prompt.end);
             rows.insert(
@@ -508,6 +524,17 @@ fn hard_wrap(text: &str, width: usize) -> Vec<String> {
     }
     rows.push(row);
     rows
+}
+
+/// Splits a prompt's value into its text and its note: the `… (+N more characters)` the gate
+/// adds after a cut prompt. The note is empty when the value has none.
+fn split_note(value: &str) -> (String, String) {
+    match value.rsplit_once("… (+") {
+        Some((text, tail)) if tail.ends_with(" more characters)") => {
+            (text.to_string(), format!("… (+{tail}"))
+        }
+        _ => (value.to_string(), String::new()),
+    }
 }
 
 /// Appends `data` to the typed reply when it is a single printable key

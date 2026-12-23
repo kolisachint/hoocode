@@ -282,6 +282,9 @@ What to know before you use it:
   `sessions/<name>/images/img-1.png`. Without a session file (`--no-session`) it goes
   to a folder in the temp directory. The model gets the path, and reads the file with
   `Read` if it needs to see it.
+- **`/new` and forks.** `/new` lets a running image finish, and it is saved in the old
+  session's `images` folder. A fork has its own `images` folder, so its ids start again
+  at `img-1`. To edit an older image from a fork, give its full path, not its id.
 - At most 2 images run at once; a third call is refused until one ends. Running images
   show in the task panel's **Agents** tab, with a stop key (`x`, twice).
 - Not in `--print`, `--mode json` or subagent runs. It works in the TUI, rpc and app-server.
