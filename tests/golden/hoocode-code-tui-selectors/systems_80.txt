@@ -1,14 +1,14 @@
   Settings  /settings  4,140 tokens per turn · prompt 1,430 · tools 2,710
- › Tools                  1 on
-   Tool output            200 lines · 8 KB
-   Models                 all models
-   Context                3 settings
-   Behavior               6 settings
-   Interface              8 settings
-   Plugins                3 settings
-   Image display & input  2 settings
-   Learning               5 settings
-   Advanced               6 settings
+ › Tools          1 on
+   Tool output    200 lines · 8 KB
+   Models         all models
+   Context        3 settings
+   Behavior       6 settings
+   Interface      8 settings
+   Plugins        3 settings
+   Image display  2 settings
+   Learning       5 settings
+   Advanced       6 settings
  Tools
  current   1 on
  price     2,710 tok/turn
@@ -27,36 +27,36 @@ r1 c0 fg=#e5e5e7 bg=#2c3f47
 r1 c1 fg=#5cc8bb bg=#2c3f47
 r1 c2 fg=#e5e5e7 bg=#2c3f47
 r1 c3-7 fg=#e5e5e7 bg=#2c3f47 bold
-r1 c8-25 fg=#e5e5e7 bg=#2c3f47
-r1 c26-29 fg=#a7a7a7 bg=#2c3f47
-r1 c30-79 fg=#e5e5e7 bg=#2c3f47
-r2 c0-25 fg=#e5e5e7 bg=#303043
-r2 c26-41 fg=#a7a7a7 bg=#303043
-r2 c42-79 fg=#e5e5e7 bg=#303043
-r3 c0-25 fg=#e5e5e7 bg=#303043
-r3 c26-35 fg=#a7a7a7 bg=#303043
-r3 c36-79 fg=#e5e5e7 bg=#303043
-r4 c0-25 fg=#e5e5e7 bg=#303043
-r4 c26-35 fg=#a7a7a7 bg=#303043
-r4 c36-79 fg=#e5e5e7 bg=#303043
-r5 c0-25 fg=#e5e5e7 bg=#303043
-r5 c26-35 fg=#a7a7a7 bg=#303043
-r5 c36-79 fg=#e5e5e7 bg=#303043
-r6 c0-25 fg=#e5e5e7 bg=#303043
-r6 c26-35 fg=#a7a7a7 bg=#303043
-r6 c36-79 fg=#e5e5e7 bg=#303043
-r7 c0-25 fg=#e5e5e7 bg=#303043
-r7 c26-35 fg=#a7a7a7 bg=#303043
-r7 c36-79 fg=#e5e5e7 bg=#303043
-r8 c0-25 fg=#e5e5e7 bg=#303043
-r8 c26-35 fg=#a7a7a7 bg=#303043
-r8 c36-79 fg=#e5e5e7 bg=#303043
-r9 c0-25 fg=#e5e5e7 bg=#303043
-r9 c26-35 fg=#a7a7a7 bg=#303043
-r9 c36-79 fg=#e5e5e7 bg=#303043
-r10 c0-25 fg=#e5e5e7 bg=#303043
-r10 c26-35 fg=#a7a7a7 bg=#303043
-r10 c36-79 fg=#e5e5e7 bg=#303043
+r1 c8-17 fg=#e5e5e7 bg=#2c3f47
+r1 c18-21 fg=#a7a7a7 bg=#2c3f47
+r1 c22-79 fg=#e5e5e7 bg=#2c3f47
+r2 c0-17 fg=#e5e5e7 bg=#303043
+r2 c18-33 fg=#a7a7a7 bg=#303043
+r2 c34-79 fg=#e5e5e7 bg=#303043
+r3 c0-17 fg=#e5e5e7 bg=#303043
+r3 c18-27 fg=#a7a7a7 bg=#303043
+r3 c28-79 fg=#e5e5e7 bg=#303043
+r4 c0-17 fg=#e5e5e7 bg=#303043
+r4 c18-27 fg=#a7a7a7 bg=#303043
+r4 c28-79 fg=#e5e5e7 bg=#303043
+r5 c0-17 fg=#e5e5e7 bg=#303043
+r5 c18-27 fg=#a7a7a7 bg=#303043
+r5 c28-79 fg=#e5e5e7 bg=#303043
+r6 c0-17 fg=#e5e5e7 bg=#303043
+r6 c18-27 fg=#a7a7a7 bg=#303043
+r6 c28-79 fg=#e5e5e7 bg=#303043
+r7 c0-17 fg=#e5e5e7 bg=#303043
+r7 c18-27 fg=#a7a7a7 bg=#303043
+r7 c28-79 fg=#e5e5e7 bg=#303043
+r8 c0-17 fg=#e5e5e7 bg=#303043
+r8 c18-27 fg=#a7a7a7 bg=#303043
+r8 c28-79 fg=#e5e5e7 bg=#303043
+r9 c0-17 fg=#e5e5e7 bg=#303043
+r9 c18-27 fg=#a7a7a7 bg=#303043
+r9 c28-79 fg=#e5e5e7 bg=#303043
+r10 c0-17 fg=#e5e5e7 bg=#303043
+r10 c18-27 fg=#a7a7a7 bg=#303043
+r10 c28-79 fg=#e5e5e7 bg=#303043
 r11 c0-79 fg=#e5e5e7 bg=#363854
 r12 c0 fg=#e5e5e7 bg=#363854
 r12 c1-10 fg=#a7a7a7 bg=#363854

@@ -18,6 +18,7 @@ use hoocode_tui_fuzzy::fuzzy_filter;
 use hoocode_tui_keys::{get_keybindings, matches_key};
 use hoocode_tui_ratatui::{Line, Palette, Span, Style};
 use hoocode_tui_render::Component;
+use hoocode_tui_util::truncate_at_word;
 
 use crate::letter_gate::{is_printable, EscapeAction, LetterGate};
 
@@ -191,6 +192,25 @@ fn output_fact(item: &Item) -> Option<&'static str> {
         Some(ImageUse::Only) => Some("image model only"),
         None => image_model(&item.model.provider, &item.model.id).map(|_| "text + image"),
     }
+}
+
+/// The search: a model whose output fact matches the query comes first, so
+/// `image` lists the image models above the rest. Every other model follows,
+/// in the order its provider and id match (as before). The fact is matched on
+/// its own: `fuzzy_filter` takes the earliest letters, so in one text the id
+/// would take the letters of `image` and the fact would not rank.
+fn search(items: &[Item], query: &str) -> Vec<Item> {
+    let mut found = fuzzy_filter(items, query, |i| output_fact(i).unwrap_or("").to_string());
+    let fact_hits: HashSet<String> = found.iter().map(|i| i.full_id.clone()).collect();
+    let by_id = fuzzy_filter(items, query, |i| {
+        format!("{} {}", i.model.id, i.model.provider)
+    });
+    found.extend(
+        by_id
+            .into_iter()
+            .filter(|i| !fact_hits.contains(&i.full_id)),
+    );
+    found
 }
 
 #[derive(Clone)]
@@ -451,9 +471,7 @@ impl ScopedModelsSelectorComponent {
         state.filtered = if query.is_empty() {
             items
         } else {
-            fuzzy_filter(&items, &query, |i| {
-                format!("{} {}", i.model.id, i.model.provider)
-            })
+            search(&items, &query)
         };
         let len = state.filtered.len();
         state.cursor.set_query(len);
@@ -569,7 +587,10 @@ impl ScopedModelsSelectorComponent {
                 extras.image = None;
             }
         } else if image_model(&item.model.provider, &item.model.id).is_none() {
-            state.notice = Some("This model is not verified for images.".into());
+            state.notice = Some(
+                "This model is not verified for images. Search \"image\" to find the ones that are."
+                    .into(),
+            );
             return;
         } else {
             for extras in state.extras.values_mut() {
@@ -614,10 +635,9 @@ impl Component for ScopedModelsSelectorComponent {
         console.rows = rows;
         console.selected = selected;
         if let Some(notice) = &state.notice {
-            console.bottom = vec![Line::from(vec![Span::styled(
-                format!("  {notice}"),
-                pal.dim(),
-            )])];
+            // One row: a notice wider than the row is cut with `…` at a word.
+            let text = truncate_at_word(&format!("  {notice}"), console.row_width(width as usize));
+            console.bottom = vec![Line::from(vec![Span::styled(text, pal.dim())])];
         } else if state.filtered.is_empty() {
             console.bottom = vec![Line::from(vec![Span::styled(
                 "No matching models".to_string(),
@@ -830,5 +850,66 @@ impl Component for ScopedModelsSelectorComponent {
     fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
         self.search.borrow_mut().set_focused(focused);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(model: Model) -> Item {
+        Item {
+            full_id: format!("{}/{}", model.provider, model.id),
+            model,
+            enabled: true,
+            extras: Extras::default(),
+        }
+    }
+
+    /// Queries that match no output fact rank exactly as the provider and id
+    /// text ranks them, over the whole catalog.
+    #[test]
+    fn a_search_that_matches_no_fact_ranks_as_before() {
+        let items: Vec<Item> = hoocode_ai_models::get_providers()
+            .into_iter()
+            .flat_map(hoocode_ai_models::get_models)
+            .map(|m| item(m.clone()))
+            .collect();
+        for query in [
+            "gpt",
+            "openai",
+            "codex",
+            "luna",
+            "grok-4",
+            "gpt-5",
+            "openrouter/",
+            "zzq",
+        ] {
+            let before = fuzzy_filter(&items, query, |i| {
+                format!("{} {}", i.model.id, i.model.provider)
+            });
+            let after = search(&items, query);
+            let ids = |v: &[Item]| v.iter().map(|i| i.full_id.clone()).collect::<Vec<_>>();
+            assert_eq!(ids(&after), ids(&before), "query {query:?}");
+        }
+    }
+
+    /// A query that matches a fact ranks those models first, in the order
+    /// the fact ranks them, and lists each model once.
+    #[test]
+    fn a_fact_match_comes_first_and_is_listed_once() {
+        let items: Vec<Item> = hoocode_ai_models::get_providers()
+            .into_iter()
+            .flat_map(hoocode_ai_models::get_models)
+            .map(|m| item(m.clone()))
+            .collect();
+        let found = search(&items, "image");
+        let verified = hoocode_ai_models::image_models().len();
+        assert!(found.len() > verified);
+        assert!(found[..verified].iter().all(|i| output_fact(i).is_some()));
+        let mut ids: Vec<&str> = found.iter().map(|i| i.full_id.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), found.len());
     }
 }

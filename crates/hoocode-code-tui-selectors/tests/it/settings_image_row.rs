@@ -198,7 +198,7 @@ fn the_image_category_has_its_new_name_and_block_images_its_new_text() {
         .iter()
         .find(|i| i.id == "cat-images")
         .expect("the images category");
-    assert_eq!(category.label, "Image display & input");
+    assert_eq!(category.label, "Image display");
     assert_eq!(
         category.description.as_deref(),
         Some("Show images in the terminal, and resize or block images in the chat.")

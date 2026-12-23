@@ -2101,7 +2101,7 @@ impl SettingsSelectorComponent {
         ));
         top.push(category_row(
             "cat-images",
-            "Image display & input",
+            "Image display",
             "Show images in the terminal, and resize or block images in the chat.",
             ids(&[
                 "show-images",
