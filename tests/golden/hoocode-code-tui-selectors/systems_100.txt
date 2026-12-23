@@ -1,15 +1,15 @@
   Settings  /settings  4,140 tokens per turn · prompt 1,430 · tools 2,710
  › Tools        1 on                  Tools
    Tool output  200 lines · 8 KB      current   1 on
-   Models       all models            price     2,710 tok/turn
-   Context      3 settings
-   Behavior     6 settings            Enable or disable tools and tool groups (web, semantic
-   Interface    8 settings            search), each priced by what its schema costs per turn.
-   Plugins      3 settings            Changes persist across sessions.
-   Images       2 settings
-   Learning     5 settings            per turn  4,140 tokens
-   Advanced     6 settings            prompt    1,430 tokens
-                                      tools     2,710 tokens
+   Image        false                 price     2,710 tok/turn
+   Models       all models
+   Context      3 settings            Enable or disable tools and tool groups (web, semantic
+   Behavior     6 settings            search), each priced by what its schema costs per turn.
+   Interface    8 settings            Changes persist across sessions.
+   Plugins      3 settings
+   Images       2 settings            per turn  4,140 tokens
+   Learning     5 settings            prompt    1,430 tokens
+   (1/11)                             tools     2,710 tokens
                                       Read 162 · Shell 128
  ▏ filter
  ↑↓ move · space toggle · enter open · esc close
@@ -37,8 +37,8 @@ r2 c37 fg=#e5e5e7 bg=#363854
 r2 c38-47 fg=#a7a7a7 bg=#363854
 r2 c48-99 fg=#e5e5e7 bg=#363854
 r3 c0-15 fg=#e5e5e7 bg=#303043
-r3 c16-25 fg=#a7a7a7 bg=#303043
-r3 c26-36 fg=#e5e5e7 bg=#303043
+r3 c16-20 fg=#a7a7a7 bg=#303043
+r3 c21-36 fg=#e5e5e7 bg=#303043
 r3 c37 fg=#e5e5e7 bg=#363854
 r3 c38-47 fg=#a7a7a7 bg=#363854
 r3 c48-99 fg=#e5e5e7 bg=#363854
@@ -80,7 +80,9 @@ r10 c26-36 fg=#e5e5e7 bg=#303043
 r10 c37 fg=#e5e5e7 bg=#363854
 r10 c38-47 fg=#a7a7a7 bg=#363854
 r10 c48-99 fg=#e5e5e7 bg=#363854
-r11 c0-36 fg=#e5e5e7 bg=#303043
+r11 c0 fg=#e5e5e7 bg=#303043
+r11 c1-8 fg=#a7a7a7 bg=#303043
+r11 c9-36 fg=#e5e5e7 bg=#303043
 r11 c37 fg=#e5e5e7 bg=#363854
 r11 c38-47 fg=#a7a7a7 bg=#363854
 r11 c48-99 fg=#e5e5e7 bg=#363854

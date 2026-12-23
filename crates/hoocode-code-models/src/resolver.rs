@@ -401,6 +401,41 @@ pub fn resolve_scoped_models(entries: &[ScopedEntry], available: &[Model]) -> Ve
     resolved
 }
 
+/// The model the `Image` tool generates with: the entry with `image` set. It
+/// must be signed in (`available` is auth-filtered) and verified for images
+/// (`hoocode_ai_models::image_model`). Each `Err` is the text the user reads.
+pub fn pick_image_model(entries: &[ScopedEntry], available: &[Model]) -> Result<Model, String> {
+    let Some(entry) = entries.iter().find(|e| e.image.is_some()) else {
+        return Err(
+            "No image model is set. The user can pick one in /settings (Image) or /scoped-models."
+                .into(),
+        );
+    };
+    let (provider, id) = entry.model.split_once('/').unwrap_or(("", &entry.model));
+    let Some(model) = available
+        .iter()
+        .find(|m| m.provider == provider && m.id == id)
+    else {
+        if available.iter().any(|m| m.provider == provider) {
+            return Err(format!(
+                "The image model {} is not in the model list. Pick another in /scoped-models.",
+                entry.model
+            ));
+        }
+        return Err(format!(
+            "No login for {provider}, which the image model {} needs. Use /login for {provider}, or pick another image model in /scoped-models.",
+            entry.model
+        ));
+    };
+    if hoocode_ai_models::image_model(provider, id).is_none() {
+        return Err(format!(
+            "{} is not verified for images. Pick a verified model in /settings (Image) or /scoped-models.",
+            entry.model
+        ));
+    }
+    Ok(model.clone())
+}
+
 fn same_model(a: &Model, b: &Model) -> bool {
     a.provider == b.provider && a.id == b.id
 }

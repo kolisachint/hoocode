@@ -136,6 +136,8 @@ pub struct SettingsConfig {
     /// The "Models" row's value: `all models`, or `N models` for a saved
     /// `scopedModels` list. Enter opens the `/scoped-models` picker.
     pub scoped_models_summary: String,
+    /// The `Image` row: `enableImage`.
+    pub enable_image: bool,
 }
 
 impl Default for SettingsConfig {
@@ -190,6 +192,7 @@ impl Default for SettingsConfig {
             measure_token_surface: None,
             supports_images: false,
             scoped_models_summary: "all models".into(),
+            enable_image: false,
         }
     }
 }
@@ -206,6 +209,11 @@ pub enum SettingsChange {
         id: String,
         enabled: bool,
     },
+    /// The `Image` row. Turning it on may open the image model picker first.
+    ImageTool(bool),
+    /// The answer of that picker: the chosen `provider/id` (with ` (create only)`
+    /// for a model that cannot edit), or `None` for Esc.
+    ImageModelPicked(Option<String>),
     ToolOutputMaxBytes(u64),
     ToolOutputMaxLines(u64),
     ContextGc(bool),
@@ -1894,10 +1902,19 @@ impl SettingsSelectorComponent {
                 }),
             ));
         }
+        top.push(Leaf::toggle(
+            "image",
+            "Image",
+            format!(
+                "Let the model create and edit images. Each image asks first.{}",
+                pinned_note("enableImage")
+            ),
+            config.enable_image,
+        ));
         top.push(Leaf::cycle(
             "models",
             "Models",
-            format!("The scoped model list: each model's effort and category, for {} and subagents. {} opens /scoped-models.", key_hint_text("app.model.cycleForward"), key_display_text("tui.select.confirm")),
+            format!("The scoped model list: each model's effort and category, for {} and subagents. {} opens /scoped-models.{}", key_hint_text("app.model.cycleForward"), key_display_text("tui.select.confirm"), pinned_note("scopedModels")),
             config.scoped_models_summary.clone(),
             vec![config.scoped_models_summary.clone()],
         ));
@@ -1933,6 +1950,7 @@ impl SettingsSelectorComponent {
                     "skill-commands" => Some(SettingsChange::EnableSkillCommands(on)),
                     "light" => Some(SettingsChange::Light(on)),
                     "plugin-tools" => Some(SettingsChange::EnablePluginTools(on)),
+                    "image" => Some(SettingsChange::ImageTool(on)),
                     "plugin-install-scope" => {
                         PluginInstallScope::parse(value).map(SettingsChange::PluginInstallScope)
                     }

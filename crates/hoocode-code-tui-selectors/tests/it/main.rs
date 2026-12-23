@@ -17,6 +17,7 @@ mod platform_settings_pane;
 mod plugin_settings_keyboard;
 mod provider_rows;
 mod scoped_models_golden;
+mod scoped_models_image;
 mod selected_row_bold;
 mod session_selector;
 mod session_selector_search;
