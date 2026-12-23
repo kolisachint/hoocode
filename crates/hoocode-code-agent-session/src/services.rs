@@ -282,6 +282,52 @@ fn parse_thinking_level(value: &str) -> Option<ThinkingLevel> {
     hoocode_code_settings::ThinkingLevelSetting::parse(value).map(ThinkingLevel::from)
 }
 
+/// The stream function of a session: resolves each request's auth (models.json keys and
+/// headers), adds the attribution headers and the provider's retry and timeout settings, then
+/// calls `base`. A caller's own `timeout_ms` and `max_retries` win over the settings, so a
+/// request can ask for no retries (`Some(0)`) and keep its own timeout.
+pub fn authorized_stream_fn(
+    registry: Arc<ModelRegistry>,
+    auth: Arc<dyn AuthLookup + Send + Sync>,
+    settings: Arc<Mutex<SettingsManager>>,
+    base: SharedStreamFn,
+) -> SharedStreamFn {
+    let stream_fn: SharedStreamFn =
+        Arc::new(Box::new(move |model, context, mut stream_options| {
+            let request_auth = registry
+                .get_api_key_and_headers(&model, auth.as_ref())
+                .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
+            let (retry, attribution) = {
+                let s = lock(&settings);
+                (s.provider_retry_settings(), attribution_headers(&model, &s))
+            };
+            match request_auth.api_key {
+                Some(key) => stream_options.api_key = Some(key),
+                // An OAuth credential that vanished since the turn was checked:
+                // say how to fix it rather than send an unauthenticated request.
+                // An env API key still counts as auth, so the turn goes on.
+                None if auth.is_oauth(&model.provider)
+                    && hoocode_ai_env::get_env_api_key(&model.provider).is_none() =>
+                {
+                    return Err(format_auth_failed_message(&model.provider).into());
+                }
+                None => {}
+            }
+            stream_options.timeout_ms = stream_options.timeout_ms.or(retry.timeout_ms);
+            stream_options.max_retries = stream_options.max_retries.or(retry.max_retries);
+            stream_options.max_retry_delay_ms = stream_options
+                .max_retry_delay_ms
+                .or(Some(retry.max_retry_delay_ms));
+            stream_options.headers = merge_request_headers(
+                attribution,
+                request_auth.headers,
+                stream_options.headers.take(),
+            );
+            base(model, context, stream_options)
+        }));
+    stream_fn
+}
+
 /// `createAgentSession` over shared services.
 pub fn create_agent_session(
     services: &AgentSessionServices,
@@ -466,42 +512,12 @@ pub fn create_agent_session(
     let base_stream = options
         .stream_fn
         .unwrap_or_else(|| Arc::new(Box::new(hoocode_ai_registry::stream_simple)));
-    let stream_registry = registry.clone();
-    let stream_auth = auth.clone();
-    let stream_settings = settings.clone();
-    let stream_fn: SharedStreamFn =
-        Arc::new(Box::new(move |model, context, mut stream_options| {
-            let request_auth = stream_registry
-                .get_api_key_and_headers(&model, stream_auth.as_ref())
-                .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
-            let (retry, attribution) = {
-                let s = lock(&stream_settings);
-                (s.provider_retry_settings(), attribution_headers(&model, &s))
-            };
-            match request_auth.api_key {
-                Some(key) => stream_options.api_key = Some(key),
-                // An OAuth credential that vanished since the turn was checked:
-                // say how to fix it rather than send an unauthenticated request.
-                // An env API key still counts as auth, so the turn goes on.
-                None if stream_auth.is_oauth(&model.provider)
-                    && hoocode_ai_env::get_env_api_key(&model.provider).is_none() =>
-                {
-                    return Err(format_auth_failed_message(&model.provider).into());
-                }
-                None => {}
-            }
-            stream_options.timeout_ms = stream_options.timeout_ms.or(retry.timeout_ms);
-            stream_options.max_retries = stream_options.max_retries.or(retry.max_retries);
-            stream_options.max_retry_delay_ms = stream_options
-                .max_retry_delay_ms
-                .or(Some(retry.max_retry_delay_ms));
-            stream_options.headers = merge_request_headers(
-                attribution,
-                request_auth.headers,
-                stream_options.headers.take(),
-            );
-            base_stream(model, context, stream_options)
-        }));
+    let stream_fn = authorized_stream_fn(
+        registry.clone(),
+        auth.clone(),
+        settings.clone(),
+        base_stream,
+    );
 
     let (
         steering_mode,
@@ -677,7 +693,9 @@ fn replied_since(messages: &[AgentMessage], from: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hoocode_ai_types::{ImageContent, TextContent, ToolResultMessage, UserMessage};
+    use hoocode_ai_types::{
+        Context, ImageContent, SimpleStreamOptions, TextContent, ToolResultMessage, UserMessage,
+    };
 
     fn image() -> Content {
         Content::Image(ImageContent {
@@ -776,6 +794,39 @@ mod tests {
     fn adds_default_attribution_headers_for_openrouter_models() {
         let m = model("openrouter", "https://openrouter.ai/api/v1");
         assert_default_attribution(attribution_headers(&m, &telemetry(true)));
+    }
+
+    /// The caller's `max_retries: Some(0)` and its `timeout_ms` reach the base stream: the
+    /// settings' defaults fill only what the caller left unset.
+    #[test]
+    fn authorized_stream_keeps_the_callers_retry_and_timeout() {
+        struct NoKeys;
+        impl AuthLookup for NoKeys {
+            fn api_key(&self, _provider: &str) -> Option<String> {
+                None
+            }
+        }
+        let seen = Arc::new(Mutex::new(None));
+        let sink = seen.clone();
+        let base: SharedStreamFn = Arc::new(Box::new(move |_model, _context, options| {
+            *sink.lock().unwrap() = Some((options.max_retries, options.timeout_ms));
+            Err("stop before any request".into())
+        }));
+        let stream = authorized_stream_fn(
+            Arc::new(ModelRegistry::in_memory()),
+            Arc::new(NoKeys),
+            Arc::new(Mutex::new(telemetry(false))),
+            base,
+        );
+        let options = SimpleStreamOptions {
+            max_retries: Some(0),
+            timeout_ms: Some(5000),
+            ..Default::default()
+        };
+        let context = Context::new(String::new(), Vec::new(), Vec::new());
+        let model = model("openai", "https://api.example.test");
+        assert!(stream(model, context, options).is_err());
+        assert_eq!(*seen.lock().unwrap(), Some((Some(0), Some(5000))));
     }
 
     #[test]

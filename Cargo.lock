@@ -1891,6 +1891,7 @@ dependencies = [
  "hoocode-code-task-store",
  "hoocode-code-tool-api",
  "hoocode-code-tool-bash",
+ "hoocode-code-tool-image",
  "hoocode-code-tools",
  "hoocode-code-tools-fs",
  "hoocode-code-tools-optin",
