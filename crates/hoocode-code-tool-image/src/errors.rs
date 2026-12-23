@@ -111,7 +111,7 @@ fn has_status(message: &str, code: &str) -> bool {
     message.match_indices(code).any(|(at, _)| {
         let before = at.checked_sub(1).and_then(|i| bytes.get(i));
         let after = bytes.get(at + code.len());
-        !before.is_some_and(u8::is_ascii_digit) && !after.is_some_and(u8::is_ascii_digit)
+        !before.is_some_and(u8::is_ascii_digit) && !after.is_some_and(u8::is_ascii_alphanumeric)
     })
 }
 
@@ -232,35 +232,40 @@ fn with_detail(sentence: String, detail: &str) -> String {
 }
 
 /// The answer had no image. `diagnostics` are the message's: the provider layer leaves one for
-/// each image call that gave none. `text` is what the model said, if anything.
+/// each image call that gave none. `text` is what the model said, if anything: it is shown, but
+/// it is not the provider's reason. The answer itself finished, so it may have used quota.
 pub fn no_image(provider: &str, diagnostics: &[Value], text: &str) -> Failure {
-    let call = diagnostics
-        .iter()
-        .rev()
-        .find(|d| d["type"] == "image_generation_call");
-    if let Some(call) = call {
+    let calls = || {
+        diagnostics
+            .iter()
+            .rev()
+            .filter(|d| d["type"] == "image_generation_call")
+    };
+    if let Some(call) = calls().find(|d| d["error"].is_object()) {
         let parts: Vec<&str> = ["code", "message"]
             .iter()
             .filter_map(|key| call["error"][*key].as_str())
             .collect();
-        if !parts.is_empty() {
-            return from_provider(provider, &parts.join(": "));
-        }
+        let mut failure = from_provider(provider, &parts.join(": "));
+        failure.body.push_str(" This may have used quota.");
+        return failure;
     }
-    let what = match call {
+    let what = match calls().next() {
         Some(call) if call["status"] == "failed" => "the image call failed.",
         Some(_) => "the image call finished with no image data.",
-        None => "the model did not call the image tool.",
+        None => "the answer had no image.",
     };
     let said = clean_provider_text(text);
-    let why = if said.is_empty() {
-        "The provider gave no reason. Do not guess one.".to_owned()
+    let said = if said.is_empty() {
+        String::new()
     } else {
-        format!("The model said: \"{said}\".")
+        format!(" The model said: \"{said}\".")
     };
     Failure::plain(
         Reason::NoImage,
-        format!("{what} {why} This may have used quota."),
+        format!(
+            "{what} The provider gave no reason. Do not guess one.{said} This may have used quota."
+        ),
     )
 }
 
@@ -289,6 +294,7 @@ mod tests {
         assert_eq!(classify("trace 1400ms"), Reason::Error);
         assert_eq!(classify("req_4001"), Reason::Error);
         assert_eq!(classify("x1429"), Reason::Error);
+        assert_eq!(classify("request ID a429b-17"), Reason::Error);
     }
 
     #[test]
@@ -338,25 +344,32 @@ mod tests {
             "the image call finished with no image data. The provider gave no reason. Do not guess one. This may have used quota."
         );
         assert_eq!(
+            body(&call("failed"), "It was blocked."),
+            "the image call failed. The provider gave no reason. Do not guess one. The model said: \"It was blocked.\". This may have used quota."
+        );
+        assert_eq!(
             body(&[], "I cannot draw that."),
-            "the model did not call the image tool. The model said: \"I cannot draw that.\". This may have used quota."
+            "the answer had no image. The provider gave no reason. Do not guess one. The model said: \"I cannot draw that.\". This may have used quota."
         );
         // A diagnostic of another kind is not an image call.
-        assert!(body(&[json!({"type": "transport"})], "")
-            .starts_with("the model did not call the image tool."));
+        assert!(body(&[json!({"type": "transport"})], "").starts_with("the answer had no image."));
     }
 
     #[test]
     fn a_blocked_image_call_is_a_policy_refusal() {
-        let diagnostics = [json!({
-            "type": "image_generation_call", "status": "failed",
-            "error": {"code": "moderation_blocked", "message": "Rejected by the safety system."},
-        })];
+        // A later call without an error does not hide the reason.
+        let diagnostics = [
+            json!({
+                "type": "image_generation_call", "status": "failed",
+                "error": {"code": "moderation_blocked", "message": "Rejected by the safety system."},
+            }),
+            json!({"type": "image_generation_call", "status": "failed"}),
+        ];
         let failure = no_image("p", &diagnostics, "I couldn't generate that image.");
         assert_eq!(failure.reason, Reason::Policy);
         assert_eq!(
             failure.body,
-            "the provider refused this prompt. Do not send it again or reword it to get around the refusal; tell the user. Provider message: \"moderation_blocked: Rejected by the safety system.\"."
+            "the provider refused this prompt. Do not send it again or reword it to get around the refusal; tell the user. Provider message: \"moderation_blocked: Rejected by the safety system.\". This may have used quota."
         );
     }
 
