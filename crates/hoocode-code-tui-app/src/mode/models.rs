@@ -45,6 +45,7 @@ fn concrete_scoped_entries(entries: &[ScopedModel], available: &[Model]) -> Vec<
                     effort,
                     category: resolved.category,
                     alias: alias_here,
+                    image: None,
                 }),
             }
         }
@@ -321,6 +322,7 @@ mod scoped_save_tests {
             effort: None,
             category: None,
             alias: None,
+            image: None,
         }
     }
 
@@ -361,6 +363,7 @@ mod scoped_save_tests {
                 effort: Some("low".into()),
                 category: Some(ModelCategoryName::Fast),
                 alias: Some("mid".into()),
+                image: None,
             },
         ];
         let concrete = concrete_scoped_entries(&list, &available());
@@ -419,12 +422,14 @@ mod tests {
                 effort: Some("low".into()),
                 category: Some(ModelCategoryName::Fast),
                 alias: Some("quick".into()),
+                image: None,
             },
             ScopedModel {
                 model: "acme/big".into(),
                 effort: Some("high".into()),
                 category: Some(ModelCategoryName::Capable),
                 alias: None,
+                image: None,
             },
         ];
 

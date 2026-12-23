@@ -57,12 +57,14 @@ fn scoped_models_picker_shows_the_full_id_and_provider_on_each_twin_row() {
     for width in [100, 60] {
         let scoped = vec![
             ScopedModel {
+                image: None,
                 model: format!("anthropic/{ID}"),
                 effort: None,
                 category: None,
                 alias: None,
             },
             ScopedModel {
+                image: None,
                 model: format!("openrouter/{ID}"),
                 effort: None,
                 category: None,

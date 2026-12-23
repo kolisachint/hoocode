@@ -2187,6 +2187,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hoocode-code-tool-image"
+version = "1.0.24"
+dependencies = [
+ "base64 0.23.1",
+ "hoocode-agent-types",
+ "hoocode-ai-models",
+ "hoocode-ai-stream",
+ "hoocode-ai-types",
+ "hoocode-code-media",
+ "hoocode-code-task-store",
+ "hoocode-code-tool-api",
+ "hoocode-runtime",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "hoocode-code-tool-search"
 version = "1.0.24"
 dependencies = [

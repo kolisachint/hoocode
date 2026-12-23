@@ -70,6 +70,7 @@ fn entry(model: &str) -> ScopedModel {
         effort: None,
         category: None,
         alias: None,
+        image: None,
     }
 }
 
@@ -102,6 +103,7 @@ fn scoped_model_serializes_camel_case_and_skips_none() {
         effort: Some("high".into()),
         category: Some(ModelCategoryName::Capable),
         alias: Some("opus".into()),
+        image: None,
     };
     assert_eq!(
         serde_json::to_value(&full).unwrap(),
@@ -137,6 +139,7 @@ fn set_scoped_models_round_trips_through_disk() {
             effort: Some("off".into()),
             category: Some(ModelCategoryName::Cheap),
             alias: Some("haiku".into()),
+            image: None,
         },
         entry("openai/gpt-5"),
     ];
@@ -171,6 +174,7 @@ fn project_scoped_models_replace_global_and_do_not_merge() {
             effort: None,
             category: Some(ModelCategoryName::Capable),
             alias: None,
+            image: None
         }]
     );
 }

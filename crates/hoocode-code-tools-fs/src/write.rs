@@ -69,6 +69,7 @@ pub fn create_write_tool_definition(
         .operations
         .unwrap_or_else(|| Arc::new(LocalWriteOperations));
     ToolDefinition { origin: hoocode_code_tool_api::ToolOrigin::BuiltIn, render: None, background_when: None,
+        preflight: None,
         background_placeholder: None, ordered_start: true, abort_grace: None,
         name: "Write".into(),
         label: "Write".into(),

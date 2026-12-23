@@ -1,0 +1,37 @@
+[package]
+name = "hoocode-code-tool-image"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "The Image tool for the hoocode coding agent: creates and edits images in the background through a chat model's hosted image tool"
+readme = "README.md"
+
+[package.metadata.hoocode]
+publish = false
+
+[lib]
+# This crate has no doctests; skip the rustdoc test build (build-speed D4).
+doctest = false
+
+[dependencies]
+base64 = { workspace = true }
+hoocode-agent-types = { workspace = true }
+hoocode-ai-models = { workspace = true }
+hoocode-ai-stream = { workspace = true }
+hoocode-ai-types = { workspace = true }
+hoocode-code-media = { workspace = true }
+hoocode-code-task-store = { workspace = true }
+hoocode-code-tool-api = { workspace = true }
+hoocode-runtime = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+# Byte-index slices of text are a panic risk on multi-byte input.
+[lints.clippy]
+string_slice = "warn"

@@ -393,6 +393,7 @@ pub fn create_session_spawn_tool_definition() -> ToolDefinition {
         background_placeholder: None,
         ordered_start: false,
         abort_grace: None,
+        preflight: None,
         execute: Arc::new(move |_id, args, _signal, _on_update, ctx| {
             run_session_spawn(&args, ctx)
         }),

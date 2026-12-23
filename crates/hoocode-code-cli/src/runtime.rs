@@ -225,6 +225,7 @@ fn cli_scope_entry(pattern: &str) -> ScopedEntry {
         effort,
         category: None,
         alias: None,
+        image: None,
     }
 }
 

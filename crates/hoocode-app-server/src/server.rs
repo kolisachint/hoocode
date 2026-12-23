@@ -1222,6 +1222,7 @@ fn client_tool_definitions(
                 background_placeholder: None,
                 ordered_start: false,
                 abort_grace: None,
+                preflight: None,
                 name: spec.name,
                 execute: Arc::new(move |call_id, arguments, signal, _update, _ctx| {
                     let thread = weak

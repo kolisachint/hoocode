@@ -288,6 +288,20 @@ pub struct ScopedModel {
     /// Short name, unique across the list, `[a-z0-9-]` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alias: Option<String>,
+    /// Whether the `Image` tool generates with this model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<ImageUse>,
+}
+
+/// How a scoped model is used for images (`scopedModels[].image`). Not a category: tiers fall
+/// back to each other, and a chat request must never land on an image model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageUse {
+    /// Scoped for chat as usual, and also used for images.
+    Also,
+    /// Used for images only: not part of model cycling, categories or subagent choice.
+    Only,
 }
 
 /// `WarningSettings` (`getWarnings` fills the defaults in).
@@ -369,6 +383,7 @@ const DEFAULT_SETTINGS_JSON: &str = r#"{
     "enableTodoWrite": true,
     "autoNameSessions": true,
     "enablePluginTools": false,
+    "enableImage": false,
     "enableBackgroundShell": true,
     "pluginInstallScope": "user",
     "deferMcpSchemas": true,

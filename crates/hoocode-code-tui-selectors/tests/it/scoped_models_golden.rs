@@ -35,12 +35,14 @@ fn fixture() -> (Vec<Model>, Vec<ScopedModel>) {
             effort: Some("low".into()),
             category: Some(ModelCategoryName::Cheap),
             alias: Some("haiku".into()),
+            image: None,
         },
         ScopedModel {
             model: "openai/gpt-5-mini".into(),
             effort: None,
             category: Some(ModelCategoryName::Standard),
             alias: None,
+            image: None,
         },
     ];
     (models, scoped)

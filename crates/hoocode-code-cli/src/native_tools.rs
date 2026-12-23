@@ -390,6 +390,7 @@ fn definition(
         background_placeholder: None,
         ordered_start: false,
         abort_grace: None,
+        preflight: None,
         execute: Arc::new(move |_id, params, signal, _on_update, _ctx| {
             // Esc aborts the turn: the token fires (the helper sees a cancelled
             // call) and the wait ends at once, without waiting out

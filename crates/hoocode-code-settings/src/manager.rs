@@ -1083,6 +1083,15 @@ impl SettingsManager {
         self.set("platform", value);
     }
 
+    /// The `Image` tool. Off by default; it also needs a scoped model with `image` set.
+    pub fn enable_image(&self) -> bool {
+        self.bool_or("enableImage", false)
+    }
+
+    pub fn set_enable_image(&mut self, enabled: bool) {
+        self.set("enableImage", Some(enabled.into()));
+    }
+
     pub fn enable_plugin_tools(&self) -> bool {
         self.bool_or("enablePluginTools", false)
     }

@@ -6,7 +6,7 @@
 
 use crate::{AuthLookup, ModelRegistry};
 use hoocode_ai_types::{Model, ThinkingLevel};
-use hoocode_code_settings::{ModelCategoryName, ScopedModel as ScopedEntry};
+use hoocode_code_settings::{ImageUse, ModelCategoryName, ScopedModel as ScopedEntry};
 use std::cmp::Ordering;
 
 /// `defaultModelPerProvider`, in the TS object's key order (findInitialModel walks it).
@@ -386,7 +386,7 @@ pub struct ResolvedScoped {
 /// warnings of [`resolve_model_scope`] are not returned here).
 pub fn resolve_scoped_models(entries: &[ScopedEntry], available: &[Model]) -> Vec<ResolvedScoped> {
     let mut resolved = Vec::new();
-    for entry in entries {
+    for entry in entries.iter().filter(|e| e.image != Some(ImageUse::Only)) {
         let scope = resolve_model_scope(std::slice::from_ref(&entry.model), available);
         let entry_effort = entry.effort.as_deref().and_then(parse_thinking_level);
         for scoped in scope.models {

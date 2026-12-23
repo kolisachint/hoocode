@@ -294,6 +294,7 @@ fn rebound_category_key_cycles_the_category_and_the_hint_shows_it() {
         effort: None,
         category: None,
         alias: None,
+        image: None,
     }];
     let mut selector =
         ScopedModelsSelectorComponent::new(vec![model("openai", "gpt-5-mini")], Some(scoped));

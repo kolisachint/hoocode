@@ -1037,10 +1037,25 @@ fn prepare_tool_call(
         Ok(args) => args,
         Err(message) => return immediate_error(message),
     };
+    // A preflight refusal asks nobody; its arguments are what the gate shows and what runs.
+    let checked_call;
+    let (validated_args, gate_call) = match &tool.preflight {
+        None => (validated_args, tool_call),
+        Some(preflight) => match preflight(validated_args) {
+            Err(message) => return immediate_error(message),
+            Ok(args) => {
+                checked_call = AgentToolCall {
+                    arguments: args.clone(),
+                    ..tool_call.clone()
+                };
+                (args, &checked_call)
+            }
+        },
+    };
 
     // hoocode permission gate (not in hoocode's loop; its extensions block via hooks).
     if let Some(gate) = &config.permission_gate {
-        if let PermissionDecision::Deny { reason } = gate.request(tool_call) {
+        if let PermissionDecision::Deny { reason } = gate.request(gate_call) {
             return immediate_error(reason);
         }
     }
@@ -1262,7 +1277,17 @@ fn dispatch_background_tool_calls(
             Preparation::Prepared(prepared) => prepared,
         };
 
-        let placeholder = create_background_placeholder_outcome(&tool_call, &prepared.tool, config);
+        // A tool with a preflight describes the call it will run, not the call as written.
+        let described = match prepared.tool.preflight {
+            Some(_) => AgentToolCall {
+                arguments: prepared.args.clone(),
+                ..tool_call.clone()
+            },
+            None => tool_call.clone(),
+        };
+        let mut placeholder =
+            create_background_placeholder_outcome(&described, &prepared.tool, config);
+        placeholder.tool_call = tool_call.clone();
         emit_tool_execution_end(&placeholder, emit);
         let message = create_tool_result_message(&placeholder);
         emit_tool_result_message(&message, emit);

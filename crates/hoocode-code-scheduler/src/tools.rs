@@ -57,6 +57,7 @@ pub fn create_cron_tool_definitions(cwd: &Path) -> Vec<ToolDefinition> {
 /// `createCronCreateToolDefinition`.
 pub fn create_cron_create_tool_definition(store: Arc<TaskStore>) -> ToolDefinition {
     ToolDefinition {
+        preflight: None,
         origin: hoocode_code_tool_api::ToolOrigin::BuiltIn,
         render: None,
         name: CRON_CREATE_TOOL_NAME.into(),
@@ -119,6 +120,7 @@ pub fn create_cron_list_tool_definition(store: Arc<TaskStore>) -> ToolDefinition
         background_placeholder: None,
         ordered_start: false,
         abort_grace: None,
+        preflight: None,
         execute: Arc::new(move |_id, _args, _signal, _on_update, _ctx| {
             let tasks = store.list();
             if tasks.is_empty() {
@@ -223,6 +225,7 @@ pub fn create_cron_delete_tool_definition(store: Arc<TaskStore>) -> ToolDefiniti
         background_placeholder: None,
         ordered_start: false,
         abort_grace: None,
+        preflight: None,
         execute: Arc::new(move |_id, args, _signal, _on_update, _ctx| {
             let id = string_arg(&args, "id")?;
             let removed = store

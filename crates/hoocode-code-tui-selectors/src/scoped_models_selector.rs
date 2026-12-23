@@ -479,6 +479,7 @@ impl ScopedModelsSelectorComponent {
                 effort: extras.effort,
                 category: extras.category,
                 alias: extras.alias,
+                image: None,
             })
             .collect()
     }

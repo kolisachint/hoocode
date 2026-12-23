@@ -2828,6 +2828,7 @@ mod collision_case_tests {
             background_placeholder: None,
             ordered_start: false,
             abort_grace: None,
+            preflight: None,
             execute: Arc::new(|_id, _params, _signal, _update, _ctx| {
                 Err::<hoocode_agent_types::AgentToolResult, ToolError>("not run".into())
             }),
