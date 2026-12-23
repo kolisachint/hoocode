@@ -12,8 +12,8 @@ use hoocode_ai_stream::{
 };
 use hoocode_ai_types::ABORTED_MESSAGE;
 use hoocode_ai_types::{
-    AbortSignal, AssistantMessage, AssistantMessageEvent, Content, Context, Message, Model,
-    OnPayload, OnResponse, SharedMessage, StopReason, TextContent, ThinkingContent, Tool,
+    AbortSignal, AssistantMessage, AssistantMessageEvent, Content, Context, ImageContent, Message,
+    Model, OnPayload, OnResponse, SharedMessage, StopReason, TextContent, ThinkingContent, Tool,
     ToolCallContent, Usage,
 };
 use hoocode_ai_util::{
@@ -369,6 +369,13 @@ impl ResponsesStreamState {
         self.output.content.len().saturating_sub(1)
     }
 
+    /// Content index of the open block, else the last block. An image can be
+    /// appended while a block is open, so deltas and ends use this, not
+    /// `last_index`.
+    fn open_index(&self) -> usize {
+        self.current_block.unwrap_or_else(|| self.last_index())
+    }
+
     fn item_type(&self) -> Option<&str> {
         self.current_item.as_ref().and_then(|i| i["type"].as_str())
     }
@@ -392,7 +399,7 @@ impl ResponsesStreamState {
             t.thinking.push_str(delta);
         }
         sender.push(AssistantMessageEvent::ThinkingDelta {
-            index: self.last_index(),
+            index: self.open_index(),
             delta: delta.to_string(),
             partial: self.output.share(),
         });
@@ -587,7 +594,7 @@ impl ResponsesStreamState {
                             t.text.push_str(&delta);
                         }
                         sender.push(AssistantMessageEvent::TextDelta {
-                            index: self.last_index(),
+                            index: self.open_index(),
                             delta,
                             partial: self.output.share(),
                         });
@@ -622,7 +629,7 @@ impl ResponsesStreamState {
                         tc.arguments = args;
                     }
                     sender.push(AssistantMessageEvent::ToolCallDelta {
-                        index: self.last_index(),
+                        index: self.open_index(),
                         delta: delta.to_string(),
                         partial: self.output.share(),
                     });
@@ -663,7 +670,7 @@ impl ResponsesStreamState {
                     if let Some(delta) = arguments.strip_prefix(previous.as_str()) {
                         if !delta.is_empty() {
                             sender.push(AssistantMessageEvent::ToolCallDelta {
-                                index: self.last_index(),
+                                index: self.open_index(),
                                 delta: delta.to_string(),
                                 partial: self.output.share(),
                             });
@@ -699,7 +706,7 @@ impl ResponsesStreamState {
                             t.signature = Some(signature);
                         }
                         sender.push(AssistantMessageEvent::ThinkingEnd {
-                            index: self.last_index(),
+                            index: self.open_index(),
                             partial: self.output.share(),
                         });
                         self.current_block = None;
@@ -729,10 +736,17 @@ impl ResponsesStreamState {
                             t.text_signature = Some(signature);
                         }
                         sender.push(AssistantMessageEvent::TextEnd {
-                            index: self.last_index(),
+                            index: self.open_index(),
                             partial: self.output.share(),
                         });
                         self.current_block = None;
+                    }
+                    Some("image_generation_call") => {
+                        // The image is not streamed; the finished item carries it.
+                        // It is appended without touching the open block.
+                        if let Some(image) = generated_image(item) {
+                            self.output.content.push(Content::Image(image));
+                        }
                     }
                     Some("function_call") => {
                         // A completion names its own item: a lagging one must
@@ -777,9 +791,10 @@ impl ResponsesStreamState {
                                     }
                                 }
                                 self.partial_json.clear();
+                                let index = self.open_index();
                                 self.current_block = None;
                                 sender.push(AssistantMessageEvent::ToolCallEnd {
-                                    index: self.last_index(),
+                                    index,
                                     partial: self.output.share(),
                                 });
                             }
@@ -866,6 +881,30 @@ impl ResponsesStreamState {
         }
         Ok(())
     }
+}
+
+/// The image of a finished `image_generation_call` item. `None` when the
+/// call failed or returned no result. The media type comes from
+/// `output_format` (Grok omits it), else from the base64 start, else PNG.
+fn generated_image(item: &Value) -> Option<ImageContent> {
+    if item["status"] == "failed" {
+        return None;
+    }
+    let data = item["result"].as_str().filter(|s| !s.is_empty())?;
+    let media_type = match item["output_format"].as_str() {
+        Some("png") => "image/png",
+        Some("jpeg" | "jpg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        _ if data.starts_with("/9j/") => "image/jpeg",
+        _ if data.starts_with("UklGR") => "image/webp",
+        _ if data.starts_with("R0lGOD") => "image/gif",
+        _ => "image/png",
+    };
+    Some(ImageContent {
+        data: data.to_string(),
+        media_type: media_type.to_string(),
+    })
 }
 
 /// `${value}` in a JS template literal.

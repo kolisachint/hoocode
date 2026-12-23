@@ -17,7 +17,8 @@
 //! with no rows is hidden.
 //! - Plan: the main agent's TodoWrite plan, each dispatched run nested under
 //!   the plan item it works on;
-//! - Agents: the subagent forest (`parentTaskId`), drawn with connectors;
+//! - Agents: the subagent forest (`parentTaskId`), drawn with connectors, and
+//!   the image jobs of the `Image` tool, one root row each, in store order;
 //! - Shell: background shell jobs, one row each;
 //! - Schedule: scheduled jobs, one row each;
 //! - MCP: the MCP calls, flat.
@@ -41,7 +42,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use hoocode_code_agent_session::format::{format_duration_secs, format_tokens};
-use hoocode_code_settings::SettingsManager;
+use hoocode_code_settings::{ImageUse, SettingsManager};
 use hoocode_code_task_store::{
     task_store, RowAction, Task, TaskAgent, TaskKind, TaskStatus, TaskStore,
 };
@@ -75,7 +76,7 @@ fn task_status_icon(status: TaskStatus) -> &'static str {
 pub enum TaskPanelView {
     /// The main agent's TodoWrite plan, with each linked run nested under its item.
     Plan,
-    /// Dispatched subagent runs: the delegation forest.
+    /// Dispatched subagent runs: the delegation forest. Image jobs are listed here too.
     Subagents,
     /// Background shell jobs, one row each.
     Shell,
@@ -503,11 +504,12 @@ fn plan_lens_rows(tasks: &[Task]) -> Vec<PanelRow> {
 }
 
 /// `subagentLensRows`: a depth-first walk of the subagent runs (orphans become
-/// roots; a visited set guards against cycles). MCP calls are not in it.
+/// roots; a visited set guards against cycles). Image jobs have no parent, so
+/// they are roots. MCP calls are not in it.
 fn subagent_lens_rows(tasks: &[Task]) -> Vec<PanelRow> {
     let runs: Vec<&Task> = tasks
         .iter()
-        .filter(|t| t.kind() == TaskKind::Subagent)
+        .filter(|t| matches!(t.kind(), TaskKind::Subagent | TaskKind::Image))
         .collect();
     let ids: HashSet<u64> = runs.iter().map(|t| t.id).collect();
     let mut children: HashMap<u64, Vec<&Task>> = HashMap::new();
@@ -599,12 +601,15 @@ fn flight_detail(
 ) -> Option<(Vec<String>, Style)> {
     let pal = Palette::current();
     if confirm {
-        let word = if task.kind() == TaskKind::Shell {
+        let word = if matches!(task.kind(), TaskKind::Shell | TaskKind::Image) {
             "stop"
         } else {
             "cancel"
         };
         return Some((vec![format!("press x again to {word}")], pal.dim()));
+    }
+    if task.kind() == TaskKind::Image {
+        return Some(image_facts(task, now, scoped_aliases));
     }
     if task.kind() == TaskKind::Detached {
         // The status word, then the command that opens the session. Facts drop
@@ -679,6 +684,43 @@ fn flight_detail(
         TaskStatus::Cancelled => return Some((vec!["cancelled".to_string()], pal.dim())),
     }
     None
+}
+
+/// An image row's facts: the run clock while it runs, else its state (a failed
+/// row carries its short reason), then the model's short name.
+fn image_facts(
+    task: &Task,
+    now: u64,
+    scoped_aliases: &[(String, Option<String>)],
+) -> (Vec<String>, Style) {
+    let pal = Palette::current();
+    let mut facts = Vec::new();
+    let style = match task.status {
+        TaskStatus::InProgress => {
+            facts.push(format_duration_secs(task_elapsed_secs(task, now)));
+            pal.faint()
+        }
+        TaskStatus::Done => {
+            facts.push("done".to_string());
+            pal.dim()
+        }
+        TaskStatus::Failed => {
+            facts.push(task.note.clone().unwrap_or_else(|| "failed".to_string()));
+            pal.err()
+        }
+        TaskStatus::Cancelled => {
+            facts.push("cancelled".to_string());
+            pal.dim()
+        }
+        TaskStatus::Pending => {
+            facts.push("queued".to_string());
+            pal.faint()
+        }
+    };
+    if let Some(model) = task.subagent_mode.as_deref().filter(|m| !m.is_empty()) {
+        facts.push(model_alias(model, scoped_aliases));
+    }
+    (facts, style)
 }
 
 /// `next in 4m` for a schedule row that is not running and whose next fire is
@@ -784,6 +826,8 @@ fn flight_row(
             pal.ink(),
         )),
         TaskKind::Detached => Some(("detached".to_string(), pal.ink())),
+        // An image job's tag is its kind; its model is in the facts.
+        TaskKind::Image => Some(("image".to_string(), pal.dim())),
         _ => task
             .subagent_mode
             .as_ref()
@@ -927,7 +971,7 @@ fn pick_hints(model: &RowModel, picked: Option<u64>) -> Vec<(String, &'static st
             keys.push((open.clone(), "open output"));
         }
         if is_cancellable(task) {
-            let word = if task.kind() == TaskKind::Shell {
+            let word = if matches!(task.kind(), TaskKind::Shell | TaskKind::Image) {
                 "stop"
             } else {
                 "cancel"
@@ -1214,11 +1258,20 @@ impl TaskPanelComponent {
     }
 
     /// Enter: perform the picked row's action (Login), or open the row (the
-    /// attach view's entry point). An Abort row is cancelled with `x`, not Enter.
+    /// attach view's entry point). An Abort row is cancelled with `x`, not Enter,
+    /// and an image row is not opened at all.
     fn open_pick(&mut self) {
         let Some((view, task_id)) = self.picked() else {
             return;
         };
+        // An image job has no transcript or output to open: Enter does nothing.
+        if self
+            .model
+            .task(task_id)
+            .is_some_and(|t| t.kind() == TaskKind::Image)
+        {
+            return;
+        }
         let event = match self.model.task(task_id).and_then(|t| t.action) {
             None | Some(RowAction::Abort) => PanelEvent::Open { view, task_id },
             Some(action) => PanelEvent::Perform { task_id, action },
@@ -1338,13 +1391,23 @@ static SCOPED_MODEL_ALIASES: OnceLock<Vec<(String, Option<String>)>> = OnceLock:
 fn saved_scoped_aliases() -> &'static Vec<(String, Option<String>)> {
     SCOPED_MODEL_ALIASES.get_or_init(|| {
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-        SettingsManager::create_default(&cwd)
+        let entries = SettingsManager::create_default(&cwd)
             .scoped_models()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|entry| (entry.model, entry.alias))
-            .collect()
+            .unwrap_or_default();
+        scoped_alias_pairs(entries)
     })
+}
+
+/// The `(pattern, alias)` pairs of the scoped models. An `image: only` entry is
+/// used for images alone (no chat or subagent run takes it), so it is skipped.
+fn scoped_alias_pairs(
+    entries: Vec<hoocode_code_settings::ScopedModel>,
+) -> Vec<(String, Option<String>)> {
+    entries
+        .into_iter()
+        .filter(|entry| entry.image != Some(ImageUse::Only))
+        .map(|entry| (entry.model, entry.alias))
+        .collect()
 }
 
 /// The short name for a run's model: the saved `scopedModels` alias when an
@@ -1458,6 +1521,7 @@ fn describe_run(
 #[cfg(test)]
 mod row_model_tests {
     use super::*;
+    use hoocode_code_settings::ScopedModel;
     use hoocode_code_task_store::{
         CreateTaskOptions, TaskAgentKind, TaskAgentPatch, TaskPatch, TaskSource,
     };
@@ -1860,6 +1924,27 @@ mod row_model_tests {
             model_alias("test-fixture-xyzzy/test-model-xyzzy", &[]),
             "test-model-xyzzy"
         );
+    }
+
+    #[test]
+    fn an_image_only_scope_is_not_a_run_alias() {
+        let entry = |model: &str, alias: &str, image: Option<ImageUse>| ScopedModel {
+            model: model.into(),
+            effort: None,
+            category: None,
+            alias: Some(alias.into()),
+            image,
+        };
+        let pairs = scoped_alias_pairs(vec![
+            entry("mock/gen-image", "imagegen", Some(ImageUse::Only)),
+            entry("mock/pinned", "pinned", Some(ImageUse::Also)),
+        ]);
+        assert_eq!(
+            pairs,
+            vec![("mock/pinned".to_string(), Some("pinned".to_string()))]
+        );
+        // The image-only alias is gone: the run falls back to the model's tail.
+        assert_eq!(model_alias("mock/gen-image", &pairs), "gen-image");
     }
 
     #[test]

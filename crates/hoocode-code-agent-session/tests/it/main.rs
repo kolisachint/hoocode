@@ -10,6 +10,7 @@ mod core_utils;
 mod disabled_tools;
 mod event_bus_errors;
 mod format;
+mod image_setting;
 mod job_wake;
 mod json_events;
 mod mcp;

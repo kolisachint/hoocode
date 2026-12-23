@@ -707,3 +707,158 @@ fn responses_tools_are_strict_and_closed_when_constrained() {
     assert_eq!(loose["strict"], false);
     assert!(loose["parameters"].get("additionalProperties").is_none());
 }
+
+// --- image_generation_call items ---
+
+/// The image item of a finished `image_generation_call`, as the stream sends it.
+fn image_done(item: Value) -> Value {
+    json!({"type": "response.output_item.done", "item": item})
+}
+
+#[test]
+fn a_finished_image_call_becomes_an_image_block() {
+    let (_events, output, result) = process(
+        &responses_model(),
+        &[image_done(json!({
+            "type": "image_generation_call", "status": "completed",
+            "result": "iVBORw0KGgo=", "output_format": "png", "size": "1024x1536",
+        }))],
+    );
+    assert!(result.is_ok());
+    let Content::Image(image) = &output.content[0] else {
+        panic!("image")
+    };
+    assert_eq!(image.media_type, "image/png");
+    assert_eq!(image.data, "iVBORw0KGgo=");
+}
+
+/// Grok's item has no `output_format`: the media type is sniffed from the base64.
+#[test]
+fn image_media_type_is_sniffed_without_an_output_format() {
+    let cases = [
+        ("/9j/4AAQSkZJRg==", "image/jpeg"),
+        ("UklGRiQAAABXRUJQ", "image/webp"),
+        ("R0lGODlhAQABAA==", "image/gif"),
+        ("iVBORw0KGgo=", "image/png"),
+        ("AAAA", "image/png"),
+    ];
+    for (data, media_type) in cases {
+        let (_events, output, _) = process(
+            &responses_model(),
+            &[image_done(json!({
+                "type": "image_generation_call", "status": "completed", "result": data,
+            }))],
+        );
+        let Content::Image(image) = &output.content[0] else {
+            panic!("image for {data}")
+        };
+        assert_eq!(image.media_type, media_type, "{data}");
+    }
+}
+
+#[test]
+fn an_image_call_without_a_result_or_a_failed_status_adds_nothing() {
+    for item in [
+        json!({"type": "image_generation_call", "status": "completed"}),
+        json!({"type": "image_generation_call", "status": "completed", "result": ""}),
+        json!({"type": "image_generation_call", "status": "failed", "result": "iVBORw0KGgo="}),
+    ] {
+        let (_events, output, result) = process(&responses_model(), &[image_done(item)]);
+        assert!(result.is_ok());
+        assert!(output.content.is_empty());
+    }
+}
+
+/// The image is appended while a message is still open: the open block keeps
+/// its index for its deltas and its end, and the next message lands after it.
+#[test]
+fn an_image_while_a_message_is_open_keeps_block_indices() {
+    let (events, output, result) = process(
+        &responses_model(),
+        &[
+            json!({"type": "response.output_item.added", "item": {"type": "message", "id": "msg_1", "content": []}}),
+            json!({"type": "response.content_part.added", "part": {"type": "output_text", "text": ""}}),
+            json!({"type": "response.output_text.delta", "delta": "A"}),
+            image_done(
+                json!({"type": "image_generation_call", "status": "completed", "result": "iVBORw0KGgo="}),
+            ),
+            json!({"type": "response.output_text.delta", "delta": "B"}),
+            json!({"type": "response.output_item.done", "item": {"type": "message", "id": "msg_1",
+                "content": [{"type": "output_text", "text": "AB"}]}}),
+            json!({"type": "response.output_item.added", "item": {"type": "message", "id": "msg_2", "content": []}}),
+            json!({"type": "response.content_part.added", "part": {"type": "output_text", "text": ""}}),
+            json!({"type": "response.output_text.delta", "delta": "C"}),
+            json!({"type": "response.output_item.done", "item": {"type": "message", "id": "msg_2",
+                "content": [{"type": "output_text", "text": "C"}]}}),
+        ],
+    );
+    assert!(result.is_ok());
+    let indices: Vec<(&str, usize)> = events
+        .iter()
+        .filter_map(|e| match e {
+            AssistantMessageEvent::TextStart { index, .. } => Some(("start", *index)),
+            AssistantMessageEvent::TextDelta { index, .. } => Some(("delta", *index)),
+            AssistantMessageEvent::TextEnd { index, .. } => Some(("end", *index)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        indices,
+        [
+            ("start", 0),
+            ("delta", 0),
+            ("delta", 0),
+            ("end", 0),
+            ("start", 2),
+            ("delta", 2),
+            ("end", 2),
+        ]
+    );
+    assert_eq!(output.content.len(), 3);
+    let Content::Text(first) = &output.content[0] else {
+        panic!("text")
+    };
+    assert_eq!(first.text, "AB");
+    assert!(matches!(output.content[1], Content::Image(_)));
+    let Content::Text(second) = &output.content[2] else {
+        panic!("text")
+    };
+    assert_eq!(second.text, "C");
+}
+
+/// An image between a call's start and its arguments: the call keeps its
+/// own index for the argument deltas and the end.
+#[test]
+fn an_image_while_a_call_is_open_keeps_its_index() {
+    let (events, output, result) = process(
+        &responses_model(),
+        &[
+            json!({"type": "response.output_item.added", "item": {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "Read", "arguments": ""}}),
+            image_done(
+                json!({"type": "image_generation_call", "status": "completed", "result": "iVBORw0KGgo="}),
+            ),
+            json!({"type": "response.function_call_arguments.delta", "item_id": "fc_1", "delta": r#"{"path":"#}),
+            json!({"type": "response.function_call_arguments.delta", "item_id": "fc_1", "delta": r#""/one"}"#}),
+            json!({"type": "response.output_item.done", "item": {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "Read", "arguments": r#"{"path":"/one"}"#}}),
+        ],
+    );
+    assert!(result.is_ok());
+    let indices: Vec<(&str, usize)> = events
+        .iter()
+        .filter_map(|e| match e {
+            AssistantMessageEvent::ToolCallStart { index, .. } => Some(("start", *index)),
+            AssistantMessageEvent::ToolCallDelta { index, .. } => Some(("delta", *index)),
+            AssistantMessageEvent::ToolCallEnd { index, .. } => Some(("end", *index)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        indices,
+        [("start", 0), ("delta", 0), ("delta", 0), ("end", 0)]
+    );
+    let Content::ToolCall(call) = &output.content[0] else {
+        panic!("call")
+    };
+    assert_eq!(call.arguments, json!({"path": "/one"}));
+    assert!(matches!(output.content[1], Content::Image(_)));
+}

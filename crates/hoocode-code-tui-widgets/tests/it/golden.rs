@@ -133,6 +133,71 @@ fn task_panel_mixed_120() {
     assert_golden!("task_panel_mixed_120", render_golden(&mut panel, 120));
 }
 
+/// An image row as the `Image` tool publishes it. Its run clock is not in the
+/// golden (it moves every second), so only the settled states are pinned.
+fn add_image(key: &str, title: &str, status: TaskStatus, note: Option<&str>) {
+    task_store().upsert_keyed(
+        key,
+        title,
+        CreateTaskOptions {
+            source: Some(TaskSource::Image),
+            key: Some(key.into()),
+            subagent_mode: Some("opencode-go/gpt-6-luna".into()),
+            ..Default::default()
+        },
+        TaskPatch {
+            status: Some(status),
+            note: Some(note.map(String::from)),
+            action: Some(None),
+            ..Default::default()
+        },
+    );
+}
+
+fn image_states() {
+    add_image(
+        "image:img-1",
+        "a fox in the snow, painted in soft ink and gold leaf",
+        TaskStatus::Done,
+        None,
+    );
+    add_image(
+        "image:img-2",
+        "a lighthouse at dusk",
+        TaskStatus::Failed,
+        Some("quota or rate limit"),
+    );
+    add_image(
+        "image:img-3",
+        "a city map in gold leaf",
+        TaskStatus::Cancelled,
+        Some("cancelled"),
+    );
+}
+
+#[test]
+fn task_panel_image_states_120() {
+    let _g = lock();
+    task_store().clear();
+    image_states();
+    let mut panel = TaskPanelComponent::new();
+    panel.set_view(TaskPanelView::Subagents);
+    assert_golden!(
+        "task_panel_image_states_120",
+        render_golden(&mut panel, 120)
+    );
+}
+
+#[test]
+fn task_panel_image_states_60() {
+    let _g = lock();
+    task_store().clear();
+    image_states();
+    let mut panel = TaskPanelComponent::new();
+    panel.set_view(TaskPanelView::Subagents);
+    assert_golden!("task_panel_image_states_60", render_golden(&mut panel, 60));
+}
+
 #[test]
 fn task_panel_long_text_80() {
     let _g = lock();

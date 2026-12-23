@@ -518,6 +518,8 @@ pub struct AgentTool {
     /// loop's default (250 ms). A subagent call needs longer: its child
     /// writes the cancelled result before it exits.
     pub abort_grace: Option<std::time::Duration>,
+    /// Checks and completes a call before the permission gate (see [`PreflightFn`]).
+    pub preflight: Option<PreflightFn>,
 }
 
 /// Ordered starts for parallel tool calls (see [`AgentTool::ordered_start`]).
@@ -626,6 +628,7 @@ impl AgentTool {
         Self {
             ordered_start: false,
             abort_grace: None,
+            preflight: None,
             origin: ToolOrigin::BuiltIn,
             render: None,
             name: name.clone(),
@@ -656,6 +659,7 @@ impl Clone for AgentTool {
         Self {
             ordered_start: self.ordered_start,
             abort_grace: self.abort_grace,
+            preflight: self.preflight.clone(),
             name: self.name.clone(),
             origin: self.origin.clone(),
             render: self.render.clone(),
@@ -684,6 +688,13 @@ pub type ToolExecuteFn = std::sync::Arc<
         + Send
         + Sync,
 >;
+
+/// Runs after schema validation and before the permission gate. `Err` refuses the call: nobody
+/// is asked and the text goes to the model, so it must say how to fix the call. `Ok` gives the
+/// arguments that the gate shows, the placeholder sees and `execute` runs, so what the user
+/// approves is what runs.
+pub type PreflightFn =
+    std::sync::Arc<dyn Fn(serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync>;
 
 /// A tool's `prepareArguments` compatibility shim.
 pub type PrepareArgumentsFn =

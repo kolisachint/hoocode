@@ -8,6 +8,9 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 pub mod catalog;
+mod image_models;
+
+pub use image_models::{image_model, image_models, ImageModel};
 
 pub use hoocode_ai_types::Model;
 

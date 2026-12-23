@@ -91,6 +91,7 @@ fn source_str(source: TaskSource) -> &'static str {
         TaskSource::Schedule => "schedule",
         TaskSource::Shell => "shell",
         TaskSource::Detached => "detached",
+        TaskSource::Image => "image",
     }
 }
 

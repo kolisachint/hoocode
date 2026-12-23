@@ -48,6 +48,7 @@ hoocode-code-tool-api = { workspace = true }
 hoocode-code-tools = { workspace = true }
 hoocode-code-tools-fs = { workspace = true }
 hoocode-code-tool-bash = { workspace = true }
+hoocode-code-tool-image = { workspace = true }
 hoocode-code-tools-optin = { workspace = true }
 hoocode-ai-env = { workspace = true }
 hoocode-home = { workspace = true }

@@ -251,6 +251,7 @@ fn definition(
         background_placeholder: None,
         ordered_start: false,
         abort_grace: None,
+        preflight: None,
         execute: Arc::new(move |_id, params, signal, _on_update, _ctx| {
             // One net gate per call: its decisions and its last refusal are this call's alone.
             let net = Arc::new(ToolNetGate::new(gate.clone()));

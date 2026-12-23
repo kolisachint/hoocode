@@ -67,6 +67,7 @@ pub fn create_search_tool_definition(
 ) -> ToolDefinition {
     let cwd: PathBuf = cwd.into();
     ToolDefinition { origin: hoocode_code_tool_api::ToolOrigin::BuiltIn, render: None, ordered_start: false, abort_grace: None, background_when: None,
+        preflight: None,
         background_placeholder: None,
         name: "CodeSearch".into(),
         label: "CodeSearch".into(),

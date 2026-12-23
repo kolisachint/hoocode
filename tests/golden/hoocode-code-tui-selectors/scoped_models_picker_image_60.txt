@@ -1,0 +1,47 @@
+  Scoped models  /scoped-models  1 of 3 on · this session …
+ › ● grok-4.7  opencode-go · on · text + image
+   ○ gpt-6-luna  openai-codex · off · image model only
+   ○ gpt-5  openai · off
+ ▏ filter
+ enter on / off · esc close · f1 more
+--- styles ---
+r0 c0 fg=#e5e5e7 bg=#303043
+r0 c1-15 fg=#14141c bg=#5cc8bb bold
+r0 c16 fg=#e5e5e7 bg=#303043
+r0 c17-30 fg=#a7a7a7 bg=#303043
+r0 c31-32 fg=#e5e5e7 bg=#303043
+r0 c33-58 fg=#a7a7a7 bg=#303043
+r0 c59 fg=#e5e5e7 bg=#303043
+r1 c0 fg=#e5e5e7 bg=#2c3f47
+r1 c1 fg=#5cc8bb bg=#2c3f47
+r1 c2-4 fg=#e5e5e7 bg=#2c3f47
+r1 c5-12 fg=#e5e5e7 bg=#2c3f47 bold
+r1 c13-14 fg=#e5e5e7 bg=#2c3f47
+r1 c15-28 fg=#a7a7a7 bg=#2c3f47
+r1 c29-30 fg=#e5e5e7 bg=#2c3f47
+r1 c31-45 fg=#a7a7a7 bg=#2c3f47
+r1 c46-59 fg=#e5e5e7 bg=#2c3f47
+r2 c0-2 fg=#e5e5e7 bg=#303043
+r2 c3 fg=#a7a7a7 bg=#303043
+r2 c4 fg=#e5e5e7 bg=#303043
+r2 c5-14 fg=#e5e5e7 bg=#303043 bold
+r2 c15-16 fg=#e5e5e7 bg=#303043
+r2 c17-53 fg=#a7a7a7 bg=#303043
+r2 c54-59 fg=#e5e5e7 bg=#303043
+r3 c0-2 fg=#e5e5e7 bg=#303043
+r3 c3 fg=#a7a7a7 bg=#303043
+r3 c4 fg=#e5e5e7 bg=#303043
+r3 c5-9 fg=#e5e5e7 bg=#303043 bold
+r3 c10-11 fg=#e5e5e7 bg=#303043
+r3 c12-23 fg=#a7a7a7 bg=#303043
+r3 c24-59 fg=#e5e5e7 bg=#303043
+r4 c0-1 fg=#e5e5e7 bg=#393949
+r4 c2-8 fg=#a7a7a7 bg=#393949
+r4 c9-59 fg=#e5e5e7 bg=#393949
+r5 c0-5 fg=#e5e5e7 bg=#303043
+r5 c6-17 fg=#a7a7a7 bg=#303043
+r5 c18-20 fg=#e5e5e7 bg=#303043
+r5 c21-29 fg=#a7a7a7 bg=#303043
+r5 c30-31 fg=#e5e5e7 bg=#303043
+r5 c32-36 fg=#a7a7a7 bg=#303043
+r5 c37-59 fg=#e5e5e7 bg=#303043

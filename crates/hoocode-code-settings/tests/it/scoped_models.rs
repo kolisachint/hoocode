@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use hoocode_code_settings::{
-    Error, FileSettingsStorage, ModelCategoryName, ScopedModel, SettingsManager, SettingsScope,
+    Error, FileSettingsStorage, ImageUse, ModelCategoryName, ScopedModel, SettingsManager,
+    SettingsScope,
 };
 use serde_json::{json, Value};
 
@@ -70,6 +71,7 @@ fn entry(model: &str) -> ScopedModel {
         effort: None,
         category: None,
         alias: None,
+        image: None,
     }
 }
 
@@ -102,6 +104,7 @@ fn scoped_model_serializes_camel_case_and_skips_none() {
         effort: Some("high".into()),
         category: Some(ModelCategoryName::Capable),
         alias: Some("opus".into()),
+        image: None,
     };
     assert_eq!(
         serde_json::to_value(&full).unwrap(),
@@ -137,6 +140,7 @@ fn set_scoped_models_round_trips_through_disk() {
             effort: Some("off".into()),
             category: Some(ModelCategoryName::Cheap),
             alias: Some("haiku".into()),
+            image: None,
         },
         entry("openai/gpt-5"),
     ];
@@ -171,6 +175,7 @@ fn project_scoped_models_replace_global_and_do_not_merge() {
             effort: None,
             category: Some(ModelCategoryName::Capable),
             alias: None,
+            image: None
         }]
     );
 }
@@ -335,4 +340,103 @@ fn an_unparseable_scoped_model_entry_is_skipped_and_reported() {
         &errors[0].error,
         Error::InvalidScopedModel(message) if message.contains("scopedModels[1]")
     ));
+}
+
+fn image_entry(model: &str, image: ImageUse) -> ScopedModel {
+    ScopedModel {
+        image: Some(image),
+        ..entry(model)
+    }
+}
+
+#[test]
+fn validate_accepts_one_image_model_also_or_only() {
+    for image in [ImageUse::Also, ImageUse::Only] {
+        let list = vec![entry("a/x"), image_entry("a/y", image)];
+        assert_eq!(SettingsManager::validate_scoped_models(&list), Ok(()));
+    }
+}
+
+#[test]
+fn validate_rejects_two_image_models() {
+    let list = vec![
+        image_entry("a/x", ImageUse::Also),
+        image_entry("a/y", ImageUse::Only),
+    ];
+    let err = SettingsManager::validate_scoped_models(&list).unwrap_err();
+    assert_eq!(err, "only one scoped model can be the image model");
+}
+
+#[test]
+fn validate_rejects_an_image_glob() {
+    let err = SettingsManager::validate_scoped_models(&[image_entry("a/x*", ImageUse::Only)])
+        .unwrap_err();
+    assert!(err.contains("a/x*") && err.contains("glob"), "{err}");
+}
+
+#[test]
+fn validate_rejects_an_image_only_model_with_a_category() {
+    let list = vec![ScopedModel {
+        category: Some(ModelCategoryName::Fast),
+        ..image_entry("a/x", ImageUse::Only)
+    }];
+    let err = SettingsManager::validate_scoped_models(&list).unwrap_err();
+    assert!(err.contains("a/x") && err.contains("category"), "{err}");
+    // An `also` model is a chat entry, so it may carry a category.
+    let also = vec![ScopedModel {
+        category: Some(ModelCategoryName::Fast),
+        ..image_entry("a/x", ImageUse::Also)
+    }];
+    assert_eq!(SettingsManager::validate_scoped_models(&also), Ok(()));
+}
+
+#[test]
+fn validate_reserves_the_image_alias_like_a_tier_name() {
+    let list = vec![ScopedModel {
+        alias: Some("image".into()),
+        ..entry("a/x")
+    }];
+    let err = SettingsManager::validate_scoped_models(&list).unwrap_err();
+    assert!(err.contains("image"), "{err}");
+}
+
+#[test]
+fn image_field_round_trips_as_lowercase_and_is_skipped_when_absent() {
+    let dirs = Dirs::new();
+    let list = vec![entry("a/x"), image_entry("a/y", ImageUse::Only)];
+    let mut manager = dirs.manager();
+    manager.set_scoped_models(&list);
+    assert_eq!(
+        dirs.read_global()["scopedModels"],
+        json!([{"model": "a/x"}, {"model": "a/y", "image": "only"}])
+    );
+    assert_eq!(dirs.manager().scoped_models().unwrap(), list);
+}
+
+#[test]
+fn settings_without_image_load_the_same_and_save_without_the_key() {
+    let dirs = Dirs::new();
+    let old = json!({"scopedModels": [
+        {"model": "a/one", "effort": "low", "category": "fast", "alias": "one"},
+        {"model": "a/two"}
+    ]});
+    dirs.write_global(old.clone());
+    let mut manager = dirs.manager();
+    let loaded = manager.scoped_models().unwrap();
+    assert!(loaded.iter().all(|e| e.image.is_none()));
+    assert_eq!(loaded[0].category, Some(ModelCategoryName::Fast));
+    // Saving the same list writes no `image` key.
+    manager.set_scoped_models(&loaded);
+    let text = dirs.read_global().to_string();
+    assert!(!text.contains("image"), "{text}");
+    assert_eq!(dirs.read_global()["scopedModels"], old["scopedModels"]);
+}
+
+#[test]
+fn enable_image_is_off_by_default_and_round_trips() {
+    let dirs = Dirs::new();
+    let mut manager = dirs.manager();
+    assert!(!manager.enable_image());
+    manager.set_enable_image(true);
+    assert!(dirs.manager().enable_image());
 }

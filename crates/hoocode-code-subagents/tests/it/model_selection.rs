@@ -43,6 +43,7 @@ fn entry(
         effort: effort.map(String::from),
         category,
         alias: alias.map(String::from),
+        image: None,
     }
 }
 

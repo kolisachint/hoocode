@@ -243,3 +243,64 @@ is no header, logo or frame; dialogs open as panes in the prompt's place.
 - A write to hoocode's own project config (`.hoocode/*.json`, such as
   `.hoocode/hoo-config.json` or `.hoocode/settings.json`) always asks, in every mode and
   even with `skip_permissions`.
+
+## Images
+
+The `Image` tool lets the model create a picture, or edit one you name, in the
+background. It is **off** until you turn it on.
+
+1. Open `/settings` and turn **Image** on. If no image model is set, a picker
+   lists the verified models you have a login for. Pick one. Esc leaves the tool off.
+   (The same switch is `"enableImage": true` in `settings.json`.)
+2. To choose the model yourself, open `/scoped-models`, move to a model and press
+   `i`. Only a verified model takes the tag (see the list below). The tag is kept in
+   `scopedModels` as `"image": "also"`: the model is also a chat model, shown as
+   `image model`. Turn the model off for chat and the tag becomes
+   `"image": "only"`: it is used for images only, and never for chat, model cycling,
+   categories or subagents. One entry carries the tag at most.
+3. Ask for what you want in a normal chat, for example "make a picture of a fox in
+   the snow" or "edit img-1 so the sky is dusk". The model calls `Image` with
+   `action` (`create` or `edit`), `prompt`, and for an edit `source_image` (a file
+   path, or an id like `img-1`). `aspect_ratio` (`1:1`, `3:2`, `2:3`, `16:9`,
+   `9:16`) is optional.
+
+What to know before you use it:
+
+- **Each image asks first, even with `skip_permissions`.** Choose allow once, or
+  **always**. Always lasts for this session only, and is not written to
+  `hoo-config.json`. Add `Image` to a mode's `auto_allow` to stop the question;
+  that is your choice to make. Plan mode, and any mode that denies Write or Edit,
+  blocks it. In the app-server, approval policy `never` blocks it unless `auto_allow`
+  names it, and sandbox `read-only` blocks it.
+- **It uses the provider's quota.** A failed image may still count. A failure says why
+  (quota, login, policy, and so on) and is not retried, and hoocode does not try
+  another model.
+- **Editing uploads your image** to the provider of the chosen model. Create sends
+  only the prompt.
+- **Where files go.** Each image is a new file, never a change to the source. It is
+  saved in the `images` folder next to the session file, for example
+  `sessions/<name>/images/img-1.png`. Without a session file (`--no-session`) it goes
+  to a folder in the temp directory. The model gets the path, and reads the file with
+  `Read` if it needs to see it.
+- **`/new` and forks.** `/new` lets a running image finish, and it is saved in the old
+  session's `images` folder. A fork has its own `images` folder, so its ids start again
+  at `img-1`. To edit an older image from a fork, give its full path, not its id.
+- At most 2 images run at once; a third call is refused until one ends. Running images
+  show in the task panel's **Agents** tab, with a stop key (`x`, twice).
+- Not in `--print`, `--mode json` or subagent runs. It works in the TUI, rpc and app-server.
+
+Verified models (`crates/hoocode-ai-models/data/image-models.json`). A model is listed
+only after a live check passes:
+
+| Provider / model | Create | Edit |
+|---|---|---|
+| `openai-codex/gpt-6-luna` | yes | yes |
+| `openai-codex/gpt-5.6-luna` | yes | yes |
+| `openai-codex/gpt-5.6-terra` | yes | no |
+| `opencode-go/gpt-6-luna` | yes | no |
+| `opencode-go/gpt-5.6-luna` | yes | no |
+| `opencode-go/grok-4.7` | yes | yes |
+
+Only `opencode-go/gpt-6-luna` takes the aspect ratio as a size. The other models get
+the shape in the prompt, and the image may come out in another shape. The result says
+so.

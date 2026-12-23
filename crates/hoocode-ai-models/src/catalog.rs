@@ -6,6 +6,6 @@
 /// Written by `models-sync`; hand edits go in `data/overrides.json`.
 pub const MODELS_JSON: &str = include_str!("../data/models.json");
 
-/// hoocode's image models, in the same shape. Not generated (models.dev lists
-/// no image models), so this file is maintained by hand.
+/// The chat models that generate images (see [`crate::image_models`]). Kept by hand from live
+/// checks: catalogs list these models as text only.
 pub const IMAGE_MODELS_JSON: &str = include_str!("../data/image-models.json");

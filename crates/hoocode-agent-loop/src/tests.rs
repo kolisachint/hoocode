@@ -1978,3 +1978,245 @@ fn background_result_header_reads_the_old_marks_of_saved_sessions() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Preflight (the Image tool's checks before the permission gate)
+// ---------------------------------------------------------------------------
+
+/// A preflight that adds what the Image tool adds: the model and an absolute source.
+fn adds_model() -> PreflightFn {
+    Arc::new(|mut args: serde_json::Value| {
+        args["model"] = serde_json::json!("openai/gpt-image-1");
+        args["source_image"] = serde_json::json!("/abs/images/img-1.png");
+        Ok(args)
+    })
+}
+
+/// A preflight that refuses every call with `message`.
+fn refuses(message: &'static str) -> PreflightFn {
+    Arc::new(move |_| Err(message.to_string()))
+}
+
+/// A gate that records the arguments it is asked about and grants every call.
+#[derive(Default)]
+struct RecordingGate {
+    asked: Mutex<Vec<serde_json::Value>>,
+}
+
+impl PermissionGate for RecordingGate {
+    fn request(&self, tool_call: &AgentToolCall) -> PermissionDecision {
+        self.asked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(tool_call.arguments.clone());
+        PermissionDecision::Grant
+    }
+}
+
+/// An Image-like tool that records the arguments it runs with, under `preflight`.
+fn image_tool(seen: Arc<Mutex<Vec<serde_json::Value>>>, preflight: PreflightFn) -> AgentTool {
+    let mut image = tool("image", move |args| {
+        seen.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(args.clone());
+        Ok(echo_result("ran: ", &args))
+    });
+    image.preflight = Some(preflight);
+    image
+}
+
+/// The (text, is_error) of every tool result message, in order.
+fn tool_results(messages: &[AgentMessage]) -> Vec<(String, bool)> {
+    messages
+        .iter()
+        .filter_map(|m| match m {
+            AgentMessage::ToolResult(r) => Some((text_of(&r.content), r.is_error)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The arguments of the first tool call the assistant message recorded.
+fn recorded_args(messages: &[AgentMessage]) -> serde_json::Value {
+    messages
+        .iter()
+        .find_map(|m| match m {
+            AgentMessage::Assistant(a) => a.content.iter().find_map(|c| match c {
+                Content::ToolCall(call) => Some(call.arguments.clone()),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("the assistant recorded a tool call")
+}
+
+/// The arguments the loop announced for the tool call.
+fn announced_args(events: &[AgentEvent]) -> serde_json::Value {
+    events
+        .iter()
+        .find_map(|e| match e {
+            AgentEvent::ToolExecutionStart { args, .. } => Some(args.clone()),
+            _ => None,
+        })
+        .expect("the loop announced the tool call")
+}
+
+/// One model turn calling `image` with `{"value": "a fox"}`, then a final text turn.
+fn one_image_call(config: &mut AgentLoopConfig) {
+    mock_stream(config, |n, _| match n {
+        0 => tool_calls(&[("img-1", "image", serde_json::json!({"value": "a fox"}))]),
+        _ => text("done"),
+    });
+}
+
+#[tokio::test]
+async fn a_preflight_refusal_asks_nobody_and_runs_nothing() {
+    for mode in [ToolExecutionMode::Parallel, ToolExecutionMode::Sequential] {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let image = image_tool(seen.clone(), refuses("Image needs a prompt."));
+        let gate = Arc::new(RecordingGate::default());
+        let mut config = identity_config();
+        config.tool_execution = mode.clone();
+        config.permission_gate = Some(gate.clone());
+        one_image_call(&mut config);
+        let (events, messages) = collect(agent_loop(
+            vec![user("go")],
+            context_with(vec![image]),
+            config,
+        ))
+        .await;
+
+        assert!(gate.asked.lock().unwrap().is_empty(), "{mode:?}: no gate");
+        assert!(seen.lock().unwrap().is_empty(), "{mode:?}: nothing ran");
+        assert_eq!(
+            tool_results(&messages),
+            [("Image needs a prompt.".to_string(), true)],
+            "{mode:?}: the refusal reaches the model"
+        );
+        assert_eq!(
+            announced_args(&events),
+            serde_json::json!({"value": "a fox"}),
+            "{mode:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_background_preflight_refusal_asks_nobody_and_runs_nothing() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut image = image_tool(seen.clone(), refuses("Image needs a prompt."));
+    image.background = true;
+    let gate = Arc::new(RecordingGate::default());
+    let mut config = identity_config();
+    config.permission_gate = Some(gate.clone());
+    one_image_call(&mut config);
+    let (_, messages) = collect(agent_loop(
+        vec![user("go")],
+        context_with(vec![image]),
+        config,
+    ))
+    .await;
+
+    assert!(gate.asked.lock().unwrap().is_empty());
+    assert!(seen.lock().unwrap().is_empty());
+    assert_eq!(
+        tool_results(&messages),
+        [("Image needs a prompt.".to_string(), true)]
+    );
+}
+
+#[tokio::test]
+async fn the_gate_and_execute_see_the_preflighted_args_and_the_transcript_keeps_the_call() {
+    for mode in [ToolExecutionMode::Parallel, ToolExecutionMode::Sequential] {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let image = image_tool(seen.clone(), adds_model());
+        let gate = Arc::new(RecordingGate::default());
+        let mut config = identity_config();
+        config.tool_execution = mode.clone();
+        config.permission_gate = Some(gate.clone());
+        one_image_call(&mut config);
+        let (events, messages) = collect(agent_loop(
+            vec![user("go")],
+            context_with(vec![image]),
+            config,
+        ))
+        .await;
+
+        let checked = serde_json::json!({
+            "value": "a fox",
+            "model": "openai/gpt-image-1",
+            "source_image": "/abs/images/img-1.png",
+        });
+        assert_eq!(
+            *gate.asked.lock().unwrap(),
+            std::slice::from_ref(&checked),
+            "{mode:?}"
+        );
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [checked],
+            "{mode:?}: execute runs them"
+        );
+        assert_eq!(
+            tool_results(&messages),
+            [("ran: a fox".to_string(), false)],
+            "{mode:?}"
+        );
+        // The transcript keeps the call as the model wrote it.
+        let as_written = serde_json::json!({"value": "a fox"});
+        assert_eq!(recorded_args(&messages), as_written, "{mode:?}");
+        assert_eq!(announced_args(&events), as_written, "{mode:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_background_call_places_runs_and_gates_with_the_preflighted_args() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let placed = Arc::new(Mutex::new(Vec::new()));
+    let mut image = image_tool(seen.clone(), adds_model());
+    image.background = true;
+    let placed_seen = placed.clone();
+    image.background_placeholder = Some(Arc::new(move |call| {
+        placed_seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(call.arguments.clone());
+        Some("Image started.".to_string())
+    }));
+    let gate = Arc::new(RecordingGate::default());
+    let mut config = identity_config();
+    config.permission_gate = Some(gate.clone());
+    one_image_call(&mut config);
+    let (events, messages) = collect(agent_loop(
+        vec![user("go")],
+        context_with(vec![image]),
+        config,
+    ))
+    .await;
+
+    let checked = serde_json::json!({
+        "value": "a fox",
+        "model": "openai/gpt-image-1",
+        "source_image": "/abs/images/img-1.png",
+    });
+    assert_eq!(*gate.asked.lock().unwrap(), std::slice::from_ref(&checked));
+    assert_eq!(
+        *placed.lock().unwrap(),
+        std::slice::from_ref(&checked),
+        "the placeholder"
+    );
+    assert_eq!(*seen.lock().unwrap(), [checked], "execute");
+    assert_eq!(
+        tool_results(&messages),
+        [("Image started.".to_string(), false)],
+        "the placeholder answers the call"
+    );
+    // The result arrives later as a follow-up message.
+    let follow_up = messages.iter().any(|m| {
+        matches!(m, AgentMessage::User(u) if text_of(&u.content.blocks()).contains("ran: a fox"))
+    });
+    assert!(follow_up, "the background result follows");
+    let as_written = serde_json::json!({"value": "a fox"});
+    assert_eq!(recorded_args(&messages), as_written);
+    assert_eq!(announced_args(&events), as_written);
+}

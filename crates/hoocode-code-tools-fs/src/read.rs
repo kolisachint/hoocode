@@ -547,6 +547,7 @@ pub fn create_read_tool_definition(
         render: None,
         ordered_start: false,
         abort_grace: None,
+        preflight: None,
         background_when: None,
         background_placeholder: None,
         name: "Read".into(),

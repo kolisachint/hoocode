@@ -49,6 +49,8 @@ pub enum TaskSource {
     Shell,
     /// A detached session `SessionSpawn` started (SA-12): running, parked, done or failed.
     Detached,
+    /// An image the `Image` tool makes in the background (running, done, failed or cancelled).
+    Image,
 }
 
 /// An action a row offers the panel (Enter or `x` on the row). The producer
@@ -247,6 +249,8 @@ pub enum TaskKind {
     Shell,
     /// A detached session this process spawned: its file, its state.
     Detached,
+    /// An image the `Image` tool is making: its prompt, its model, its state.
+    Image,
 }
 
 impl Task {
@@ -269,6 +273,7 @@ impl Task {
             Some(TaskSource::Schedule) => TaskKind::Schedule,
             Some(TaskSource::Shell) => TaskKind::Shell,
             Some(TaskSource::Detached) => TaskKind::Detached,
+            Some(TaskSource::Image) => TaskKind::Image,
             None => TaskKind::Plan,
         }
     }

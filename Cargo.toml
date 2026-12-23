@@ -41,6 +41,7 @@ members = [
     "crates/hoocode-code-update",
     "crates/hoocode-code-settings",
     "crates/hoocode-code-tool-bash",
+    "crates/hoocode-code-tool-image",
     "crates/hoocode-code-tool-search",
     "crates/hoocode-code-scheduler",
     "crates/hoocode-code-task-store",
@@ -134,6 +135,7 @@ hoocode-code-paths = { path = "crates/hoocode-code-paths" }
 hoocode-code-update = { path = "crates/hoocode-code-update" }
 hoocode-code-settings = { path = "crates/hoocode-code-settings" }
 hoocode-code-tool-bash = { path = "crates/hoocode-code-tool-bash" }
+hoocode-code-tool-image = { path = "crates/hoocode-code-tool-image" }
 hoocode-code-tool-search = { path = "crates/hoocode-code-tool-search" }
 hoocode-code-scheduler = { path = "crates/hoocode-code-scheduler" }
 hoocode-code-task-store = { path = "crates/hoocode-code-task-store" }

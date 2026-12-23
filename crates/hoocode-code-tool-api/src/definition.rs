@@ -10,7 +10,7 @@
 pub use hoocode_agent_types::ToolOrigin;
 use hoocode_agent_types::{
     AgentTool, AgentToolCall, AgentToolResult, AgentToolUpdateCallback, BackgroundPlaceholder,
-    BackgroundPredicate, PrepareArgumentsFn, ToolExecutionMode,
+    BackgroundPredicate, PreflightFn, PrepareArgumentsFn, ToolExecutionMode,
 };
 use hoocode_ai_types::{AbortSignal, Model};
 use std::sync::Arc;
@@ -69,6 +69,13 @@ pub type DefinitionExecuteFn = Arc<
 pub type DefinitionPlaceholderFn =
     Arc<dyn Fn(&AgentToolCall, Option<&ToolContext>) -> Option<String> + Send + Sync>;
 
+/// A definition's preflight: [`PreflightFn`] with the call's [`ToolContext`].
+pub type DefinitionPreflightFn = Arc<
+    dyn Fn(serde_json::Value, Option<&ToolContext>) -> Result<serde_json::Value, String>
+        + Send
+        + Sync,
+>;
+
 /// `ToolDefinition` (without the TUI renderers).
 #[derive(Clone)]
 pub struct ToolDefinition {
@@ -98,6 +105,8 @@ pub struct ToolDefinition {
     pub ordered_start: bool,
     /// See [`AgentTool::abort_grace`].
     pub abort_grace: Option<std::time::Duration>,
+    /// See [`AgentTool::preflight`].
+    pub preflight: Option<DefinitionPreflightFn>,
     pub execute: DefinitionExecuteFn,
 }
 
@@ -144,6 +153,14 @@ pub fn wrap_tool_definition(
         }),
         ordered_start: definition.ordered_start,
         abort_grace: definition.abort_grace,
+        preflight: definition.preflight.map(|check| {
+            let ctx_factory = ctx_factory.clone();
+            let wrapped: PreflightFn = Arc::new(move |args| {
+                let ctx = ctx_factory.as_ref().map(|f| f());
+                check(args, ctx.as_ref())
+            });
+            wrapped
+        }),
         execute: Arc::new(move |id, params, signal, on_update| {
             let ctx = ctx_factory.as_ref().map(|f| f());
             execute(id, params, signal, on_update, ctx.as_ref())
@@ -186,6 +203,11 @@ pub fn tool_definition_from_agent_tool(tool: AgentTool) -> ToolDefinition {
         }),
         ordered_start: tool.ordered_start,
         abort_grace: tool.abort_grace,
+        preflight: tool.preflight.map(|check| {
+            let wrapped: DefinitionPreflightFn =
+                Arc::new(move |args, _ctx: Option<&ToolContext>| check(args));
+            wrapped
+        }),
         execute: Arc::new(move |id, params, signal, on_update, _ctx| {
             execute(id, params, signal, on_update)
         }),
@@ -203,6 +225,7 @@ mod tests {
             render: None,
             ordered_start: false,
             abort_grace: None,
+            preflight: None,
             background_when: None,
             background_placeholder: None,
             name: "echo".into(),

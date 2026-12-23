@@ -6,7 +6,7 @@
 
 use crate::{AuthLookup, ModelRegistry};
 use hoocode_ai_types::{Model, ThinkingLevel};
-use hoocode_code_settings::{ModelCategoryName, ScopedModel as ScopedEntry};
+use hoocode_code_settings::{ImageUse, ModelCategoryName, ScopedModel as ScopedEntry};
 use std::cmp::Ordering;
 
 /// `defaultModelPerProvider`, in the TS object's key order (findInitialModel walks it).
@@ -386,7 +386,7 @@ pub struct ResolvedScoped {
 /// warnings of [`resolve_model_scope`] are not returned here).
 pub fn resolve_scoped_models(entries: &[ScopedEntry], available: &[Model]) -> Vec<ResolvedScoped> {
     let mut resolved = Vec::new();
-    for entry in entries {
+    for entry in entries.iter().filter(|e| e.image != Some(ImageUse::Only)) {
         let scope = resolve_model_scope(std::slice::from_ref(&entry.model), available);
         let entry_effort = entry.effort.as_deref().and_then(parse_thinking_level);
         for scoped in scope.models {
@@ -399,6 +399,47 @@ pub fn resolve_scoped_models(entries: &[ScopedEntry], available: &[Model]) -> Ve
         }
     }
     resolved
+}
+
+/// The model the `Image` tool generates with: the entry with `image` set. It
+/// must be signed in (`available` is auth-filtered) and verified for images
+/// (`hoocode_ai_models::image_model`). Each `Err` is the text the user reads.
+pub fn pick_image_model(entries: &[ScopedEntry], available: &[Model]) -> Result<Model, String> {
+    let Some(entry) = entries.iter().find(|e| e.image.is_some()) else {
+        return Err(
+            "No image model is set. The user can pick one in /settings (Image) or /scoped-models."
+                .into(),
+        );
+    };
+    let (provider, id) = entry.model.split_once('/').unwrap_or(("", &entry.model));
+    if provider.is_empty() {
+        return Err(format!(
+            "The image model \"{}\" needs a provider, like opencode-go/gpt-6-luna.",
+            entry.model
+        ));
+    }
+    let Some(model) = available
+        .iter()
+        .find(|m| m.provider == provider && m.id == id)
+    else {
+        if available.iter().any(|m| m.provider == provider) {
+            return Err(format!(
+                "The image model {} is not in the model list. Pick another in /scoped-models.",
+                entry.model
+            ));
+        }
+        return Err(format!(
+            "No login for {provider}, which the image model {} needs. Use /login for {provider}, or pick another image model in /scoped-models.",
+            entry.model
+        ));
+    };
+    if hoocode_ai_models::image_model(provider, id).is_none() {
+        return Err(format!(
+            "{} is not verified for images. Pick a verified model in /settings (Image) or /scoped-models.",
+            entry.model
+        ));
+    }
+    Ok(model.clone())
 }
 
 fn same_model(a: &Model, b: &Model) -> bool {

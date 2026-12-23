@@ -1,0 +1,92 @@
+//! The verified image model list (`data/image-models.json`). These checks are
+//! the CI proof of the list. The rows themselves come from a live check
+//! (`scripts/live/check_image_models.py`), never from a guess.
+
+use std::collections::HashSet;
+
+use hoocode_ai_models::{get_model, image_models};
+
+fn valid_date(date: &str) -> bool {
+    let parts: Vec<&str> = date.split('-').collect();
+    let [year, month, day] = parts.as_slice() else {
+        return false;
+    };
+    let digits =
+        |part: &str, len: usize| part.len() == len && part.bytes().all(|b| b.is_ascii_digit());
+    if !(digits(year, 4) && digits(month, 2) && digits(day, 2)) {
+        return false;
+    }
+    let month: u32 = month.parse().unwrap_or(0);
+    let day: u32 = day.parse().unwrap_or(0);
+    (1..=12).contains(&month) && (1..=31).contains(&day)
+}
+
+#[test]
+fn the_list_is_not_empty() {
+    assert!(!image_models().is_empty());
+}
+
+#[test]
+fn every_row_is_a_catalog_model_that_can_take_the_request() {
+    for row in image_models() {
+        let model = get_model(&row.provider, &row.id)
+            .unwrap_or_else(|| panic!("{}/{} is in models.json", row.provider, row.id));
+        assert!(
+            matches!(
+                model.api.as_str(),
+                "openai-responses" | "openai-codex-responses"
+            ),
+            "{}/{} has api {}",
+            row.provider,
+            row.id,
+            model.api
+        );
+        if row.edit {
+            assert!(
+                model.input.iter().any(|i| i == "image"),
+                "{}/{} is marked edit but takes no image input",
+                row.provider,
+                row.id
+            );
+        }
+    }
+}
+
+#[test]
+fn every_row_returns_png_or_jpeg() {
+    for row in image_models() {
+        assert!(
+            matches!(row.format.as_str(), "png" | "jpeg"),
+            "{}/{} has format {}",
+            row.provider,
+            row.id,
+            row.format
+        );
+    }
+}
+
+#[test]
+fn every_row_has_a_valid_verified_date() {
+    for row in image_models() {
+        assert!(
+            valid_date(&row.verified),
+            "{}/{} has verified {:?}, want YYYY-MM-DD",
+            row.provider,
+            row.id,
+            row.verified
+        );
+    }
+}
+
+#[test]
+fn no_provider_and_id_pair_is_listed_twice() {
+    let mut seen = HashSet::new();
+    for row in image_models() {
+        assert!(
+            seen.insert((row.provider.as_str(), row.id.as_str())),
+            "{}/{} is listed twice",
+            row.provider,
+            row.id
+        );
+    }
+}

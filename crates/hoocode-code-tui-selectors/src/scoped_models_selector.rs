@@ -7,9 +7,9 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use hoocode_ai_models::{clamp_thinking_level, get_supported_thinking_levels};
+use hoocode_ai_models::{clamp_thinking_level, get_supported_thinking_levels, image_model};
 use hoocode_ai_types::{Model, ThinkingLevel};
-use hoocode_code_settings::{ModelCategoryName, ScopedModel};
+use hoocode_code_settings::{ImageUse, ModelCategoryName, ScopedModel};
 use hoocode_code_tui_keybindings::{key_hint_text, key_text};
 use hoocode_code_tui_theme::style_input;
 use hoocode_code_tui_widgets::console::{help_rows, query_row, Console};
@@ -164,6 +164,33 @@ struct Extras {
     effort: Option<String>,
     category: Option<ModelCategoryName>,
     alias: Option<String>,
+    /// The `Image` tag: `Also` while the row is on for chat, `Only` while it is not.
+    image: Option<ImageUse>,
+}
+
+/// Keeps every image tag in step with the enabled set: a tagged row is `Also`
+/// while it is on for chat and `Only` while it is not. Called after each change.
+fn sync_image_tags(state: &mut State) {
+    let enabled = &state.enabled;
+    for (id, extras) in state.extras.iter_mut() {
+        if extras.image.is_some() {
+            extras.image = Some(if is_enabled(enabled, id) {
+                ImageUse::Also
+            } else {
+                ImageUse::Only
+            });
+        }
+    }
+}
+
+/// What the model puts out, as a dim fact: the image tag, or `text + image`
+/// for a verified image model. Text-only models have none.
+fn output_fact(item: &Item) -> Option<&'static str> {
+    match item.extras.image {
+        Some(ImageUse::Also) => Some("image model"),
+        Some(ImageUse::Only) => Some("image model only"),
+        None => image_model(&item.model.provider, &item.model.id).map(|_| "text + image"),
+    }
 }
 
 #[derive(Clone)]
@@ -195,6 +222,8 @@ struct State {
     filtered: Vec<Item>,
     cursor: PickerCursor,
     dirty: bool,
+    /// A one-line note for the bottom row, cleared by the next key.
+    notice: Option<String>,
 }
 
 impl State {
@@ -250,6 +279,7 @@ impl State {
                 ),
                 "reorder",
             ),
+            pair(key_text("app.models.image"), "image model"),
         ]
     }
 
@@ -297,11 +327,15 @@ impl State {
                         if on { pal.ink() } else { pal.dim() },
                     ),
                 ];
-                let secondary = if i == selected {
-                    Self::row_facts(item, &pal)
-                } else {
-                    Vec::new()
-                };
+                // The output fact rides on every row and drops last; the selected
+                // row's own facts follow it.
+                let mut secondary: Vec<(String, Style)> = output_fact(item)
+                    .map(|fact| (fact.to_string(), pal.dim()))
+                    .into_iter()
+                    .collect();
+                if i == selected {
+                    secondary.extend(Self::row_facts(item, &pal));
+                }
                 crate::framed_list::picker_row(
                     on,
                     &item.model.id,
@@ -342,28 +376,35 @@ impl ScopedModelsSelectorComponent {
             all.push(full_id.clone());
             models.insert(full_id, model);
         }
-        let mut extras = HashMap::new();
+        let mut extras: HashMap<String, Extras> = HashMap::new();
         let mut enabled_ids: Vec<String> = Vec::new();
         for entry in scoped.unwrap_or_default() {
-            if enabled_ids.contains(&entry.model) {
-                continue;
-            }
             let Some(model) = models.get(&entry.model) else {
                 continue;
             };
+            // An `only` entry is an image tag, not chat scope: it does not enable
+            // the row. With no chat entries left, every model is on (the default).
+            if entry.image != Some(ImageUse::Only) && !enabled_ids.contains(&entry.model) {
+                enabled_ids.push(entry.model.clone());
+            }
+            // A model named twice keeps its first entry's settings and the tag of either.
+            if let Some(existing) = extras.get_mut(&entry.model) {
+                existing.image = existing.image.or(entry.image);
+                continue;
+            }
             let effort = entry
                 .effort
                 .as_deref()
                 .and_then(|effort| clamp_saved_effort(effort, model));
             extras.insert(
-                entry.model.clone(),
+                entry.model,
                 Extras {
                     effort,
                     category: entry.category,
                     alias: entry.alias,
+                    image: entry.image,
                 },
             );
-            enabled_ids.push(entry.model);
         }
         let mut state = State {
             models,
@@ -373,7 +414,9 @@ impl ScopedModelsSelectorComponent {
             filtered: Vec::new(),
             cursor: PickerCursor::new(0, MAX_VISIBLE),
             dirty: false,
+            notice: None,
         };
+        sync_image_tags(&mut state);
         state.filtered = state.build_items();
         state.cursor.reset(state.filtered.len());
 
@@ -426,6 +469,7 @@ impl ScopedModelsSelectorComponent {
         {
             let mut state = self.state.borrow_mut();
             state.enabled = enabled;
+            sync_image_tags(&mut state);
             state.dirty = true;
         }
         self.refresh();
@@ -448,39 +492,95 @@ impl ScopedModelsSelectorComponent {
     }
 
     /// The entries to save: the enabled models in priority order, each with its
-    /// effort, category and alias. When every model is enabled in list order
-    /// with no effort, category or alias, that is no scope, so the list is
-    /// empty (the clear).
+    /// effort, category, alias and image tag. An `only` entry names a tagged row
+    /// that is off for chat. With every model on and no effort, category or
+    /// alias, that is no scope, so the list is empty (the clear); with every
+    /// model on and only image tags, the list holds those tags as `only` entries
+    /// alone, which leaves chat on all models.
     fn persisted_entries(&self) -> Vec<ScopedModel> {
         let state = self.state.borrow();
+        let entry = |id: &str| {
+            let extras = state.extras.get(id).cloned().unwrap_or_default();
+            ScopedModel {
+                model: id.to_string(),
+                effort: extras.effort,
+                category: extras.category,
+                alias: extras.alias,
+                image: extras.image,
+            }
+        };
         let ids: Vec<String> = match &state.enabled {
             Some(ids) => ids.clone(),
             None => state.all.clone(),
         };
-        let entries: Vec<(String, Extras)> = ids
-            .into_iter()
-            .filter(|id| state.models.contains_key(id))
-            .map(|id| {
-                let extras = state.extras.get(&id).cloned().unwrap_or_default();
-                (id, extras)
-            })
+        let mut entries: Vec<ScopedModel> = ids
+            .iter()
+            .filter(|id| state.models.contains_key(*id))
+            .map(|id| entry(id))
             .collect();
-        let no_scope = entries.iter().map(|(id, _)| id).eq(state.all.iter())
-            && entries
-                .iter()
-                .all(|(_, extras)| *extras == Extras::default());
-        if no_scope {
-            return Vec::new();
+        for id in &state.all {
+            let off_chat = !entries.iter().any(|e| &e.model == id);
+            let tagged = state.extras.get(id).is_some_and(|e| e.image.is_some());
+            if off_chat && tagged {
+                // An `only` entry is not part of the tiers, so it never keeps a category.
+                entries.push(ScopedModel {
+                    image: Some(ImageUse::Only),
+                    category: None,
+                    ..entry(id)
+                });
+            }
+        }
+        // Chat is every model in list order with no effort, category or alias:
+        // that is no list. Then only the image tags are saved, as `only` entries
+        // (a list of `only` entries alone still means all models for chat).
+        let chat: Vec<&ScopedModel> = entries
+            .iter()
+            .filter(|e| e.image != Some(ImageUse::Only))
+            .collect();
+        let plain_chat = chat
+            .iter()
+            .all(|e| e.effort.is_none() && e.category.is_none() && e.alias.is_none())
+            && chat.iter().map(|e| &e.model).eq(state.all.iter());
+        if plain_chat {
+            return entries
+                .into_iter()
+                .filter(|e| e.image.is_some())
+                .map(|e| ScopedModel {
+                    image: Some(ImageUse::Only),
+                    category: None,
+                    ..e
+                })
+                .collect();
         }
         entries
-            .into_iter()
-            .map(|(model, extras)| ScopedModel {
-                model,
-                effort: extras.effort,
-                category: extras.category,
-                alias: extras.alias,
-            })
-            .collect()
+    }
+
+    /// `app.models.image`: tags the selected row as the image model, or untags
+    /// it. One row holds the tag, so tagging moves it. Only verified models
+    /// take it.
+    fn tag_selected(&mut self) {
+        let mut state = self.state.borrow_mut();
+        let Some(item) = state.filtered.get(state.cursor.selected()).cloned() else {
+            return;
+        };
+        let id = item.full_id.clone();
+        if state.extras.get(&id).is_some_and(|e| e.image.is_some()) {
+            if let Some(extras) = state.extras.get_mut(&id) {
+                extras.image = None;
+            }
+        } else if image_model(&item.model.provider, &item.model.id).is_none() {
+            state.notice = Some("This model is not verified for images.".into());
+            return;
+        } else {
+            for extras in state.extras.values_mut() {
+                extras.image = None;
+            }
+            state.extras.entry(id).or_default().image = Some(ImageUse::Also);
+            sync_image_tags(&mut state);
+        }
+        state.dirty = true;
+        drop(state);
+        self.refresh();
     }
 
     /// The filtered ids when a search is active (the bulk keys act on those).
@@ -513,7 +613,12 @@ impl Component for ScopedModelsSelectorComponent {
         let (rows, selected) = state.console_rows(row_width);
         console.rows = rows;
         console.selected = selected;
-        if state.filtered.is_empty() {
+        if let Some(notice) = &state.notice {
+            console.bottom = vec![Line::from(vec![Span::styled(
+                format!("  {notice}"),
+                pal.dim(),
+            )])];
+        } else if state.filtered.is_empty() {
             console.bottom = vec![Line::from(vec![Span::styled(
                 "No matching models".to_string(),
                 pal.dim(),
@@ -535,6 +640,7 @@ impl Component for ScopedModelsSelectorComponent {
 
     fn handle_input(&mut self, data: &str) {
         let kb = get_keybindings();
+        self.state.borrow_mut().notice = None;
         // Bare letters act in list mode only. `/` opens typing mode, where they type.
         let query_empty = self.query().is_empty();
         let bare = self.gate.lists(query_empty);
@@ -664,6 +770,11 @@ impl Component for ScopedModelsSelectorComponent {
 
         if bare && kb.matches(data, "app.models.category") {
             self.edit_selected(|extras, _| extras.category = next_category(extras.category));
+            return;
+        }
+
+        if bare && kb.matches(data, "app.models.image") {
+            self.tag_selected();
             return;
         }
 
