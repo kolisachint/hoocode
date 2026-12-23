@@ -412,6 +412,12 @@ pub fn pick_image_model(entries: &[ScopedEntry], available: &[Model]) -> Result<
         );
     };
     let (provider, id) = entry.model.split_once('/').unwrap_or(("", &entry.model));
+    if provider.is_empty() {
+        return Err(format!(
+            "The image model \"{}\" needs a provider, like opencode-go/gpt-6-luna.",
+            entry.model
+        ));
+    }
     let Some(model) = available
         .iter()
         .find(|m| m.provider == provider && m.id == id)
