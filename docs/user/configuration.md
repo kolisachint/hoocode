@@ -270,7 +270,8 @@ What to know before you use it:
   **always**. Always lasts for this session only, and is not written to
   `hoo-config.json`. Add `Image` to a mode's `auto_allow` to stop the question;
   that is your choice to make. Plan mode, and any mode that denies Write or Edit,
-  blocks it.
+  blocks it. In the app-server, approval policy `never` blocks it unless `auto_allow`
+  names it, and sandbox `read-only` blocks it.
 - **It uses the provider's quota.** A failed image may still count. A failure says why
   (quota, login, policy, and so on) and is not retried, and hoocode does not try
   another model.
