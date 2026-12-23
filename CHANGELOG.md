@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.26] - 2026-12-23
+
 ### Changed: Image is in the Tools list (2026-12-23)
 - **`Image` is a row of the Tools list** in `/settings`, with its schema cost. It replaces the top-level row and still uses `enableImage`. The row names the model tagged in `/scoped-models`, or says none is set yet.
 - **Search `image` in `/scoped-models`** to list the image models first. To tag one: move to it, press `esc` twice, `i`, then `s` to save.
