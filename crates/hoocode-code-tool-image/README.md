@@ -5,3 +5,14 @@ The `Image` tool: creates a new image, or edits an existing one, in the backgrou
 The image comes from a chat model with a hosted `image_generation` tool (the scoped model with
 `image` set, see `hoocode_ai_models::image_models`). The file is saved in the session's `images/`
 folder and the model gets its path, never the pixels.
+
+- `action` is `create` or `edit`; `aspect_ratio` is one of `1:1`, `3:2`, `2:3`, `16:9`, `9:16`.
+  The schema lists both as an enum. Accepted spellings (`Create`, `16x9`) are rewritten to the
+  canonical value before validation; a value that cannot be accepted is refused by preflight with
+  a friendly message, never by the validator.
+- Preflight reports every problem in one message. Unknown keys are refused with a fix.
+- A saved image never overwrites a file. If the reserved name is taken by the time the image is
+  back, it is saved under the next free id, and the result names that id and path.
+- At most two images run per session. A run that ends (result, error, panic) frees its slot.
+- An error ends with `Not retried.`; a provider's 401, 403 or 429 is read as a whole number, not
+  inside a longer request id. A policy refusal is checked before a login refusal.
