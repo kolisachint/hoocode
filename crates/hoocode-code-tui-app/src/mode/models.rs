@@ -13,6 +13,11 @@ use hoocode_code_tui_selectors::scoped_models_selector::{
 
 use super::*;
 
+/// Why a save is refused while `--models` sets the scope: that run's scope is the flag, and
+/// writing it would put the flag list on disk.
+pub(super) const MODELS_FLAG_NO_SAVE: &str =
+    "--models is set for this run, so the scope cannot be saved. Start without --models to save.";
+
 /// A transport's settings.json name.
 pub(super) fn transport_name(transport: Transport) -> String {
     serde_json::to_value(transport)
@@ -340,9 +345,7 @@ impl Mode {
     /// flag, and writing it would put the flag list on disk.
     fn persist_scoped_models(&mut self, picked: Vec<ScopedModel>) {
         if hoocode_code_subagents::instance::scoped_models_override_active() {
-            self.show_error(
-                "--models is set for this run, so the scope cannot be saved. Start without --models to save.",
-            );
+            self.show_error(MODELS_FLAG_NO_SAVE);
             return;
         }
         let available = self.session.get_available_models();
@@ -365,10 +368,7 @@ impl Mode {
     /// chat scope is saved) and applies the saved scope to the session.
     pub(super) fn tag_image_model(&mut self, model: &Model) -> Result<(), String> {
         if hoocode_code_subagents::instance::scoped_models_override_active() {
-            return Err(
-                "--models is set for this run, so the scope cannot be saved. Start without --models to save."
-                    .into(),
-            );
+            return Err(MODELS_FLAG_NO_SAVE.into());
         }
         let available = self.session.get_available_models();
         let saved = self.session.settings().scoped_models().unwrap_or_default();

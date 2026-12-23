@@ -2775,9 +2775,6 @@ impl AgentSession {
     }
 }
 
-/// Whether a tool list (`--tools` / `--disallowed-tools`) takes a tool. An entry is a
-/// selector (`plugin:<p>`, `mcp:<s>`, ... see `ToolSelector`): a name matches the tool of that
-/// model-facing name, and a qualified form matches by origin. A malformed entry matches nothing.
 /// The name the built-in `Image` tool has (`hoocode_code_tool_image::IMAGE_TOOL`).
 const IMAGE_TOOL: &str = "Image";
 
@@ -2787,6 +2784,9 @@ fn is_builtin_image(name: &str, origin: &ToolOrigin) -> bool {
     name == IMAGE_TOOL && *origin == ToolOrigin::BuiltIn
 }
 
+/// Whether a tool list (`--tools` / `--disallowed-tools`) takes a tool. An entry is a
+/// selector (`plugin:<p>`, `mcp:<s>`, ... see `ToolSelector`): a name matches the tool of that
+/// model-facing name, and a qualified form matches by origin. A malformed entry matches nothing.
 pub(crate) fn tool_listed(list: &HashSet<String>, name: &str, origin: &ToolOrigin) -> bool {
     list.iter().any(|entry| {
         ToolSelector::parse(entry).is_ok_and(|selector| selector.matches(name, origin))

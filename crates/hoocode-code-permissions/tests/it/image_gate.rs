@@ -354,7 +354,7 @@ fn detail_omits_absent_fields_and_the_provider_without_a_slash() {
 }
 
 #[test]
-fn prompt_is_cut_by_characters_at_600_with_an_ellipsis() {
+fn prompt_is_cut_by_characters_at_600_and_says_how_many_are_left() {
     let exact = "x".repeat(600);
     let detail = describe_tool("Image", &json!({"action": "create", "prompt": exact}));
     assert_eq!(detail.lines().nth(1).unwrap(), format!("Prompt  {exact}"));
@@ -364,7 +364,16 @@ fn prompt_is_cut_by_characters_at_600_with_an_ellipsis() {
     let detail = describe_tool("Image", &json!({"action": "create", "prompt": long}));
     assert_eq!(
         detail.lines().nth(1).unwrap(),
-        format!("Prompt  {}…", "é".repeat(600))
+        format!("Prompt  {}… (+100 more characters)", "é".repeat(600))
+    );
+
+    // One character over the cut: the note says one more.
+    let one_over = "y".repeat(601);
+    let detail = describe_tool("Image", &json!({"action": "create", "prompt": one_over}));
+    assert!(
+        detail.ends_with("… (+1 more characters)"),
+        "{}",
+        detail.lines().nth(1).unwrap()
     );
 }
 

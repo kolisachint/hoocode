@@ -79,6 +79,16 @@ fn a_model_whose_provider_has_no_login_names_the_provider() {
 }
 
 #[test]
+fn a_model_without_a_provider_says_it_needs_one() {
+    let entries = vec![tagged("grok-4.7", ImageUse::Only)];
+    let err = pick_image_model(&entries, &available()).unwrap_err();
+    assert_eq!(
+        err,
+        "The image model \"grok-4.7\" needs a provider, like opencode-go/gpt-6-luna."
+    );
+}
+
+#[test]
 fn a_signed_in_provider_without_that_model_is_not_in_the_list() {
     // `openai-codex` has a login, but `gpt-5.6-terra` is not among its models.
     let entries = vec![tagged("openai-codex/gpt-5.6-terra", ImageUse::Also)];
