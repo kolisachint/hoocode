@@ -194,7 +194,7 @@ fn an_error_for_every_class_says_what_to_do_and_is_not_retried() {
         ),
         (
             Reply::Error("400 bad size".into()),
-            "img-1 failed: the provider rejected the request: 400 bad size Not retried.",
+            "img-1 failed: the provider rejected the request. Provider message: \"400 bad size\". Not retried.",
         ),
         (
             Reply::Error("connection reset by peer".into()),
@@ -465,6 +465,82 @@ fn a_panic_frees_its_slot_for_the_cap() {
     assert_eq!(running_images(s.ctx.session_file.as_deref()), 1);
     let third = start(&reserving, &s.ctx, "call-c", create("three")).expect("a slot is free");
     assert!(third.placeholder.starts_with("img-3 started."));
+}
+
+#[test]
+fn the_same_call_id_twice_in_one_session_gets_two_ids_and_two_files() {
+    let s = session();
+    let (def, _) = definition(&picker(), Reply::Image(png_bytes(18, 32)));
+    let first = start(&def, &s.ctx, "call_0", create("one")).expect("first");
+    let second = start(&def, &s.ctx, "call_0", create("two")).expect("second");
+    assert!(
+        first.placeholder.starts_with("img-1 started."),
+        "{}",
+        first.placeholder
+    );
+    assert!(
+        second.placeholder.starts_with("img-2 started."),
+        "{}",
+        second.placeholder
+    );
+    assert_eq!(running_images(s.ctx.session_file.as_deref()), 2);
+    assert!(
+        preflight(&def, &s.ctx, create("three")).is_err(),
+        "the cap counts the two reservations"
+    );
+
+    let done_first = text_of(&run(&def, &s.ctx, "call_0", &first.canonical, None).expect("one"));
+    let done_second = text_of(&run(&def, &s.ctx, "call_0", &second.canonical, None).expect("two"));
+    assert!(done_first.starts_with("img-1 done."), "{done_first}");
+    assert!(done_second.starts_with("img-2 done."), "{done_second}");
+    let mut files: Vec<String> = std::fs::read_dir(images_dir(&s))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+    assert_eq!(files, vec!["img-1.png", "img-2.png"]);
+    assert_eq!(running_images(s.ctx.session_file.as_deref()), 0);
+}
+
+#[test]
+fn the_same_call_id_in_two_sessions_saves_to_each_folder() {
+    let (def, _) = definition(&picker(), Reply::Image(png_bytes(18, 32)));
+    let a = session();
+    let b = session();
+    let in_a = start(&def, &a.ctx, "call_0", create("a")).expect("a");
+    let in_b = start(&def, &b.ctx, "call_0", create("b")).expect("b");
+    assert!(
+        in_a.placeholder.starts_with("img-1 started."),
+        "{}",
+        in_a.placeholder
+    );
+    assert!(
+        in_b.placeholder.starts_with("img-1 started."),
+        "{}",
+        in_b.placeholder
+    );
+    run(&def, &a.ctx, "call_0", &in_a.canonical, None).expect("a runs");
+    run(&def, &b.ctx, "call_0", &in_b.canonical, None).expect("b runs");
+    assert!(images_dir(&a).join("img-1.png").is_file());
+    assert!(images_dir(&b).join("img-1.png").is_file());
+    assert_eq!(running_images(a.ctx.session_file.as_deref()), 0);
+    assert_eq!(running_images(b.ctx.session_file.as_deref()), 0);
+}
+
+#[test]
+fn an_id_is_not_reused_after_its_run_failed() {
+    let s = session();
+    let (def, _) = definition(&picker(), Reply::Error("500 boom".into()));
+    let first = start(&def, &s.ctx, "call_0", create("one")).expect("first");
+    run(&def, &s.ctx, "call_0", &first.canonical, None).expect_err("it fails");
+    // Nothing was saved for img-1, so the folder has no file for it. The id is still taken.
+    let second = start(&def, &s.ctx, "call_0", create("two")).expect("second");
+    assert!(
+        second.placeholder.starts_with("img-2 started."),
+        "{}",
+        second.placeholder
+    );
 }
 
 #[test]

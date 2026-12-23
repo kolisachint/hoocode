@@ -71,9 +71,21 @@ impl Failure {
     }
 }
 
-/// `img-2 failed: <body> Not retried.`
+/// The text as one sentence: trimmed, with a full stop when it has no final punctuation.
+pub fn sentence(text: &str) -> String {
+    let text = text.trim();
+    if text.is_empty() {
+        "the run failed.".to_owned()
+    } else if text.ends_with(['.', '!', '?']) {
+        text.to_owned()
+    } else {
+        format!("{text}.")
+    }
+}
+
+/// `img-2 failed: <body> Not retried.` The body is read as one sentence first.
 pub fn failed_text(id: &str, body: &str) -> String {
-    format!("{id} failed: {body} Not retried.")
+    format!("{id} failed: {} Not retried.", sentence(body))
 }
 
 /// The provider's message as the model reads it: control characters removed, at most
@@ -200,7 +212,7 @@ pub fn from_provider(provider: &str, message: &str) -> Failure {
             "the provider refused this prompt. Do not send the same prompt again.".into(),
             &detail,
         ),
-        Reason::Rejected => format!("the provider rejected the request: {detail}"),
+        Reason::Rejected => with_detail("the provider rejected the request.".into(), &detail),
         Reason::Dropped => with_detail(
             "the connection to the provider failed. The provider may still have counted it.".into(),
             &detail,
@@ -276,7 +288,7 @@ mod tests {
         let rejected = from_provider("p", "400 bad size");
         assert_eq!(
             rejected.body,
-            "the provider rejected the request: 400 bad size"
+            "the provider rejected the request. Provider message: \"400 bad size\"."
         );
         let dropped = from_provider("p", "connection reset by peer");
         assert_eq!(dropped.reason, Reason::Dropped);
@@ -305,6 +317,25 @@ mod tests {
             "the model answered without an image. This may have used quota."
         );
         assert_eq!(failed_text("img-2", &bare.body), "img-2 failed: the model answered without an image. This may have used quota. Not retried.");
+    }
+
+    #[test]
+    fn every_failure_reads_as_full_sentences_before_not_retried() {
+        let rejected = from_provider("p", "400 bad size");
+        assert_eq!(
+            failed_text("img-1", &rejected.body),
+            "img-1 failed: the provider rejected the request. Provider message: \"400 bad size\". Not retried."
+        );
+        assert_eq!(
+            failed_text("img-1", "the source image is bad"),
+            "img-1 failed: the source image is bad. Not retried."
+        );
+        assert_eq!(
+            failed_text("img-1", "it stopped!"),
+            "img-1 failed: it stopped! Not retried."
+        );
+        assert_eq!(sentence("  it stopped  "), "it stopped.");
+        assert_eq!(sentence("  "), "the run failed.");
     }
 
     #[test]
