@@ -14,7 +14,9 @@
 //! text as the next message instead; the agent then runs the revised command
 //! (asking again when it still needs clearance).
 
-use hoocode_code_permissions::{is_always_wrapper, shell_program, ClearanceChoice, ClearanceInfo};
+use hoocode_code_permissions::{
+    is_always_wrapper, shell_program, ClearanceChoice, ClearanceInfo, IMAGE_PROMPT_LABEL,
+};
 use hoocode_code_tui_keybindings::key_hint_text;
 use hoocode_code_tui_widgets::pane::{fit_hint_line, input_line, wrap_text, Chip, Pane, PaneStyle};
 use hoocode_tui_components::Input;
@@ -25,6 +27,13 @@ use hoocode_tui_util::visible_width;
 
 /// What the card answers with (the gate's [`ClearanceChoice`], sent on).
 pub type ClearanceAnswer = Box<dyn FnOnce(ClearanceChoice)>;
+
+/// The most rows an Image card takes. Past it the prompt gives up rows, so a 20-row terminal
+/// keeps the action, the fields and the choices, with three rows of transcript and the status line.
+const IMAGE_CARD_ROWS: usize = 16;
+
+/// The columns of an Image field's label (`Prompt  `, `Source  `): the value starts after it.
+const FIELD_LABEL_COLUMNS: usize = 8;
 
 /// The clearance card in the editor's slot, focused while it waits.
 pub struct ClearanceCard {
@@ -188,29 +197,39 @@ impl ClearanceCard {
         options
     }
 
-    /// The pane for the current state.
+    /// The pane for the current state. An Image card keeps its action, fields and choices in
+    /// [`IMAGE_CARD_ROWS`]: its prompt gives up rows past that, and a row says how many it hides.
     fn pane(&self, width: usize) -> Pane {
+        let mut pane = self.build_pane(width, None);
+        if self.info.tool == "Image" {
+            let height = pane.render(width).len();
+            if height > IMAGE_CARD_ROWS {
+                let excess = height - IMAGE_CARD_ROWS;
+                let prompt_rows = self.image_rows(width, None).1;
+                let keep = prompt_rows.saturating_sub(excess + 1).max(1);
+                pane = self.build_pane(width, Some(keep));
+            }
+        }
+        pane
+    }
+
+    /// The pane's rows for the current state. `keep` is how many prompt rows an Image card shows.
+    fn build_pane(&self, width: usize, keep: Option<usize>) -> Pane {
         let st = PaneStyle::current();
         let mut pane = Pane::new(self.title());
         pane.chip = Chip::Warn;
         if let Some(facts) = self.facts() {
             pane.facts = Line::from(vec![Span::styled(facts, st.dim_style())]);
         }
-        // The subject: `$ command` for Shell, the detail otherwise. A
-        // narrow pane wraps the command to a second row aligned under it
-        // (mock §S4).
-        // An Image detail has one row per field, so each of its lines wraps on its own.
-        let is_shell = self.info.tool == "Shell";
-        let wrap = width.saturating_sub(if is_shell { 6 } else { 4 });
-        let detail = self.editable();
-        let lines: Vec<&str> = if self.info.tool == "Image" {
-            detail.lines().collect()
+        if self.info.tool == "Image" {
+            pane.top = self.image_rows(width, keep).0;
         } else {
-            vec![detail.as_str()]
-        };
-        let mut n = 0;
-        for line in lines {
-            for part in wrap_text(line, wrap) {
+            // The subject: `$ command` for Shell, the detail otherwise. A narrow pane wraps
+            // the command to a second row aligned under it (mock §S4).
+            let is_shell = self.info.tool == "Shell";
+            let wrap = width.saturating_sub(if is_shell { 6 } else { 4 });
+            let detail = self.editable();
+            for (n, part) in wrap_text(&detail, wrap).into_iter().enumerate() {
                 let mut subject = if n == 0 {
                     vec![Span::raw("  ")]
                 } else if is_shell {
@@ -223,7 +242,6 @@ impl ClearanceCard {
                 }
                 subject.push(Span::styled(part, st.text_style()));
                 pane.top.push(Line::from(subject));
-                n += 1;
             }
         }
         if let Some(access) = self.access_text() {
@@ -300,6 +318,57 @@ impl ClearanceCard {
         }
         pane.style = Some(st);
         pane
+    }
+
+    /// The Image card's rows above the choices: the action line, then one row per field. Each
+    /// value is hard-wrapped by width under its label, so a long path or a prompt with no spaces
+    /// shows in full. `keep` shows that many prompt rows and one more row that says how many are
+    /// hidden. The second value is the prompt's row count before any cut.
+    fn image_rows(&self, width: usize, keep: Option<usize>) -> (Vec<Line<'static>>, usize) {
+        let st = PaneStyle::current();
+        let indent = " ".repeat(2 + FIELD_LABEL_COLUMNS);
+        let mut rows: Vec<Line<'static>> = Vec::new();
+        let mut prompt = 0..0;
+        for (i, line) in self.info.detail.lines().enumerate() {
+            if i == 0 {
+                for part in hard_wrap(line, width.saturating_sub(4)) {
+                    rows.push(Line::from(vec![
+                        Span::raw("  "),
+                        Span::styled(part, st.text_style()),
+                    ]));
+                }
+                continue;
+            }
+            let label: String = line.chars().take(FIELD_LABEL_COLUMNS).collect();
+            let value: String = line.chars().skip(FIELD_LABEL_COLUMNS).collect();
+            // Two cells of pad, the label and the value must fit in the row's `width - 2`.
+            let value_width = width.saturating_sub(4 + FIELD_LABEL_COLUMNS);
+            let start = rows.len();
+            for (n, part) in hard_wrap(&value, value_width).into_iter().enumerate() {
+                let lead = if n == 0 {
+                    Span::styled(format!("  {label}"), st.dim_style())
+                } else {
+                    Span::raw(indent.clone())
+                };
+                rows.push(Line::from(vec![lead, Span::styled(part, st.text_style())]));
+            }
+            if label == IMAGE_PROMPT_LABEL {
+                prompt = start..rows.len();
+            }
+        }
+        let total = prompt.len();
+        if let Some(keep) = keep.filter(|keep| *keep < total) {
+            let hidden = total - keep;
+            rows.drain(prompt.start + keep..prompt.end);
+            rows.insert(
+                prompt.start + keep,
+                Line::from(Span::styled(
+                    format!("{indent}… {hidden} more rows hidden"),
+                    st.dim_style(),
+                )),
+            );
+        }
+        (rows, total)
     }
 
     /// Answers with the option at `index` (0 is yes, the last is no).
@@ -419,6 +488,26 @@ impl Component for ClearanceCard {
             self.edit.set_focused(focused);
         }
     }
+}
+
+/// `text` cut into rows of at most `width` columns, by display width. A character is never
+/// cut, and a wide one that would pass a row's end starts the next row. Empty text is one row.
+fn hard_wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut rows = Vec::new();
+    let mut row = String::new();
+    let mut row_width = 0;
+    for ch in text.chars() {
+        let w = visible_width(ch.encode_utf8(&mut [0; 4]));
+        if row_width > 0 && row_width + w > width {
+            rows.push(std::mem::take(&mut row));
+            row_width = 0;
+        }
+        row.push(ch);
+        row_width += w;
+    }
+    rows.push(row);
+    rows
 }
 
 /// Appends `data` to the typed reply when it is a single printable key
