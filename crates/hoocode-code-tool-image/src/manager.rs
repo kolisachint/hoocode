@@ -562,7 +562,11 @@ async fn save_answer(
             })
             .collect::<Vec<_>>()
             .join(" ");
-        return Err(no_image(&said));
+        return Err(no_image(
+            &model.provider,
+            message.diagnostics.as_deref().unwrap_or_default(),
+            &said,
+        ));
     };
     let (canonical, claim) = (canonical.clone(), claim.clone());
     hoocode_runtime::run_blocking(move || write_answer(&data, &canonical, &claim))

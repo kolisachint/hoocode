@@ -116,7 +116,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `ai-provider-google-gemini-cli` | Google Cloud Code Assist (Gemini CLI / Antigravity) provider for hoocode AI | 1 | 1817 / 0 | keep |
 | `ai-provider-openai` | OpenAI provider for hoocode AI | 1 | 3479 / 808 | keep |
 | `ai-provider-openai-codex` | OpenAI Codex (ChatGPT subscription) Responses provider for hoocode AI: SSE and WebSocket transports | 1 | 2770 / 0 | keep |
-| `ai-provider-openai-responses` | OpenAI Responses API provider for hoocode AI | 2 | 2736 / 0 | keep |
+| `ai-provider-openai-responses` | OpenAI Responses API provider for hoocode AI | 2 | 2799 / 0 | keep |
 | `ai-registry` | API provider registry for hoocode AI: dispatches streams on model.api | 3 | 308 / 3068 | keep |
 | `ai-sse` | Server-Sent Events decoder shared by the hoocode AI providers | 2 | 216 / 12 | keep |
 | `ai-stream` | Streaming response utilities for hoocode AI | 14 | 600 / 0 | keep |
@@ -159,12 +159,12 @@ in those tables; the generator keeps each crate's Status by name.
 | `code-rpc` | RPC mode for the hoocode coding agent | 2 | 1586 / 1056 | keep |
 | `code-scheduler` | Cron scheduler for the hoocode coding agent: the CronCreate, CronList and CronDelete tools and the store that fires due prompts | 2 | 2863 / 0 | keep |
 | `code-session` | Session handling for the hoocode coding agent | 6 | 2527 / 1121 | keep |
-| `code-settings` | Global and project settings.json for the hoocode coding agent | 9 | 2272 / 1768 | keep |
+| `code-settings` | Global and project settings.json for the hoocode coding agent | 9 | 2277 / 1768 | keep |
 | `code-subagents` | Subagent orchestration for the hoocode coding agent | 3 | 13502 / 13444 | keep |
 | `code-task-store` | In-process task store for the hoocode coding agent (TodoWrite plan items, subagent runs) | 9 | 1165 / 0 | keep |
 | `code-tool-api` | Shared tool plumbing for the hoocode coding agent: tool definitions, output truncation, path resolution | 13 | 1157 / 125 | keep |
 | `code-tool-bash` | The Shell tool for the hoocode coding agent: shell resolution, process-tree kill, streamed and truncated output, background jobs (ShellOutput, ShellKill) | 5 | 3209 / 1911 | keep |
-| `code-tool-image` | The Image tool for the hoocode coding agent: creates and edits images in the background through a chat model's hosted image tool | 1 | 2438 / 1717 | keep |
+| `code-tool-image` | The Image tool for the hoocode coding agent: creates and edits images in the background through a chat model's hosted image tool | 1 | 2496 / 1733 | keep |
 | `code-tool-search` | CodeSearch for the hoocode coding agent: ranked lexical code search (ripgrep libraries), fusion and reranking | 1 | 1958 / 1185 | keep |
 | `code-tools` | Coding tools for the hoocode coding agent | 4 | 1259 / 0 | keep |
 | `code-tools-fs` | File tools for the hoocode coding agent: read (with read-dedup) | 4 | 3627 / 2832 | keep |
@@ -176,9 +176,9 @@ in those tables; the generator keeps each crate's Status by name.
 
 | Crate | Does | Used by | src / tests lines | Status |
 |---|---|---|---|---|
-| `code-tui-app` | The coding agent's interactive mode on the hoocode TUI | 1 | 31176 / 8849 | keep |
+| `code-tui-app` | The coding agent's interactive mode on the hoocode TUI | 1 | 31346 / 8849 | keep |
 | `code-tui-keybindings` | The coding agent's keyboard map: app keybindings, keybindings.json loading and hint text | 4 | 2032 / 2375 | keep |
-| `code-tui-selectors` | The coding agent's pickers and dialogs on the hoocode TUI | 1 | 9771 / 6649 | keep |
+| `code-tui-selectors` | The coding agent's pickers and dialogs on the hoocode TUI | 1 | 9933 / 7151 | keep |
 | `code-tui-theme` | Color themes for the hoocode coding agent's interactive mode | 6 | 3042 / 3383 | keep |
 | `code-tui-widgets` | The coding agent's chat transcript widgets on the hoocode TUI | 2 | 15736 / 12775 | keep |
 

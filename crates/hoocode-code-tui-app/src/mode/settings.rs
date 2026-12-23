@@ -57,6 +57,45 @@ fn image_needs_saved_tag(pick_failed: bool, scope_from_flag: bool) -> bool {
     pick_failed && scope_from_flag
 }
 
+/// The status when a repo's `enableImage` wins over the value asked for; `None`
+/// when the two agree.
+fn repo_keeps_image(asked: bool, effective: bool) -> Option<&'static str> {
+    match (asked, effective) {
+        (true, false) => Some("This repo's settings keep Image off"),
+        (false, true) => Some("This repo's settings keep Image on"),
+        _ => None,
+    }
+}
+
+/// The `Image` row's switch: `enableImage`. The user's own `disabledTools`
+/// loses `Image` when it holds it, and is written only then. The merged list
+/// (with a repo's entries) is not used: `set` writes the global file, so a
+/// repo's list would be copied into it. An empty list is removed, not written.
+fn write_image_switch(settings: &mut SettingsManager, enabled: bool) {
+    settings.set_enable_image(enabled);
+    let global: Vec<String> = settings
+        .global_settings()
+        .get("disabledTools")
+        .and_then(serde_json::Value::as_array)
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    if !global.iter().any(|n| n == IMAGE_TOOL) {
+        return;
+    }
+    let kept: Vec<String> = global.into_iter().filter(|n| n != IMAGE_TOOL).collect();
+    if kept.is_empty() {
+        settings.clear_disabled_tools();
+    } else {
+        settings.set_disabled_tools(&kept);
+    }
+}
+
 /// `a`, `a or b`, `a, b or c`: the providers of the verified image models.
 fn provider_list() -> String {
     let mut providers: Vec<&str> = Vec::new();
@@ -77,19 +116,28 @@ impl Mode {
     /// built from the live session.
     pub(super) fn show_settings_selector(&mut self) {
         let session = self.session.clone();
+        // The `Image` row names its model: the tag is read as the tool reads it (see
+        // `toggle_image_tool`), not from the scope in memory.
+        let image_model = SettingsManager::create_default(self.session.cwd())
+            .scoped_models()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|e| e.image.is_some())
+            .map(|e| e.model);
         let config = {
             let settings = self.session.settings();
             let disabled: HashSet<String> = settings.disabled_tools().into_iter().collect();
             let all_tools = self.session.get_all_tools();
             // Union so tools disabled at startup (absent from the live
             // registry) still appear and can be re-enabled for next session.
-            // `Image` has its own row, so it is not listed here too.
+            // `Image` is always listed, even when it is off (its registry entry
+            // may be missing), and its value is `enableImage` (see below).
             let names: Vec<String> = all_tools
                 .iter()
                 .filter(|t| t.source == ToolSource::Builtin)
                 .map(|t| t.name.clone())
                 .chain(disabled.iter().cloned())
-                .filter(|n| n != IMAGE_TOOL)
+                .chain(std::iter::once(IMAGE_TOOL.to_string()))
                 .collect::<HashSet<_>>()
                 .into_iter()
                 .collect();
@@ -106,7 +154,12 @@ impl Mode {
             let tools = names
                 .into_iter()
                 .map(|name| ToolToggleInfo {
-                    enabled: !disabled.contains(&name),
+                    // `Image` is on when `enableImage` is, never by `disabledTools`.
+                    enabled: if name == IMAGE_TOOL {
+                        settings.enable_image()
+                    } else {
+                        !disabled.contains(&name)
+                    },
                     tokens: tokens.get(name.as_str()).copied(),
                     name,
                 })
@@ -136,7 +189,7 @@ impl Mode {
                 light: settings.light(),
                 plugin_install_scope: settings.plugin_install_scope(),
                 enable_plugin_tools: settings.enable_plugin_tools(),
-                enable_image: settings.enable_image(),
+                image_model,
                 project_pinned_settings: settings.project_settings().keys().cloned().collect(),
                 platform: get_workspace_platforms().unwrap_or_default(),
                 steering_mode: self.session.steering_mode(),
@@ -245,6 +298,10 @@ impl Mode {
             SettingsChange::AutoCompact(enabled) => {
                 self.session.set_auto_compaction_enabled(enabled);
             }
+            // The `Image` row is its own switch (`enableImage`), with its model picker.
+            SettingsChange::ToolEnabled { name, enabled } if name == IMAGE_TOOL => {
+                self.toggle_image_tool(enabled)
+            }
             SettingsChange::ToolEnabled { name, enabled } => {
                 // Persisted for future sessions (the startup denylist).
                 let mut disabled: Vec<String> = self.session.settings().disabled_tools();
@@ -267,49 +324,6 @@ impl Mode {
                         .iter()
                         .any(|t| t == "Agent"),
                 );
-            }
-            SettingsChange::ImageTool(enabled) => {
-                if !enabled {
-                    self.set_image_tool(false);
-                    return;
-                }
-                // The tag is read from the settings saved for this cwd, as the tool reads
-                // it, not from the scope in memory (`--models` replaces that one).
-                let saved = SettingsManager::create_default(self.session.cwd())
-                    .scoped_models()
-                    .unwrap_or_default();
-                let available = self.session.get_available_models();
-                let picked = pick_image_model(&saved, &available);
-                if picked.is_ok() {
-                    self.set_image_tool(true);
-                    return;
-                }
-                // No tag can be saved this run: the image model stays off and the reason shows.
-                let scope_from_flag =
-                    hoocode_code_subagents::instance::scoped_models_override_active();
-                if image_needs_saved_tag(picked.is_err(), scope_from_flag) {
-                    self.show_settings_selector();
-                    self.show_error(MODELS_FLAG_NO_SAVE);
-                    return;
-                }
-                // No usable image model: the pane gives way to a picker of the
-                // verified models the user can use. Esc leaves the tool off.
-                self.close_settings_selector();
-                let rows = image_model_rows(&available);
-                if rows.is_empty() {
-                    self.show_settings_selector();
-                    self.show_error(&format!(
-                        "No login has a verified image model. Use /login for {}.",
-                        provider_list()
-                    ));
-                    return;
-                }
-                let sink = self.settings_changes.clone();
-                let answer: Answer = Box::new(move |choice| {
-                    sink.borrow_mut()
-                        .push(SettingsChange::ImageModelPicked(choice))
-                });
-                self.show_selector("Image model · /settings", rows, answer);
             }
             SettingsChange::ImageModelPicked(choice) => self.finish_image_pick(choice),
             SettingsChange::ToolGroup { id, enabled } => {
@@ -481,32 +495,79 @@ impl Mode {
         }
     }
 
-    /// The `Image` row's value: `enableImage`, and the tool live when it is
-    /// registered (it is registered at startup when the setting was on).
-    fn set_image_tool(&mut self, enabled: bool) {
-        {
-            let mut settings = self.session.settings();
-            settings.set_enable_image(enabled);
-            // The row is the one switch for the tool, so a `disabledTools`
-            // entry for it must not keep it off.
-            let mut disabled = settings.disabled_tools();
-            disabled.retain(|n| n != IMAGE_TOOL);
-            settings.set_disabled_tools(&disabled);
+    /// The `Image` row turned on or off. Off: `enableImage` off. On: a saved image
+    /// model turns it on live; with none, a picker of the verified models asks for one.
+    fn toggle_image_tool(&mut self, enabled: bool) {
+        if !enabled {
+            self.set_image_tool(false);
+            return;
         }
+        // The tag is read from the settings saved for this cwd, as the tool reads
+        // it, not from the scope in memory (`--models` replaces that one).
+        let saved = SettingsManager::create_default(self.session.cwd())
+            .scoped_models()
+            .unwrap_or_default();
+        let available = self.session.get_available_models();
+        let picked = pick_image_model(&saved, &available);
+        if picked.is_ok() {
+            self.set_image_tool(true);
+            return;
+        }
+        // No tag can be saved this run: the image model stays off and the reason shows.
+        let scope_from_flag = hoocode_code_subagents::instance::scoped_models_override_active();
+        if image_needs_saved_tag(picked.is_err(), scope_from_flag) {
+            self.show_settings_selector();
+            self.show_error(MODELS_FLAG_NO_SAVE);
+            return;
+        }
+        // No usable image model: the pane gives way to a picker of the
+        // verified models the user can use. Esc leaves the tool off.
+        self.close_settings_selector();
+        let rows = image_model_rows(&available);
+        if rows.is_empty() {
+            self.show_settings_selector();
+            self.show_error(&format!(
+                "No login has a verified image model. Use /login for {}.",
+                provider_list()
+            ));
+            return;
+        }
+        let sink = self.settings_changes.clone();
+        let answer: Answer = Box::new(move |choice| {
+            sink.borrow_mut()
+                .push(SettingsChange::ImageModelPicked(choice))
+        });
+        self.show_selector("Image model · /settings", rows, answer);
+    }
+
+    /// Sets `enableImage` and the live tool (see `write_image_switch`). The
+    /// merged value applies, so a repo's `enableImage` wins over the user's: the
+    /// live tool and the status follow it. When it differs from `enabled`, an
+    /// open pane is rebuilt to show the value that applies.
+    fn set_image_tool(&mut self, enabled: bool) {
+        write_image_switch(&mut self.session.settings(), enabled);
+        let effective = self.session.settings().enable_image();
         let registered = self.session.get_tool_definition(IMAGE_TOOL).is_some();
         let mut active = self.session.get_active_tool_names();
         active.retain(|n| n != IMAGE_TOOL);
-        if enabled && registered {
+        if effective && registered {
             active.push(IMAGE_TOOL.to_string());
         }
+        // No settings lock is held here: `set_active_tools_by_name` takes it.
         self.session.set_active_tools_by_name(&active);
-        if enabled && !registered {
+        if let Some(note) = repo_keeps_image(enabled, effective) {
+            self.show_status(note);
+            if matches!(self.picker, Some(ActivePicker::Settings(_))) {
+                self.show_settings_selector();
+            }
+        } else if effective && !registered {
             self.show_status("Image is on from the next session");
         }
     }
 
     /// The image picker's answer: tag the chosen model, then turn the tool on.
-    /// Esc (`None`) saves nothing. The pane reopens either way, with its row.
+    /// Esc (`None`) saves nothing. The pane reopens at the top either way, so
+    /// a pick says what is on in the status line.
     fn finish_image_pick(&mut self, choice: Option<String>) {
         let mut error = None;
         if let Some(choice) = choice {
@@ -520,7 +581,19 @@ impl Mode {
                 .find(|m| format!("{}/{}", m.provider, m.id) == reference)
                 .cloned();
             match model.map(|m| self.tag_image_model(&m)) {
-                Some(Ok(())) => self.set_image_tool(true),
+                Some(Ok(())) => {
+                    self.set_image_tool(true);
+                    // Said only when it is on now: `set_image_tool` names a repo's pin
+                    // and a tool that is on from the next session.
+                    if self
+                        .session
+                        .get_active_tool_names()
+                        .iter()
+                        .any(|t| t == IMAGE_TOOL)
+                    {
+                        self.show_status(&format!("Image is on, with {reference}"));
+                    }
+                }
                 Some(Err(message)) => error = Some(format!("Image model not saved: {message}")),
                 None => error = Some(format!("{reference} is not available now.")),
             }
@@ -572,6 +645,103 @@ mod tests {
     #[test]
     fn provider_list_names_the_verified_providers_in_catalog_order() {
         assert_eq!(provider_list(), "openai-codex or opencode-go");
+    }
+
+    /// The user file and the repo file under two temp dirs, loaded as the app
+    /// loads them. Returns the dirs (kept alive) and the manager.
+    fn scoped_settings(
+        user: serde_json::Value,
+        repo: serde_json::Value,
+    ) -> (tempfile::TempDir, tempfile::TempDir, SettingsManager) {
+        let agent = tempfile::tempdir().unwrap();
+        let cwd = tempfile::tempdir().unwrap();
+        std::fs::write(agent.path().join("settings.json"), user.to_string()).unwrap();
+        std::fs::create_dir_all(cwd.path().join(".hoocode")).unwrap();
+        std::fs::write(cwd.path().join(".hoocode/settings.json"), repo.to_string()).unwrap();
+        let manager = SettingsManager::create(cwd.path(), agent.path());
+        (agent, cwd, manager)
+    }
+
+    /// The user file as written.
+    fn user_file(agent: &tempfile::TempDir) -> serde_json::Value {
+        let text = std::fs::read_to_string(agent.path().join("settings.json")).unwrap();
+        serde_json::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn the_pin_decides_the_effective_image_value_and_the_note_names_it() {
+        // (repo pin, user asks, effective, note)
+        let cases = [
+            (
+                Some(false),
+                true,
+                false,
+                Some("This repo's settings keep Image off"),
+            ),
+            (
+                Some(true),
+                false,
+                true,
+                Some("This repo's settings keep Image on"),
+            ),
+            (None, true, true, None),
+            (None, false, false, None),
+        ];
+        for (pin, asked, effective, note) in cases {
+            let repo = match pin {
+                Some(value) => json!({"enableImage": value}),
+                None => json!({}),
+            };
+            let (_agent, _cwd, mut settings) = scoped_settings(json!({}), repo);
+            write_image_switch(&mut settings, asked);
+            assert_eq!(
+                settings.enable_image(),
+                effective,
+                "pin {pin:?}, asked {asked}"
+            );
+            assert_eq!(repo_keeps_image(asked, settings.enable_image()), note);
+        }
+    }
+
+    #[test]
+    fn the_image_switch_does_not_copy_a_repo_list_into_the_user_file() {
+        let (agent, _cwd, mut settings) =
+            scoped_settings(json!({}), json!({"disabledTools": ["Read"]}));
+        write_image_switch(&mut settings, true);
+        let user = user_file(&agent);
+        assert_eq!(user["enableImage"], json!(true));
+        assert!(user.get("disabledTools").is_none(), "{user}");
+    }
+
+    #[test]
+    fn the_image_switch_takes_image_out_of_the_user_list_and_keeps_the_rest() {
+        let (agent, _cwd, mut settings) = scoped_settings(
+            json!({"disabledTools": ["Image", "Shell"]}),
+            json!({"disabledTools": ["Read"]}),
+        );
+        write_image_switch(&mut settings, true);
+        assert_eq!(user_file(&agent)["disabledTools"], json!(["Shell"]));
+    }
+
+    #[test]
+    fn the_image_switch_removes_a_user_list_that_only_held_image() {
+        let (agent, _cwd, mut settings) =
+            scoped_settings(json!({"disabledTools": ["Image"]}), json!({}));
+        write_image_switch(&mut settings, true);
+        let user = user_file(&agent);
+        assert!(user.get("disabledTools").is_none(), "{user}");
+    }
+
+    #[test]
+    fn the_image_switch_off_adds_nothing_to_disabled_tools() {
+        let (agent, _cwd, mut settings) = scoped_settings(
+            json!({"enableImage": true}),
+            json!({"disabledTools": ["Read"]}),
+        );
+        write_image_switch(&mut settings, false);
+        let user = user_file(&agent);
+        assert_eq!(user["enableImage"], json!(false));
+        assert!(user.get("disabledTools").is_none(), "{user}");
     }
 
     #[test]

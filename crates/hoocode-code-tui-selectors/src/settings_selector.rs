@@ -136,8 +136,9 @@ pub struct SettingsConfig {
     /// The "Models" row's value: `all models`, or `N models` for a saved
     /// `scopedModels` list. Enter opens the `/scoped-models` picker.
     pub scoped_models_summary: String,
-    /// The `Image` row: `enableImage`.
-    pub enable_image: bool,
+    /// The `Image` tool's model: the `provider/id` tagged `image` in
+    /// `scopedModels`, or `None` when no model is tagged yet.
+    pub image_model: Option<String>,
 }
 
 impl Default for SettingsConfig {
@@ -192,7 +193,7 @@ impl Default for SettingsConfig {
             measure_token_surface: None,
             supports_images: false,
             scoped_models_summary: "all models".into(),
-            enable_image: false,
+            image_model: None,
         }
     }
 }
@@ -209,8 +210,6 @@ pub enum SettingsChange {
         id: String,
         enabled: bool,
     },
-    /// The `Image` row. Turning it on may open the image model picker first.
-    ImageTool(bool),
     /// The answer of that picker: the chosen `provider/id` (with ` (create only)`
     /// for a model that cannot edit), or `None` for Esc.
     ImageModelPicked(Option<String>),
@@ -674,6 +673,19 @@ fn platform_submenu(
 const CORE_TOOLS: &[&str] = &["Read", "Shell", "Edit", "Write"];
 const GROUP_PREFIX: &str = "group:";
 
+/// The built-in `Image` tool (`hoocode-code-tool-image`). Its row is `enableImage`.
+const IMAGE_TOOL: &str = "Image";
+
+/// The `Image` row's detail: what the tool does, the model it uses or that
+/// none is set yet, then the project-pinned note (`pinned`, with its lead space).
+fn image_row_detail(image_model: Option<&str>, pinned: &str) -> String {
+    let model = match image_model {
+        Some(model) => format!("Model: {model}. Change it in /scoped-models."),
+        None => "No image model yet: turning this on asks for one.".to_string(),
+    };
+    format!("Let the model create and edit images. Each image asks first.\n{model}{pinned}")
+}
+
 /// The name hoocode-ts gives a tool, the key its Tools pane sorts by
 /// (`[...].sort()` over the TS names). hoocode renamed the tools, so the rows
 /// are ordered by these keys to keep the same order (Shell, Edit, Read, Write
@@ -693,11 +705,23 @@ pub fn tool_row_sort_key(name: &str) -> &str {
     }
 }
 
+/// The Tools row's value: `N on`, or `N on · M off` when some tool is off.
+fn tools_summary(tools: &[ToolToggleInfo]) -> String {
+    let on = tools.iter().filter(|t| t.enabled).count();
+    let off = tools.len() - on;
+    if off > 0 {
+        format!("{on} on · {off} off")
+    } else {
+        format!("{on} on")
+    }
+}
+
 /// `ToolsSubmenu`: group switches first, then one on/off row per tool. The
-/// last core tool cannot be turned off.
+/// last core tool cannot be turned off. `image_detail` is the `Image` row's text.
 fn tools_submenu(
     tools: &[ToolToggleInfo],
     groups: &[ToolGroupInfo],
+    image_detail: &str,
     on_change: impl Fn(&str, bool) + 'static,
     on_group_change: impl Fn(&str, bool) + 'static,
     slot: DoneSlot,
@@ -727,10 +751,14 @@ fn tools_submenu(
             .then_with(|| a.name.cmp(&b.name))
     });
     let tool_items = tools.into_iter().map(|tool| {
-        let description = if CORE_TOOLS.contains(&tool.name.as_str()) {
+        let description = if tool.name == IMAGE_TOOL {
+            image_detail.to_string()
+        } else if CORE_TOOLS.contains(&tool.name.as_str()) {
             "Core tool. Disabling leaves the agent unable to perform this action in every session."
+                .to_string()
         } else {
             "Disable to remove this tool from the agent this session and every future session."
+                .to_string()
         };
         Leaf::cycle(
             &tool.name,
@@ -1420,6 +1448,9 @@ impl SurfaceLine {
 pub struct SettingsSelectorComponent {
     surface: SurfaceLine,
     list: Rc<RefCell<SettingsList>>,
+    /// The tools as the pane has changed them. The Tools submenu and its row's
+    /// `N on · M off` value read this, so a toggle holds when the submenu reopens.
+    tools: Rc<RefCell<Vec<ToolToggleInfo>>>,
 }
 
 impl SettingsSelectorComponent {
@@ -1433,7 +1464,13 @@ impl SettingsSelectorComponent {
             config.project_pinned_settings.iter().cloned().collect();
         let pinned_note = |key: &str| -> String {
             if project_pinned.contains(key) {
-                format!(" This repo's {CONFIG_DIR_NAME}/settings.json sets {key}, which overrides this row from the next session on.")
+                // `enableImage` is read live, so the repo value already overrides the row.
+                let when = if key == "enableImage" {
+                    "at once"
+                } else {
+                    "from the next session on"
+                };
+                format!(" This repo's {CONFIG_DIR_NAME}/settings.json sets {key}, which overrides this row {when}.")
             } else {
                 String::new()
             }
@@ -1447,8 +1484,11 @@ impl SettingsSelectorComponent {
             measure: config.measure_token_surface.clone(),
             last: Rc::new(RefCell::new(initial_surface.clone())),
         };
-        let tools_on = config.tools.iter().filter(|t| t.enabled).count();
-        let tools_off = config.tools.len() - tools_on;
+        let image_detail =
+            image_row_detail(config.image_model.as_deref(), &pinned_note("enableImage"));
+        // The tools and groups as the pane changes them (see `tools` on the pane).
+        let tools_state = Rc::new(RefCell::new(config.tools.clone()));
+        let groups_state = Rc::new(RefCell::new(config.tool_groups.clone()));
 
         // Every leaf, in the order the flat list of the original has them.
         let mut leaves: Vec<Leaf> = Vec::new();
@@ -1482,7 +1522,7 @@ impl SettingsSelectorComponent {
         leaves.push(Leaf::toggle(
             "block-images",
             "Block images",
-            "Prevent images from being sent to LLM providers",
+            "Keep images in the chat from being sent to the model. An Image tool edit still uploads its source, after you approve it.",
             config.block_images,
         ));
         leaves.push(Leaf::toggle(
@@ -1832,24 +1872,31 @@ impl SettingsSelectorComponent {
             let config = config.clone();
             let callback = callback.clone();
             let surface = surface.clone();
+            let image_detail = image_detail.clone();
+            let tools_state = tools_state.clone();
+            let groups_state = groups_state.clone();
             top.push(
                 Leaf::opens(
                     "tools",
                     "Tools",
                     "Enable or disable tools and tool groups (web, semantic search), each priced by what its schema costs per turn. Changes persist across sessions.",
-                    if tools_off > 0 {
-                        format!("{tools_on} on · {tools_off} off")
-                    } else {
-                        format!("{tools_on} on")
-                    },
+                    tools_summary(&config.tools),
                     Rc::new(move |_current: &str, slot: DoneSlot| {
                         let tool_callback = callback.clone();
                         let group_callback = callback.clone();
                         let surface = surface.clone();
+                        let tools_now = tools_state.clone();
+                        let groups_now = groups_state.clone();
                         tools_submenu(
-                            &config.tools,
-                            &config.tool_groups,
+                            &tools_state.borrow(),
+                            &groups_state.borrow(),
+                            &image_detail,
                             move |name, enabled| {
+                                if let Some(tool) =
+                                    tools_now.borrow_mut().iter_mut().find(|t| t.name == name)
+                                {
+                                    tool.enabled = enabled;
+                                }
                                 emit(
                                     &tool_callback,
                                     SettingsChange::ToolEnabled {
@@ -1861,6 +1908,9 @@ impl SettingsSelectorComponent {
                                 surface.refresh();
                             },
                             move |id, enabled| {
+                                if let Some(group) = groups_now.borrow_mut().iter_mut().find(|g| g.id == id) {
+                                    group.enabled = enabled;
+                                }
                                 emit(
                                     &group_callback,
                                     SettingsChange::ToolGroup {
@@ -1877,6 +1927,15 @@ impl SettingsSelectorComponent {
                     initial_surface.as_ref().map(|s| {
                         format!("{} tok/turn", token_count(s.tool_schema_tokens as u64))
                     }),
+                )
+                // A filter for a tool's name finds the Tools row (the tools live in its submenu).
+                .keywords(
+                    config
+                        .tools
+                        .iter()
+                        .map(|t| t.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" "),
                 ),
             );
         }
@@ -1902,15 +1961,6 @@ impl SettingsSelectorComponent {
                 }),
             ));
         }
-        top.push(Leaf::toggle(
-            "image",
-            "Image",
-            format!(
-                "Let the model create and edit images. Each image asks first.{}",
-                pinned_note("enableImage")
-            ),
-            config.enable_image,
-        ));
         top.push(Leaf::cycle(
             "models",
             "Models",
@@ -1950,7 +2000,6 @@ impl SettingsSelectorComponent {
                     "skill-commands" => Some(SettingsChange::EnableSkillCommands(on)),
                     "light" => Some(SettingsChange::Light(on)),
                     "plugin-tools" => Some(SettingsChange::EnablePluginTools(on)),
-                    "image" => Some(SettingsChange::ImageTool(on)),
                     "plugin-install-scope" => {
                         PluginInstallScope::parse(value).map(SettingsChange::PluginInstallScope)
                     }
@@ -2090,8 +2139,8 @@ impl SettingsSelectorComponent {
         ));
         top.push(category_row(
             "cat-images",
-            "Images",
-            "Inline image rendering and resizing.",
+            "Image display",
+            "Show images in the terminal, and resize or block images in the chat.",
             ids(&[
                 "show-images",
                 "image-width-cells",
@@ -2130,7 +2179,11 @@ impl SettingsSelectorComponent {
             move || emit(&cancel_callback, SettingsChange::Cancel),
         );
 
-        Self { surface, list }
+        Self {
+            surface,
+            list,
+            tools: tools_state,
+        }
     }
 
     /// Re-price the per-turn surface. A host that applies the pane's changes
@@ -2153,6 +2206,10 @@ impl Component for SettingsSelectorComponent {
     /// through itself: the Theme pane for themes, a sub-pane for the rest.
     /// Keys, filtering and events are unchanged.
     fn render(&mut self, width: u16) -> Vec<String> {
+        // The Tools row's value follows the submenu's changes: it is read here,
+        // as the submenu closes into this pane.
+        let summary = tools_summary(&self.tools.borrow());
+        self.list.borrow_mut().update_value("tools", &summary);
         if self.list.borrow().has_submenu() {
             return self.list.borrow_mut().render(width);
         }
@@ -2289,8 +2346,11 @@ fn setting_detail(item: &SettingItem, inner: usize) -> Vec<Line<'static>> {
     }
     if let Some(description) = &item.description {
         detail.push(Line::raw(""));
-        for line in wrap_text_with_ansi(description, wrap_at) {
-            detail.push(Line::from(vec![Span::styled(line, pal.dim())]));
+        // A description may run to several paragraphs (`\n`), as the Image row's does.
+        for paragraph in description.split('\n') {
+            for line in wrap_text_with_ansi(paragraph, wrap_at) {
+                detail.push(Line::from(vec![Span::styled(line, pal.dim())]));
+            }
         }
     }
     detail

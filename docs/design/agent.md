@@ -50,7 +50,7 @@ Numbers a contributor needs:
 parts: `hoocode-code-tool-image` (schema, preflight, manager, files, request, errors), the gate in
 `hoocode-code-permissions` (`GATED_TOOLS`, `describe_image`, the session-only Always), the setting
 `enableImage` and the tag in `hoocode-code-settings`, `pick_image_model` in `hoocode-code-models`,
-the `i` tag in the scoped models picker and the Image row in `/settings`, and the rows in the
+the `i` tag in the scoped models picker and the Image row in the Tools pane of `/settings`, and the rows in the
 task panel's Agents tab (`TaskSource::Image`, `RowAction::Abort`).
 
 Flow of one call:
@@ -85,6 +85,9 @@ tool would add a call and a place to show the pixels twice.
 Why no retry and no fallback: a retry or a second model is a second charge the user did not ask for,
 and a different model makes a different picture from the one they chose. A failure says why (quota,
 login, policy, rejected, no image, timeout, dropped, cancelled, provider error) and ends with `Not retried.`.
+An image call can fail inside a response that completes: the Responses provider keeps its status and error
+in the message's `diagnostics`, and `no_image` (`errors.rs`) reads them. With no reason from the provider the
+text says so and tells the model not to guess; a refusal tells it not to reword the prompt to get around it.
 
 Verified models: `crates/hoocode-ai-models/data/image-models.json`. A row, or a `true` flag, is added
 only after `scripts/live/check_image_models.py --spend` passes for it (see `docs/design/README.md`).
@@ -366,6 +369,7 @@ rpc (`--mode rpc`):
 | 2026-12-23 | Only verified image models can be used: the list is `image-models.json`, and a row is added only after the live check passes. Decided with the user. |
 | 2026-12-23 | Image is build mode only, and not in print, json or subagent runs. It is off by default (`enableImage`). It works in the TUI, rpc and app-server. Decided with the user. |
 | 2026-12-23 | No retry and no fallback to another model when an image fails. The failure says why and ends with `Not retried.`. Decided with the user. |
+| 2026-12-23 | `Image` is a row of the Tools list in `/settings`, with its schema cost, and its value is `enableImage`. `/scoped-models` (the `i` tag) is the one home for its model. The Image row shows the tagged model. Decided with the user. |
 
 ## Open
 

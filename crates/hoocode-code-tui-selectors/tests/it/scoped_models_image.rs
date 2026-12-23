@@ -8,7 +8,8 @@ use hoocode_code_tui_keybindings::AppKeybindingsManager;
 use hoocode_code_tui_selectors::scoped_models_selector::{
     ScopedModelsEvent, ScopedModelsSelectorComponent,
 };
-use hoocode_tui_render::Component;
+use hoocode_tui_render::golden::render_golden;
+use hoocode_tui_render::{assert_golden, Component};
 use serde_json::json;
 
 use crate::support::{agent_dir, lock, strip};
@@ -106,10 +107,163 @@ fn an_unverified_model_gets_the_notice_and_no_tag() {
     press(&mut selector, &["j", "i"]);
     let shown = text(&mut selector);
     assert!(
-        shown.contains("This model is not verified for images."),
+        shown.contains(
+            "Not verified for images. Search \"image\", pick one, esc twice, then i, then s."
+        ),
         "{shown}"
     );
     assert_eq!(save(&mut selector), Vec::new());
+}
+
+/// The picker's rows: the lines carrying a row's `on` or `off` fact.
+fn row_lines(shown: &str) -> Vec<&str> {
+    shown
+        .lines()
+        .filter(|l| l.contains(" · on ") || l.contains(" · off "))
+        .collect()
+}
+
+#[test]
+fn searching_image_lists_the_image_models_with_their_fact() {
+    let _g = lock();
+    let mut selector = ScopedModelsSelectorComponent::new(models(), None);
+    press(&mut selector, &["/", "i", "m", "a", "g", "e"]);
+    let shown = text(&mut selector);
+    let rows = row_lines(&shown);
+    // The two verified models match; `openai/gpt-5` has no `m` and drops out.
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(
+        rows[0].contains("gpt-6-luna") && rows[0].contains("text + image"),
+        "{rows:?}"
+    );
+    assert!(
+        rows[1].contains("grok-4.7") && rows[1].contains("text + image"),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn searching_image_puts_every_verified_model_of_the_catalog_first() {
+    let _g = lock();
+    let catalog: Vec<Model> = hoocode_ai_models::get_providers()
+        .into_iter()
+        .flat_map(hoocode_ai_models::get_models)
+        .cloned()
+        .collect();
+    let verified = catalog
+        .iter()
+        .filter(|m| hoocode_ai_models::image_model(&m.provider, &m.id).is_some())
+        .count();
+    let mut selector = ScopedModelsSelectorComponent::new(catalog, None);
+    press(&mut selector, &["/", "i", "m", "a", "g", "e"]);
+    let shown = text(&mut selector);
+    let rows = row_lines(&shown);
+    // The window shows the first rows: every verified row it can show comes first.
+    let first = rows
+        .iter()
+        .take_while(|r| r.contains("text + image"))
+        .count();
+    assert!(first >= verified.min(rows.len()), "{rows:?}");
+}
+
+/// A short query (under three characters) matches the provider and id only,
+/// so it does not put the image models first.
+#[test]
+fn a_short_query_does_not_rank_by_the_output_fact() {
+    let _g = lock();
+    let mut selector = ScopedModelsSelectorComponent::new(models(), None);
+    press(&mut selector, &["/", "i", "m"]);
+    let shown = text(&mut selector);
+    let rows = row_lines(&shown);
+    assert!(rows.iter().all(|r| !r.contains("text + image")), "{rows:?}");
+}
+
+/// `/`, `image`, move down to the second match, Esc (twice, back to list mode),
+/// `i`, `s`: the saved entry is the model selected in the search. Esc keeps
+/// the cursor on that model, not on the row with the same index in the full list.
+#[test]
+fn a_tag_after_a_search_lands_on_the_model_selected_in_the_search() {
+    let _g = lock();
+    let mut selector = ScopedModelsSelectorComponent::new(models(), None);
+    press(
+        &mut selector,
+        &["/", "i", "m", "a", "g", "e", "\x1b[B", "\x1b", "\x1b", "i"],
+    );
+    assert_eq!(save(&mut selector), vec![saved(GROK, Some(ImageUse::Only))]);
+}
+
+#[test]
+fn esc_after_a_search_keeps_the_cursor_on_the_same_model() {
+    let _g = lock();
+    let mut selector = ScopedModelsSelectorComponent::new(models(), None);
+    press(
+        &mut selector,
+        &["/", "i", "m", "a", "g", "e", "\x1b[B", "\x1b"],
+    );
+    let shown = text(&mut selector);
+    let selected = shown
+        .lines()
+        .find(|l| l.contains('›'))
+        .expect("a selected row");
+    assert!(selected.contains("grok-4.7"), "{shown}");
+}
+
+#[test]
+fn searching_by_id_still_finds_an_unverified_model() {
+    let _g = lock();
+    let mut selector = ScopedModelsSelectorComponent::new(models(), None);
+    press(&mut selector, &["/", "g", "p", "t", "-", "5"]);
+    let shown = text(&mut selector);
+    let rows = row_lines(&shown);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(
+        rows[0].contains("gpt-5") && rows[0].contains("openai"),
+        "{rows:?}"
+    );
+    assert!(!rows[0].contains("text + image"), "{rows:?}");
+}
+
+#[test]
+fn the_not_verified_notice_fits_one_row_and_cuts_with_an_ellipsis_when_narrow() {
+    let _g = lock();
+    let mut selector = ScopedModelsSelectorComponent::new(models(), None);
+    press(&mut selector, &["j", "i"]);
+    for width in [40u16, 60, 80, 100] {
+        let lines = selector.render(width);
+        for line in &lines {
+            assert!(
+                hoocode_tui_util::visible_width(line) <= width as usize,
+                "wider than {width}: {line}"
+            );
+        }
+        let notice = lines
+            .iter()
+            .find(|l| l.contains("Not verified"))
+            .expect("the notice row");
+        // Whole at 80 and wider; cut with `…` below that.
+        if width >= 80 {
+            assert!(
+                notice.contains("pick one, esc twice, then i, then s."),
+                "cut at {width}: {notice}"
+            );
+            assert!(!notice.contains('…'), "{notice}");
+        } else {
+            assert!(notice.contains('…'), "not cut at {width}: {notice}");
+        }
+    }
+}
+
+/// The notice names the keys the keymap gives, so a rebound key is the one it shows.
+#[test]
+fn the_notice_names_the_rebound_image_and_save_keys() {
+    let _g = lock();
+    AppKeybindingsManager::from_json_str(r#"{"app.models.image": "t", "app.models.save": "w"}"#)
+        .install();
+    let mut selector = ScopedModelsSelectorComponent::new(models(), None);
+    press(&mut selector, &["j", "t"]);
+    let shown = text(&mut selector);
+    assert!(shown.contains("then t, then w."), "{shown}");
+    AppKeybindingsManager::create(Some(agent_dir())).install();
 }
 
 #[test]
@@ -272,4 +426,18 @@ fn every_list_the_picker_builds_passes_validation() {
         }
     }
     assert!(saw_only, "the sequences should reach an `only` entry");
+}
+
+/// `/` then `image` at 100 columns: the image models first, each with its
+/// `text + image` fact, then the model whose id has `image` in it.
+#[test]
+fn scoped_models_search_image_100() {
+    let _g = lock();
+    // A fixed list, so the golden does not move with the model catalog.
+    let mut fixed = models();
+    fixed.push(model("acme", "image-lite"));
+    let mut selector = ScopedModelsSelectorComponent::new(fixed, None);
+    press(&mut selector, &["/", "i", "m", "a", "g", "e"]);
+    let rendered = render_golden(&mut selector, 100);
+    assert_golden!("scoped_models_search_image_100", rendered);
 }

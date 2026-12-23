@@ -746,6 +746,12 @@ impl ResponsesStreamState {
                         // It is appended without touching the open block.
                         if let Some(image) = generated_image(item) {
                             self.output.content.push(Content::Image(image));
+                        } else {
+                            // The turn still completes, so the reason is kept here.
+                            self.output
+                                .diagnostics
+                                .get_or_insert_with(Vec::new)
+                                .push(image_call_diagnostic(item));
                         }
                     }
                     Some("function_call") => {
@@ -905,6 +911,21 @@ fn generated_image(item: &Value) -> Option<ImageContent> {
         data: data.to_string(),
         media_type: media_type.to_string(),
     })
+}
+
+/// The diagnostic of an `image_generation_call` that gave no image: its `status`,
+/// and the `code` and `message` of its `error` when the provider sent one.
+fn image_call_diagnostic(item: &Value) -> Value {
+    let mut diagnostic = json!({"type": "image_generation_call"});
+    if let Some(status) = item["status"].as_str() {
+        diagnostic["status"] = json!(status);
+    }
+    for key in ["code", "message"] {
+        if let Some(text) = item["error"][key].as_str().filter(|s| !s.is_empty()) {
+            diagnostic["error"][key] = json!(text);
+        }
+    }
+    diagnostic
 }
 
 /// `${value}` in a JS template literal.

@@ -13,11 +13,13 @@ use hoocode_code_settings::{ImageUse, ModelCategoryName, ScopedModel};
 use hoocode_code_tui_keybindings::{key_hint_text, key_text};
 use hoocode_code_tui_theme::style_input;
 use hoocode_code_tui_widgets::console::{help_rows, query_row, Console};
+use hoocode_code_tui_widgets::pane::PaneStyle;
 use hoocode_tui_components::{Input, PickerCursor};
 use hoocode_tui_fuzzy::fuzzy_filter;
 use hoocode_tui_keys::{get_keybindings, matches_key};
 use hoocode_tui_ratatui::{Line, Palette, Span, Style};
 use hoocode_tui_render::Component;
+use hoocode_tui_util::truncate_at_word;
 
 use crate::letter_gate::{is_printable, EscapeAction, LetterGate};
 
@@ -191,6 +193,26 @@ fn output_fact(item: &Item) -> Option<&'static str> {
         Some(ImageUse::Only) => Some("image model only"),
         None => image_model(&item.model.provider, &item.model.id).map(|_| "text + image"),
     }
+}
+
+/// The search. A query of three characters or more that is part of a model's
+/// output fact (`image`, `text`) lists those models first, in list order. The
+/// rest follow in `fuzzy_filter` order of their provider and id, as before. A
+/// shorter query matches the provider and id only.
+fn search(items: &[Item], query: &str) -> Vec<Item> {
+    let needle = query.trim().to_lowercase();
+    let (mut found, rest): (Vec<Item>, Vec<Item>) = if needle.chars().count() >= 3 {
+        items
+            .iter()
+            .cloned()
+            .partition(|i| output_fact(i).is_some_and(|fact| fact.to_lowercase().contains(&needle)))
+    } else {
+        (Vec::new(), items.to_vec())
+    };
+    found.extend(fuzzy_filter(&rest, query, |i| {
+        format!("{} {}", i.model.id, i.model.provider)
+    }));
+    found
 }
 
 #[derive(Clone)]
@@ -451,12 +473,30 @@ impl ScopedModelsSelectorComponent {
         state.filtered = if query.is_empty() {
             items
         } else {
-            fuzzy_filter(&items, &query, |i| {
-                format!("{} {}", i.model.id, i.model.provider)
-            })
+            search(&items, &query)
         };
         let len = state.filtered.len();
         state.cursor.set_query(len);
+    }
+
+    /// Clears the search. The cursor stays on the model it was on: the same
+    /// index would name another model in the full list.
+    fn clear_query(&mut self) {
+        let kept = {
+            let state = self.state.borrow();
+            state
+                .filtered
+                .get(state.cursor.selected())
+                .map(|i| i.full_id.clone())
+        };
+        self.search.borrow_mut().set_value("");
+        self.refresh();
+        if let Some(id) = kept {
+            let mut state = self.state.borrow_mut();
+            if let Some(index) = state.filtered.iter().position(|i| i.full_id == id) {
+                state.cursor.select(index);
+            }
+        }
     }
 
     fn notify_change(&mut self) {
@@ -569,7 +609,10 @@ impl ScopedModelsSelectorComponent {
                 extras.image = None;
             }
         } else if image_model(&item.model.provider, &item.model.id).is_none() {
-            state.notice = Some("This model is not verified for images.".into());
+            let (image, save) = (key_text("app.models.image"), key_text("app.models.save"));
+            state.notice = Some(format!(
+                "Not verified for images. Search \"image\", pick one, esc twice, then {image}, then {save}."
+            ));
             return;
         } else {
             for extras in state.extras.values_mut() {
@@ -614,10 +657,12 @@ impl Component for ScopedModelsSelectorComponent {
         console.rows = rows;
         console.selected = selected;
         if let Some(notice) = &state.notice {
-            console.bottom = vec![Line::from(vec![Span::styled(
-                format!("  {notice}"),
-                pal.dim(),
-            )])];
+            // One row. A bottom row is padded a cell at each side of the pane, and the
+            // monochrome frame takes two more; a notice wider than that is cut with `…` at a word.
+            let frame = if PaneStyle::current().mono { 2 } else { 0 };
+            let budget = (width as usize).saturating_sub(frame + 2);
+            let text = truncate_at_word(&format!(" {notice}"), budget);
+            console.bottom = vec![Line::from(vec![Span::styled(text, pal.dim())])];
         } else if state.filtered.is_empty() {
             console.bottom = vec![Line::from(vec![Span::styled(
                 "No matching models".to_string(),
@@ -792,18 +837,14 @@ impl Component for ScopedModelsSelectorComponent {
             if query_empty {
                 self.events.push(ScopedModelsEvent::Cancel);
             } else {
-                self.search.borrow_mut().set_value("");
-                self.refresh();
+                self.clear_query();
             }
             return;
         }
 
         if matches_key(data, "escape") {
             match self.gate.escape(query_empty) {
-                EscapeAction::ClearQuery => {
-                    self.search.borrow_mut().set_value("");
-                    self.refresh();
-                }
+                EscapeAction::ClearQuery => self.clear_query(),
                 EscapeAction::LeaveTyping => {}
                 EscapeAction::Close => self.events.push(ScopedModelsEvent::Cancel),
             }
@@ -830,5 +871,66 @@ impl Component for ScopedModelsSelectorComponent {
     fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
         self.search.borrow_mut().set_focused(focused);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(model: Model) -> Item {
+        Item {
+            full_id: format!("{}/{}", model.provider, model.id),
+            model,
+            enabled: true,
+            extras: Extras::default(),
+        }
+    }
+
+    /// Queries that match no output fact rank exactly as the provider and id
+    /// text ranks them, over the whole catalog.
+    #[test]
+    fn a_search_that_matches_no_fact_ranks_as_before() {
+        let items: Vec<Item> = hoocode_ai_models::get_providers()
+            .into_iter()
+            .flat_map(hoocode_ai_models::get_models)
+            .map(|m| item(m.clone()))
+            .collect();
+        for query in [
+            "gpt",
+            "openai",
+            "codex",
+            "luna",
+            "grok-4",
+            "gpt-5",
+            "openrouter/",
+            "zzq",
+        ] {
+            let before = fuzzy_filter(&items, query, |i| {
+                format!("{} {}", i.model.id, i.model.provider)
+            });
+            let after = search(&items, query);
+            let ids = |v: &[Item]| v.iter().map(|i| i.full_id.clone()).collect::<Vec<_>>();
+            assert_eq!(ids(&after), ids(&before), "query {query:?}");
+        }
+    }
+
+    /// A query that matches a fact ranks those models first, in the order
+    /// the fact ranks them, and lists each model once.
+    #[test]
+    fn a_fact_match_comes_first_and_is_listed_once() {
+        let items: Vec<Item> = hoocode_ai_models::get_providers()
+            .into_iter()
+            .flat_map(hoocode_ai_models::get_models)
+            .map(|m| item(m.clone()))
+            .collect();
+        let found = search(&items, "image");
+        let verified = hoocode_ai_models::image_models().len();
+        assert!(found.len() > verified);
+        assert!(found[..verified].iter().all(|i| output_fact(i).is_some()));
+        let mut ids: Vec<&str> = found.iter().map(|i| i.full_id.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), found.len());
     }
 }

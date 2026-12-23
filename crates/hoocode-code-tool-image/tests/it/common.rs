@@ -57,6 +57,8 @@ pub enum Reply {
     Image(Vec<u8>),
     /// Text only, no image.
     Text(String),
+    /// A finished answer with no content and this diagnostic (an image call that gave no image).
+    Diagnostic(serde_json::Value),
     /// A stream that ends with `stop_reason: error` and this message.
     Error(String),
     /// A stream that ends `aborted`.
@@ -135,6 +137,13 @@ pub fn fake_stream(reply: Reply) -> (ImageStreamFn, Calls) {
                     let stream = create_assistant_message_event_stream();
                     let content = vec![Content::text(text.clone())];
                     stream.end(Some(message(&model, content, StopReason::Stop, None)));
+                    Ok(stream)
+                }
+                Reply::Diagnostic(diagnostic) => {
+                    let stream = create_assistant_message_event_stream();
+                    let mut answer = message(&model, vec![], StopReason::Stop, None);
+                    answer.diagnostics = Some(vec![diagnostic.clone()]);
+                    stream.end(Some(answer));
                     Ok(stream)
                 }
                 Reply::Error(text) => {
