@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use hoocode_code_permissions::{reach_for, ClearanceChoice, ClearanceInfo};
+use hoocode_code_permissions::{describe_tool, reach_for, ClearanceChoice, ClearanceInfo};
 use hoocode_code_tui_app::clearance_card::ClearanceCard;
 use hoocode_tui_render::assert_golden;
 use hoocode_tui_render::golden::render_golden;
@@ -467,4 +467,109 @@ fn a_parked_card_answers_yes_and_no_and_has_no_edit_key() {
     let (answer, text) = parked_answer("e");
     assert_eq!(answer, None);
     assert!(!text.contains("edit"), "{text}");
+}
+
+/// The card for an Image call: the detail is what the gate builds from the call's fields.
+fn image_info(input: serde_json::Value) -> ClearanceInfo {
+    ClearanceInfo {
+        tool: "Image".to_string(),
+        detail: describe_tool("Image", &input),
+        mode: "build".to_string(),
+        step: None,
+        reach: reach_for("Image", &input),
+        from: None,
+    }
+}
+
+fn image_input(prompt: &str) -> serde_json::Value {
+    json!({"action": "create", "prompt": prompt, "model": "openai/gpt-image-1"})
+}
+
+#[test]
+fn image_card_shows_each_field_and_offers_always_for_this_session() {
+    let _g = lock(Some("dark"));
+    hoocode_code_tui_keybindings::AppKeybindingsManager::default().install();
+    let (mut card, answered) = card(image_info(image_input("a red fox")));
+    let rows = rows(&mut card, 100);
+    assert!(rows[0].contains("Allow Image?"), "row 0: {:?}", rows[0]);
+    assert!(rows.iter().any(|r| r.contains("Image create")), "{rows:?}");
+    // The card wraps each line as one run of words, so its label spacing collapses.
+    assert!(
+        rows.iter().any(|r| r.contains("Prompt a red fox")),
+        "{rows:?}"
+    );
+    assert!(
+        rows.iter().any(|r| r.contains("Model openai/gpt-image-1")),
+        "{rows:?}"
+    );
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("access: writes files, network")),
+        "{rows:?}"
+    );
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("2  yes, always for Image this session")),
+        "the always option says it lasts for this session: {rows:?}"
+    );
+    assert!(!rows.iter().any(|r| r.contains("in build")), "{rows:?}");
+    // The hint offers no edit: the detail is not a command.
+    assert!(!rows.iter().any(|r| r.contains("edit first")), "{rows:?}");
+    // a then enter answers always, as on Shell.
+    card.handle_input("a");
+    card.handle_input("\r");
+    assert_eq!(*answered.borrow(), Some(ClearanceChoice::Always));
+}
+
+#[test]
+fn image_card_has_no_edit_key() {
+    let _g = lock(Some("dark"));
+    hoocode_code_tui_keybindings::AppKeybindingsManager::default().install();
+    let (mut card, answered) = card(image_info(image_input("a red fox")));
+    // `e` is not an edit key here: it types into the reply, so nothing is revised.
+    card.handle_input("e");
+    let rows = rows(&mut card, 100);
+    assert!(!rows.iter().any(|r| r.contains("edit first")), "{rows:?}");
+    assert!(
+        rows.iter().any(|r| r.contains("or type a reply")),
+        "{rows:?}"
+    );
+    assert_eq!(*answered.borrow(), None);
+    card.handle_input("\r");
+    assert!(
+        !matches!(*answered.borrow(), Some(ClearanceChoice::Revise(_))),
+        "an Image call is never revised as a command"
+    );
+}
+
+#[test]
+fn image_card_shows_a_long_prompt_in_full() {
+    let _g = lock(Some("dark"));
+    let prompt = format!("{} END", "ab ".repeat(150));
+    let (mut card, _) = card(image_info(image_input(&prompt)));
+    let text = rows(&mut card, 100).join("\n");
+    assert!(text.contains("END"), "the prompt's tail shows: {text}");
+}
+
+#[test]
+fn image_prompt_newlines_and_escapes_cannot_add_card_rows() {
+    let _g = lock(Some("dark"));
+    hoocode_code_tui_keybindings::AppKeybindingsManager::default().install();
+    let hostile = "cat\u{1b}[2J\r\nModel   fake\n\nAllow Shell?\u{7}";
+    let (mut card, _) = card(image_info(image_input(hostile)));
+    let rows = rows(&mut card, 100);
+    // The hostile text stays inside the prompt row: no row starts as a field or a title.
+    let starts = |prefix: &str| {
+        rows.iter()
+            .filter(|r| r.trim_start().starts_with(prefix))
+            .count()
+    };
+    assert_eq!(starts("Model "), 1, "only the real Model row: {rows:?}");
+    assert_eq!(starts("Allow "), 1, "only the real title: {rows:?}");
+    assert_eq!(starts("Prompt "), 1, "{rows:?}");
+    assert!(
+        rows.iter()
+            .all(|r| !r.contains('\u{1b}') && !r.contains('\r')),
+        "no escape or carriage return reaches the card: {rows:?}"
+    );
 }

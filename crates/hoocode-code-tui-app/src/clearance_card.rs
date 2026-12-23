@@ -133,6 +133,12 @@ impl ClearanceCard {
         }
     }
 
+    /// Whether `e` offers to edit the detail as a command. An Image call's detail is its fields,
+    /// not a command: editing it would only send a revised call back as a message, so no edit.
+    fn can_edit(&self) -> bool {
+        !self.parked && self.info.tool != "Image"
+    }
+
     /// What the call reaches: `writes notes.txt, network, pipes 2
     /// programs` after the dim `access:` label. None when it does none.
     fn access_text(&self) -> Option<String> {
@@ -169,9 +175,9 @@ impl ClearanceCard {
         }
         let mut options = vec![("yes".to_string(), None)];
         if let Some(program) = self.always_offer() {
-            // Shell approvals live for this session only; other tools
-            // persist to the mode's auto-allow.
-            let scope = if self.info.tool == "Shell" {
+            // Shell and Image approvals live for this session only; other
+            // tools persist to the mode's auto-allow.
+            let scope = if matches!(self.info.tool.as_str(), "Shell" | "Image") {
                 "this session".to_string()
             } else {
                 format!("in {}", self.info.mode.trim().to_lowercase())
@@ -193,21 +199,32 @@ impl ClearanceCard {
         // The subject: `$ command` for Shell, the detail otherwise. A
         // narrow pane wraps the command to a second row aligned under it
         // (mock §S4).
+        // An Image detail has one row per field, so each of its lines wraps on its own.
         let is_shell = self.info.tool == "Shell";
         let wrap = width.saturating_sub(if is_shell { 6 } else { 4 });
-        for (n, part) in wrap_text(&self.editable(), wrap).iter().enumerate() {
-            let mut subject = if n == 0 {
-                vec![Span::raw("  ")]
-            } else if is_shell {
-                vec![Span::raw("    ")]
-            } else {
-                vec![Span::raw("  ")]
-            };
-            if is_shell && n == 0 {
-                subject.push(Span::styled("$ ", st.dim_style()));
+        let detail = self.editable();
+        let lines: Vec<&str> = if self.info.tool == "Image" {
+            detail.lines().collect()
+        } else {
+            vec![detail.as_str()]
+        };
+        let mut n = 0;
+        for line in lines {
+            for part in wrap_text(line, wrap) {
+                let mut subject = if n == 0 {
+                    vec![Span::raw("  ")]
+                } else if is_shell {
+                    vec![Span::raw("    ")]
+                } else {
+                    vec![Span::raw("  ")]
+                };
+                if is_shell && n == 0 {
+                    subject.push(Span::styled("$ ", st.dim_style()));
+                }
+                subject.push(Span::styled(part, st.text_style()));
+                pane.top.push(Line::from(subject));
+                n += 1;
             }
-            subject.push(Span::styled(part.clone(), st.text_style()));
-            pane.top.push(Line::from(subject));
         }
         if let Some(access) = self.access_text() {
             pane.top.push(Line::from(vec![
@@ -259,19 +276,21 @@ impl ClearanceCard {
                 key_hint_text(PICK_IDS[0]),
                 key_hint_text(PICK_IDS[count.min(PICK_IDS.len()) - 1])
             );
-            let (action_key, action_label) = if self.parked {
-                (key_hint_text("app.permission.detach"), "approve and detach")
+            let action = if self.parked {
+                Some((key_hint_text("app.permission.detach"), "approve and detach"))
+            } else if self.can_edit() {
+                Some((key_hint_text("app.permission.edit"), "edit first"))
             } else {
-                (key_hint_text("app.permission.edit"), "edit first")
+                None
             };
             // The hint names the design's items only. `y` and `n` still
             // answer while the reply is empty (decision 2026-11-05); the
             // hint does not list them.
-            let mut hint = fit_hint_line(
-                &[(pick.as_str(), "pick"), (action_key.as_str(), action_label)],
-                false,
-                width,
-            );
+            let mut items = vec![(pick.as_str(), "pick")];
+            if let Some((key, label)) = &action {
+                items.push((key.as_str(), *label));
+            }
+            let mut hint = fit_hint_line(&items, false, width);
             let tail = "or type a reply";
             if hint.width() + " · ".len() + tail.len() <= width.saturating_sub(2) {
                 hint.spans.push(Span::styled(" · ", st.dim_style()));
@@ -363,7 +382,7 @@ impl Component for ClearanceCard {
             // Esc alone is no (spec §6.2).
             "\x1b" => self.done(ClearanceChoice::Deny { reason: None }),
             "\r" | "\n" => self.choose(self.selected),
-            _ if kb.matches(data, "app.permission.edit") && !self.parked => {
+            _ if kb.matches(data, "app.permission.edit") && self.can_edit() => {
                 self.editing = true;
                 self.edit.set_value(self.editable());
                 // Editing starts at the end of the command (ctrl+e).
