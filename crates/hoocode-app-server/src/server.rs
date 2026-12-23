@@ -1118,6 +1118,14 @@ fn grant_key(call: &AgentToolCall) -> String {
 /// The name of the tool whose questions go out as `item/tool/requestUserInput`.
 const ASK_TOOL: &str = "AskUserQuestion";
 
+/// The name of the built-in image tool. Only the built-in tool of this name is an image call.
+const IMAGE_TOOL: &str = "Image";
+
+/// Whether `call` is the built-in `Image` tool (an MCP or plugin tool with that name is not).
+fn is_image_call(call: &AgentToolCall) -> bool {
+    call.origin == ToolOrigin::BuiltIn && call.name == IMAGE_TOOL
+}
+
 /// One `AskUserQuestion` question on the wire. The detail joins the question text, since the wire
 /// has no field for it.
 fn user_input_question((i, q): (usize, &AskQuestion)) -> proto::UserInputQuestion {
@@ -1251,8 +1259,8 @@ impl ServerGate {
             && is_project_config_file(&self.cwd, &path)
     }
 
-    /// The thread's sandbox rule for `call`: `Some(reason)` blocks it. Only file tools are
-    /// limited; shell commands are not sandboxed.
+    /// The thread's sandbox rule for `call`: `Some(reason)` blocks it. File tools and Image (it
+    /// writes a file) are limited; shell commands are not sandboxed.
     fn sandbox_block(&self, sandbox: proto::SandboxMode, call: &AgentToolCall) -> Option<String> {
         let builtin = call.origin == ToolOrigin::BuiltIn;
         let file_tool = builtin && (call.name == "Write" || call.name == "Edit");
@@ -1264,7 +1272,7 @@ impl ServerGate {
                     native_hint_for_origin(&call.origin),
                     Some(NativeToolHint::Act | NativeToolHint::Dangerous)
                 );
-                (file_tool || acts).then(|| {
+                (file_tool || acts || is_image_call(call)).then(|| {
                     format!(
                         "Tool \"{}\" is blocked: this thread's sandbox is read-only.",
                         call.name
@@ -1297,6 +1305,8 @@ impl PermissionGate for ServerGate {
             return PermissionDecision::Deny { reason };
         }
         let config = hoocode_code_modes::config::read_merged_config(&self.cwd);
+        let mode =
+            hoocode_code_modes::config::active_mode(&config).unwrap_or_else(|| "build".into());
         let verdict = evaluate(
             &config,
             &self.cwd,
@@ -1311,6 +1321,13 @@ impl PermissionGate for ServerGate {
                 if is_approval_tool(&call.name, &call.origin) =>
             {
                 Verdict::Prompt
+            }
+            // `never`, Image: a person decides it, so nobody can here. It is blocked unless
+            // `auto_allow` names it (then `evaluate` allowed it and it never reaches this arm).
+            (proto::ApprovalPolicy::Never, Verdict::Prompt) if is_image_call(call) => {
+                Verdict::Block(format!(
+                    "Tool \"Image\" needs approval, and this thread's approval policy is never, so nobody can approve it. Add it to auto_allow for mode \"{mode}\" in hoo-config.json to allow it."
+                ))
             }
             // `never`: nobody is asked. A change to hoocode's own project config still needs a
             // person, so it is blocked; anything else the mode would ask about runs.
@@ -1335,7 +1352,12 @@ impl PermissionGate for ServerGate {
                 let Some(thread) = lock(&self.thread).upgrade() else {
                     return deny();
                 };
-                let grant = grant_key(call);
+                // Image's "Always" is per mode, as in the TUI: the mode is part of its grant.
+                let grant = if is_image_call(call) {
+                    format!("{}\u{1f}{mode}", grant_key(call))
+                } else {
+                    grant_key(call)
+                };
                 let once = policy.approval == proto::ApprovalPolicy::OnFirstRequest;
                 {
                     let state = lock(&thread.state);
@@ -1343,8 +1365,12 @@ impl PermissionGate for ServerGate {
                         return PermissionDecision::Grant;
                     }
                     // `on-first-request`: after one yes, the thread runs what the mode would ask
-                    // about, except a change to hoocode's own project config.
-                    if once && state.accepted_once && !self.is_config_write(call) {
+                    // about, except a change to hoocode's own project config and Image.
+                    if once
+                        && state.accepted_once
+                        && !self.is_config_write(call)
+                        && !is_image_call(call)
+                    {
                         return PermissionDecision::Grant;
                     }
                 }
