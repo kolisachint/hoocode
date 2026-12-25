@@ -12,8 +12,10 @@ pub mod rich_clipboard;
 
 use base64::Engine as _;
 use hoocode_tui_util::js_math::js_round;
+use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageReader};
 use std::io::Cursor;
+use std::path::Path;
 
 /// How many leading bytes `detectSupportedImageMimeTypeFromFile` sniffs.
 pub const FILE_TYPE_SNIFF_BYTES: usize = 4100;
@@ -219,6 +221,23 @@ fn decode_oriented_limited(bytes: &[u8], max_bytes: u64) -> Option<DynamicImage>
         img.apply_orientation(orientation);
     }
     Some(img)
+}
+
+/// Width and height of the image file at `path` as it is shown (EXIF orientation applied),
+/// from its header only. `None` when the header cannot be read.
+pub fn image_file_dimensions(path: &Path) -> Option<(u32, u32)> {
+    let reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let mut decoder = reader.into_decoder().ok()?;
+    let (width, height) = decoder.dimensions();
+    match decoder.orientation() {
+        Ok(
+            Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH,
+        ) => Some((height, width)),
+        _ => Some((width, height)),
+    }
 }
 
 fn try_encodings(
@@ -592,6 +611,19 @@ mod tests {
         let converted = convert_image_to_png(&encode(&with_exif)).unwrap();
         let png = decode_png(&converted);
         assert_eq!((png.width(), png.height()), (2, 4));
+
+        // The header-only read agrees, and a file without EXIF keeps its stored size.
+        let path = std::env::temp_dir().join(format!("hoocode-exif-{}.jpg", std::process::id()));
+        std::fs::write(&path, &with_exif).unwrap();
+        let turned = image_file_dimensions(&path);
+        std::fs::write(&path, &jpeg).unwrap();
+        let plain = image_file_dimensions(&path);
+        std::fs::write(&path, b"not an image").unwrap();
+        let broken = image_file_dimensions(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(turned, Some((2, 4)));
+        assert_eq!(plain, Some((4, 2)));
+        assert_eq!(broken, None);
     }
 
     #[test]

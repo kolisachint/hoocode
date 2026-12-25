@@ -61,7 +61,9 @@ Flow of one call:
    validation and before the gate. It checks every parameter and collects all problems, each with
    its fix; `Err` refuses the call and nobody is asked. It resolves the model now and returns the
    canonical arguments: `action`, `prompt`, `model` (`provider/id`), `source_image` (absolute, edit
-   only) and `aspect_ratio` when given. The gate shows these, the placeholder sees them and execute
+   only) and `aspect_ratio` when given. An edit with no `aspect_ratio` gets the one closest to its
+   source (log scale, EXIF orientation applied) on a model with `sizes: true`, with
+   `aspect_ratio_from: "source"`, shown as `(closest to the source)`. The gate shows these, the placeholder sees them and execute
    runs them, so what the user approves is what runs. `preflight` is a generic hook: any tool may
    check and complete its call this way.
 3. Gate. One rule: Image always asks, even with `skip_permissions`, unless the mode's `auto_allow`
@@ -76,7 +78,8 @@ Flow of one call:
    new approval.
 6. File and message. The file is `<session file without extension>/images/img-N.<ext>` (a per-process
    temp folder without a session file). Its real type sets the extension. The result text gives the id,
-   the path, the real size and the model. The loop pushes it as a background result, like a finished
+   the path, the real size and the model, and says so when the picture is more than 10% off the
+   asked ratio, or, for an edit that asked for none, off the source's shape. The loop pushes it as a background result, like a finished
    `Agent` or shell job. The model gets the path, never the pixels; it uses `Read` to look.
 
 Why there is no `ImageOutput` tool: the file is the output, and `Read` already shows an image. A second
@@ -347,6 +350,7 @@ rpc (`--mode rpc`):
 
 | Date | Decision |
 |---|---|
+| 2026-12-25 | An `Image` edit with no `aspect_ratio` takes the ratio closest to its source, picked in preflight so the approval shows it. Agnes made a 1024x1024 of a 1312x736 source. Only models with `sizes: true` get it: a hosted chat model sees the source, and a ratio in words would reshape a 4:3 picture it might keep. Every edit that loses the source's shape says so, whatever the model |
 | 2026-12-25 | Video is its own built-in tool, not a mode of `Image`: a job costs money, so it has a job id, a record on disk and `resume` |
 | 2026-12-25 | Every video create asks. No "always" is offered or kept, `skip_permissions` is ignored, and app-server `never` blocks it. A mode's `auto_allow` still allows it: the user sets that on purpose. `resume` does not ask |
 | 2026-12-25 | A create is sent once and never retried. A lost reply leaves the record at `creating`; the user is told it may have been charged and to check their Magic Hour library |

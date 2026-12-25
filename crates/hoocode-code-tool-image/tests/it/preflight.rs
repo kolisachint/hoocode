@@ -181,6 +181,68 @@ fn a_bad_ratio_names_the_five_and_the_three_spellings_are_accepted() {
 }
 
 #[test]
+fn an_edit_without_a_ratio_takes_the_closest_to_its_source() {
+    let (def, _) = definition(&agnes(), Reply::Text(String::new()));
+    let s = session();
+    for (width, height, ratio) in [
+        (164, 92, "16:9"),
+        (92, 164, "9:16"),
+        (64, 64, "1:1"),
+        (300, 100, "16:9"),
+        (100, 300, "9:16"),
+    ] {
+        write_png(s.root.path(), "photo.png", width, height);
+        let edit = json!({"action": "edit", "prompt": "x", "source_image": "photo.png"});
+        let canonical = preflight(&def, &s.ctx, edit.clone()).expect("ok");
+        assert_eq!(canonical["aspect_ratio"], json!(ratio), "{width}x{height}");
+        assert_eq!(canonical["aspect_ratio_from"], json!("source"));
+
+        let mut explicit = edit;
+        explicit["aspect_ratio"] = json!("3:2");
+        let canonical = preflight(&def, &s.ctx, explicit).expect("ok");
+        assert_eq!(
+            canonical["aspect_ratio"],
+            json!("3:2"),
+            "the asked one wins"
+        );
+        assert!(canonical.get("aspect_ratio_from").is_none());
+    }
+    let canonical = preflight(&def, &s.ctx, create("a fox")).expect("ok");
+    assert!(canonical.get("aspect_ratio").is_none(), "create is as sent");
+}
+
+#[test]
+fn a_model_that_gets_the_shape_in_words_is_not_told_the_source_shape() {
+    let (def, _) = definition(
+        &Picker::new("opencode-go", "grok-4.7"),
+        Reply::Text(String::new()),
+    );
+    let s = session();
+    write_png(s.root.path(), "photo.png", 164, 92);
+    let canonical = preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "edit", "prompt": "x", "source_image": "photo.png"}),
+    )
+    .expect("ok");
+    assert!(canonical.get("aspect_ratio").is_none());
+    assert!(canonical.get("aspect_ratio_from").is_none());
+}
+
+#[test]
+fn the_source_of_a_ratio_is_not_a_parameter() {
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let s = session();
+    let mut args = create("a fox");
+    args["aspect_ratio_from"] = json!("source");
+    let message = error_of(preflight(&def, &s.ctx, args));
+    assert!(
+        message.starts_with("Unknown parameter \"aspect_ratio_from\"."),
+        "{message}"
+    );
+}
+
+#[test]
 fn unknown_parameters_are_refused_with_their_fix() {
     let (def, _) = definition(&picker(), Reply::Text(String::new()));
     let s = session();
@@ -437,7 +499,7 @@ fn the_schema_names_the_values_and_leaves_unknown_keys_to_preflight() {
     );
     assert_eq!(
         def.parameters["properties"]["aspect_ratio"]["description"],
-        json!("Shape of the image. Leave out unless the user cares: 9:16 phone, 16:9 wide screen, 1:1 icon.")
+        json!("Shape of the image. Leave out unless the user cares: 9:16 phone, 16:9 wide screen, 1:1 icon. An edit without it keeps the source's shape where it can.")
     );
     assert!(
         !def.parameters.to_string().contains("additionalProperties"),

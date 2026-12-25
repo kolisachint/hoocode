@@ -117,6 +117,23 @@ impl AspectRatio {
         }
     }
 
+    /// Width divided by height.
+    pub fn value(self) -> f64 {
+        let (width, height) = self.dims();
+        width / height
+    }
+
+    /// The shape closest to a picture of `width` x `height`. Compared on a log scale, so a tall
+    /// picture gets the mirror of what its wide twin gets.
+    pub fn closest(width: u32, height: u32) -> Self {
+        let wanted = (f64::from(width.max(1)) / f64::from(height.max(1))).ln();
+        let distance = |ratio: &AspectRatio| (ratio.value().ln() - wanted).abs();
+        AspectRatio::ALL
+            .into_iter()
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+            .unwrap_or(AspectRatio::Square)
+    }
+
     /// `16:9`, `16x9`, `16/9` and `16 : 9` are 16:9. Nothing looser.
     pub fn parse(raw: &str) -> Option<Self> {
         let parts: Vec<&str> = raw.trim().split([':', 'x', '/']).collect();
@@ -157,7 +174,7 @@ pub fn parameters_schema() -> Value {
             "aspect_ratio": {
                 "type": "string",
                 "enum": ["1:1", "3:2", "2:3", "16:9", "9:16"],
-                "description": "Shape of the image. Leave out unless the user cares: 9:16 phone, 16:9 wide screen, 1:1 icon."
+                "description": "Shape of the image. Leave out unless the user cares: 9:16 phone, 16:9 wide screen, 1:1 icon. An edit without it keeps the source's shape where it can."
             }
         }
     })
@@ -262,6 +279,23 @@ mod tests {
         assert_eq!(AspectRatio::parse("16:9:1"), None);
         assert_eq!(AspectRatio::parse("vertical"), None);
         assert_eq!(AspectRatio::parse(""), None);
+    }
+
+    #[test]
+    fn the_closest_ratio_treats_tall_and_wide_alike() {
+        for (width, height, wide, tall) in [
+            (1312, 736, AspectRatio::Wide169, AspectRatio::Tall916),
+            (1200, 800, AspectRatio::Wide32, AspectRatio::Tall23),
+            (4000, 3000, AspectRatio::Wide32, AspectRatio::Tall23),
+            (1024, 1024, AspectRatio::Square, AspectRatio::Square),
+            (1100, 1000, AspectRatio::Square, AspectRatio::Square),
+            (3000, 1000, AspectRatio::Wide169, AspectRatio::Tall916),
+            (50_000, 1, AspectRatio::Wide169, AspectRatio::Tall916),
+        ] {
+            assert_eq!(AspectRatio::closest(width, height), wide);
+            assert_eq!(AspectRatio::closest(height, width), tall);
+        }
+        assert_eq!(AspectRatio::closest(0, 0), AspectRatio::Square);
     }
 
     #[test]

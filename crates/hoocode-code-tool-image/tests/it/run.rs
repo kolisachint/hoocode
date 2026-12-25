@@ -629,3 +629,47 @@ fn an_image_only_model_gets_the_ratio_as_a_field_and_a_small_source() {
     assert!(decoded.starts_with(b"\x89PNG"), "still a PNG");
     assert_eq!((side(16), side(20)), (511, 256));
 }
+
+/// Agnes made a square of a wide source when the edit named no ratio: the source's ratio is
+/// sent now, and a result that still lost the shape says so.
+#[test]
+fn an_edit_without_a_ratio_sends_the_source_shape_and_warns_when_it_is_lost() {
+    let edit = json!({"action": "edit", "prompt": "make it dusk", "source_image": "img-1"});
+    for (reply, warns) in [((164, 92), false), ((64, 64), true)] {
+        let s = session();
+        write_png(&images_dir(&s), "img-1.png", 164, 92);
+        let (def, calls) = definition(&agnes(), Reply::Image(png_bytes(reply.0, reply.1)));
+        let bg = start(&def, &s.ctx, "call-1", edit.clone()).expect("preflight");
+        let text = text_of(&run(&def, &s.ctx, "call-1", &bg.canonical, None).expect("ok"));
+        assert_eq!(
+            shaped(&calls.last(), json!({"prompt": "make it dusk"})),
+            json!({"prompt": "make it dusk", "aspect_ratio": "16:9"})
+        );
+        assert_eq!(
+            text.ends_with(" The source is 164\u{d7}92, so the result has another shape: the model chose it. Tell the user."),
+            warns,
+            "{text}"
+        );
+        assert!(!text.contains("Asked for"), "{text}");
+    }
+}
+
+/// A 3:1 source is reshaped to the closest ratio, and the result says why.
+#[test]
+fn a_source_far_from_every_ratio_is_not_reshaped_in_silence() {
+    let s = session();
+    write_png(&images_dir(&s), "img-1.png", 300, 100);
+    let (def, _) = definition(&agnes(), Reply::Image(png_bytes(160, 90)));
+    let bg = start(
+        &def,
+        &s.ctx,
+        "call-1",
+        json!({"action": "edit", "prompt": "x", "source_image": "img-1"}),
+    )
+    .expect("preflight");
+    let text = text_of(&run(&def, &s.ctx, "call-1", &bg.canonical, None).expect("ok"));
+    assert!(
+        text.ends_with(" The source is 300\u{d7}100, so the result has another shape: 16:9 is the closest one the tool has. Tell the user."),
+        "{text}"
+    );
+}

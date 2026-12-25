@@ -11,6 +11,10 @@ folder and the model gets its path, never the pixels.
   The schema lists both as an enum. Accepted spellings (`Create`, `16x9`) are rewritten to the
   canonical value before validation; a value that cannot be accepted is refused by preflight with
   a friendly message, never by the validator.
+- An edit with no `aspect_ratio` gets the ratio closest to its source, on a model that takes the
+  ratio as a field (`sizes`). The canonical arguments then hold `aspect_ratio_from: "source"`,
+  which the approval shows. A model that reads the shape in words is not told one. A result that
+  lost the source's shape says so.
 - Preflight reports every problem in one message. Unknown keys are refused with a fix.
 - A saved image never overwrites a file. If the reserved name is taken by the time the image is
   back, it is saved under the next free id, and the result names that id and path.

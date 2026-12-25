@@ -37,7 +37,7 @@ use crate::preflight::Canonical;
 use crate::request::{
     build_context, new_session_id, request_options, unique_token, BodyShape, RUN_TIMEOUT,
 };
-use crate::schema::{Action, AspectRatio};
+use crate::schema::Action;
 use crate::ImageToolOptions;
 
 /// The task-store key prefix of the image rows (`image:<session hash>:img-<n>`).
@@ -432,15 +432,15 @@ async fn generate(
         None => None,
     };
     let ratio = canonical.ratio;
-    // A REST endpoint that follows sizes gets the ratio as a field, not in words.
+    // A REST endpoint that follows sizes gets the ratio as a field, not in words. A ratio the
+    // call did not ask for is never put in words.
     let image_only = model.is_image_only();
     let context = build_context(
         &canonical.prompt,
-        ratio.filter(|_| !(image_only && entry.sizes)),
-        source
-            .as_ref()
-            .map(|(mime, data)| (mime.as_str(), data.as_str())),
+        ratio.filter(|_| !(canonical.ratio_from_source || image_only && entry.sizes)),
+        source.as_ref().map(|s| (s.mime.as_str(), s.data.as_str())),
     );
+    let source_size = source.map(|s| (s.width, s.height));
 
     // The provider sees the child signal: the panel's Abort, the run's signal and the timeout
     // all fire it.
@@ -472,7 +472,7 @@ async fn generate(
         task.abort();
     }
     let message = answer?;
-    save_answer(&message, &model, canonical, claim).await
+    save_answer(&message, &model, canonical, source_size, claim).await
 }
 
 /// Waits for the answer of one stream. It ends on the run timeout (which aborts `child`, so
@@ -500,11 +500,17 @@ async fn await_answer(
     }
 }
 
+/// A source image as the model is sent it, with the size of the original as it is shown.
+struct Source {
+    mime: String,
+    /// Base64.
+    data: String,
+    width: u32,
+    height: u32,
+}
+
 /// Reads the source on the tools pool, so the file and the resize do not block an io worker.
-async fn load_source_off_thread(
-    path: PathBuf,
-    max_side: Option<u32>,
-) -> Result<(String, String), Failure> {
+async fn load_source_off_thread(path: PathBuf, max_side: Option<u32>) -> Result<Source, Failure> {
     hoocode_runtime::run_blocking(move || load_source(&path, max_side))
         .await
         .unwrap_or_else(|_| Err(stopped(false)))
@@ -512,7 +518,7 @@ async fn load_source_off_thread(
 
 /// Reads the source for the model: the bytes as base64, resized to the defaults (or to
 /// the model's longest side) when needed.
-fn load_source(path: &Path, max_side: Option<u32>) -> Result<(String, String), Failure> {
+fn load_source(path: &Path, max_side: Option<u32>) -> Result<Source, Failure> {
     let bytes = std::fs::read(path).map_err(|e| {
         Failure::plain(
             Reason::Error,
@@ -537,7 +543,12 @@ fn load_source(path: &Path, max_side: Option<u32>) -> Result<(String, String), F
             "the source image could not be prepared for the model.",
         )
     })?;
-    Ok((resized.mime_type, resized.data))
+    Ok(Source {
+        mime: resized.mime_type,
+        data: resized.data,
+        width: resized.original_width,
+        height: resized.original_height,
+    })
 }
 
 /// Takes the first image of the answer, saves it on the tools pool, and makes the result.
@@ -545,6 +556,7 @@ async fn save_answer(
     message: &AssistantMessage,
     model: &Model,
     canonical: &Canonical,
+    source_size: Option<(u32, u32)>,
     claim: &Claim,
 ) -> Result<AgentToolResult, Failure> {
     match message.stop_reason {
@@ -581,7 +593,7 @@ async fn save_answer(
         ));
     };
     let (canonical, claim) = (canonical.clone(), claim.clone());
-    hoocode_runtime::run_blocking(move || write_answer(&data, &canonical, &claim))
+    hoocode_runtime::run_blocking(move || write_answer(&data, &canonical, source_size, &claim))
         .await
         .unwrap_or_else(|_| Err(stopped(true)))
 }
@@ -590,6 +602,7 @@ async fn save_answer(
 fn write_answer(
     data: &str,
     canonical: &Canonical,
+    source_size: Option<(u32, u32)>,
     claim: &Claim,
 ) -> Result<AgentToolResult, Failure> {
     let bytes = base64::engine::general_purpose::STANDARD
@@ -642,13 +655,8 @@ fn write_answer(
             format_id(claim.id)
         ));
     }
-    if let Some(ratio) = canonical.ratio {
-        if shape_is_off(width, height, ratio) {
-            text.push_str(&format!(
-                " Asked for {}; the model chose another shape.",
-                ratio.label()
-            ));
-        }
+    if let Some(note) = shape_note((width, height), canonical, source_size) {
+        text.push_str(&note);
     }
     let details = json!({
         "imageId": label,
@@ -665,17 +673,47 @@ fn write_answer(
     })
 }
 
-/// Whether the picture's shape is more than [`SHAPE_TOLERANCE`] away from the asked ratio.
-fn shape_is_off(width: u32, height: u32, ratio: AspectRatio) -> bool {
-    let (asked_w, asked_h) = ratio.dims();
-    let asked = asked_w / asked_h;
+/// What the result says when the picture has another shape than it should: the ratio the call
+/// asked for, else (for an edit) the shape of the source.
+fn shape_note(
+    size: (u32, u32),
+    canonical: &Canonical,
+    source_size: Option<(u32, u32)>,
+) -> Option<String> {
+    if let Some(asked) = canonical.ratio.filter(|_| !canonical.ratio_from_source) {
+        return shape_is_off(size, asked.value()).then(|| {
+            format!(
+                " Asked for {}; the model chose another shape.",
+                asked.label()
+            )
+        });
+    }
+    let (width, height) = source_size?;
+    if !shape_is_off(size, f64::from(width) / f64::from(height)) {
+        return None;
+    }
+    let why = match canonical.ratio {
+        Some(closest) if !shape_is_off(size, closest.value()) => {
+            format!("{} is the closest one the tool has", closest.label())
+        }
+        _ => "the model chose it".to_owned(),
+    };
+    Some(format!(
+        " The source is {width}\u{d7}{height}, so the result has another shape: {why}. Tell the user."
+    ))
+}
+
+/// Whether the picture's shape is more than [`SHAPE_TOLERANCE`] away from `wanted` (width over
+/// height).
+fn shape_is_off((width, height): (u32, u32), wanted: f64) -> bool {
     let actual = f64::from(width) / f64::from(height);
-    ((actual - asked) / asked).abs() > SHAPE_TOLERANCE
+    ((actual - wanted) / wanted).abs() > SHAPE_TOLERANCE
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::schema::AspectRatio;
 
     #[test]
     fn short_titles_keep_the_first_line_and_cut_at_sixty() {
@@ -689,9 +727,44 @@ mod tests {
 
     #[test]
     fn a_tall_picture_is_not_off_for_nine_by_sixteen() {
-        assert!(!shape_is_off(1024, 1820, AspectRatio::Tall916));
-        assert!(shape_is_off(1024, 1024, AspectRatio::Tall916));
-        assert!(!shape_is_off(1024, 1024, AspectRatio::Square));
+        assert!(!shape_is_off((1024, 1820), AspectRatio::Tall916.value()));
+        assert!(shape_is_off((1024, 1024), AspectRatio::Tall916.value()));
+        assert!(!shape_is_off((1024, 1024), AspectRatio::Square.value()));
+    }
+
+    #[test]
+    fn an_edit_that_lost_the_source_shape_says_so_and_never_claims_a_request() {
+        let edit = |ratio: Option<AspectRatio>, ratio_from_source: bool| Canonical {
+            action: Action::Edit,
+            prompt: "x".into(),
+            source: Some("/p/a.png".into()),
+            ratio,
+            ratio_from_source,
+            model: "p/m".into(),
+        };
+        let wide = Some((1312, 736));
+        let inferred = edit(Some(AspectRatio::Wide169), true);
+        assert_eq!(shape_note((1312, 736), &inferred, wide), None);
+        assert_eq!(
+            shape_note((1024, 1024), &inferred, wide).as_deref(),
+            Some(" The source is 1312\u{d7}736, so the result has another shape: the model chose it. Tell the user.")
+        );
+        // A 3:1 source has no close ratio: the reshape is said, with its reason.
+        assert_eq!(
+            shape_note((1312, 736), &inferred, Some((3000, 1000))).as_deref(),
+            Some(" The source is 3000\u{d7}1000, so the result has another shape: 16:9 is the closest one the tool has. Tell the user.")
+        );
+        // No ratio was sent at all: the source is still compared.
+        assert!(shape_note((1024, 1024), &edit(None, false), wide).is_some());
+        // An asked ratio is compared with the request only.
+        let asked = edit(Some(AspectRatio::Square), false);
+        assert_eq!(shape_note((1024, 1024), &asked, wide), None);
+        assert_eq!(
+            shape_note((1312, 736), &asked, wide).as_deref(),
+            Some(" Asked for 1:1; the model chose another shape.")
+        );
+        // A create has no source.
+        assert_eq!(shape_note((1312, 736), &edit(None, false), None), None);
     }
 
     #[test]

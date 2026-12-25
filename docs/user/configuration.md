@@ -292,7 +292,8 @@ background. It is **off** until you turn it on.
    the snow" or "edit img-1 so the sky is dusk". The model calls `Image` with
    `action` (`create` or `edit`), `prompt`, and for an edit `source_image` (a file
    path, or an id like `img-1`). `aspect_ratio` (`1:1`, `3:2`, `2:3`, `16:9`,
-   `9:16`) is optional.
+   `9:16`) is optional. An edit without one keeps the shape of the source, or the closest of
+   the five; the result says so when the shape changed.
 
 What to know before you use it:
 

@@ -8,8 +8,8 @@ use base64::Engine as _;
 use hoocode_agent_types::{AgentToolCall, AgentToolResult};
 use hoocode_ai_stream::create_assistant_message_event_stream;
 use hoocode_ai_types::{
-    AbortSignal, AssistantMessage, Content, Context, ImageContent, Model, SimpleStreamOptions,
-    StopReason,
+    AbortSignal, AssistantMessage, Content, Context, ImageContent, Model, OnPayload,
+    SimpleStreamOptions, StopReason,
 };
 use hoocode_ai_util::SchemaOrigin;
 use hoocode_code_media::clipboard_image::rgba_to_png;
@@ -48,6 +48,24 @@ impl Picker {
     pub fn set(&self, picked: Result<Model, String>) {
         *self.0.lock().unwrap() = picked;
     }
+}
+
+/// The Agnes model: image-only, takes the ratio and the size as fields.
+pub fn agnes() -> Picker {
+    let mut picked = model("agnes", "agnes-image-2.5-flash");
+    picked.api = "agnes-images".into();
+    let picker = Picker::new("agnes", "agnes-image-2.5-flash");
+    picker.set(Ok(picked));
+    picker
+}
+
+/// The request body after the tool's hook, from `body`.
+pub fn shaped(call: &Call, body: Value) -> Value {
+    hoocode_runtime::block_on_entry(OnPayload::apply(
+        call.options.on_payload.as_ref(),
+        body,
+        &call.model,
+    ))
 }
 
 /// What the fake provider answers with.

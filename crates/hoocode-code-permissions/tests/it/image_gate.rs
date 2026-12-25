@@ -328,6 +328,22 @@ fn edit_detail_names_the_source_and_its_provider() {
 }
 
 #[test]
+fn a_shape_taken_from_the_source_says_so() {
+    let input = json!({
+        "action": "edit",
+        "prompt": "add a hat",
+        "source_image": "/p/a.png",
+        "model": "agnes/m",
+        "aspect_ratio": "16:9",
+        "aspect_ratio_from": "source",
+    });
+    assert_eq!(
+        describe_tool("Image", &input),
+        "Image edit\nPrompt  add a hat\nSource  /p/a.png  (uploaded to agnes)\nModel   agnes/m\nShape   16:9  (closest to the source)"
+    );
+}
+
+#[test]
 fn detail_omits_absent_fields_and_the_provider_without_a_slash() {
     let minimal = json!({"action": "create", "prompt": "a fox"});
     assert_eq!(

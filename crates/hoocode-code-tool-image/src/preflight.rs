@@ -4,7 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
-use hoocode_ai_models::image_model;
+use hoocode_ai_models::{image_model, ImageModel};
+use hoocode_code_media::image_file_dimensions;
 use hoocode_code_tool_api::{resolve_read_path, ToolContext};
 use serde_json::{json, Map, Value};
 
@@ -33,7 +34,8 @@ fn unknown_fix(key: &str) -> String {
 
 /// The text of a call's arguments as the model sent them, checked. `Ok` is the canonical
 /// arguments: `action`, `prompt`, `source_image` (absolute, edit only), `aspect_ratio` (when
-/// given) and `model` (`provider/id`).
+/// given, or taken from the source: then `aspect_ratio_from` is `source`) and `model`
+/// (`provider/id`).
 pub fn preflight(
     args: Value,
     ctx: Option<&ToolContext>,
@@ -124,7 +126,7 @@ pub fn preflight(
         _ => {}
     }
 
-    let model_key = match (options.resolve_model)() {
+    let picked: Option<(String, &'static ImageModel)> = match (options.resolve_model)() {
         Err(message) => {
             problems.push(message);
             None
@@ -144,7 +146,7 @@ pub fn preflight(
                         "{key} is not verified for editing. Ask the user to tag another image model in /scoped-models."
                     ));
                 }
-                Some(key)
+                Some((key, entry))
             }
         },
     };
@@ -165,13 +167,26 @@ pub fn preflight(
         json!(parsed_action.map(Action::as_str).unwrap_or("")),
     );
     canonical.insert("prompt".into(), json!(prompt));
+    // An edit with no ratio keeps the source's shape: the endpoint takes the ratio as a field and
+    // falls back to a square without one. A model that only reads words (`sizes: false`) is not
+    // told: it sees the source, and "3:2" in words would reshape a 4:3 picture it might keep.
+    let source_ratio = match (&source, &picked) {
+        (Some(path), Some((_, entry))) if ratio.is_none() && entry.sizes => {
+            image_file_dimensions(path).map(|(w, h)| AspectRatio::closest(w, h))
+        }
+        _ => None,
+    };
     if let Some(path) = source {
         canonical.insert("source_image".into(), json!(path.to_string_lossy()));
     }
-    if let Some(ratio) = ratio {
+    if let Some(ratio) = ratio.or(source_ratio) {
         canonical.insert("aspect_ratio".into(), json!(ratio.label()));
     }
-    canonical.insert("model".into(), json!(model_key.unwrap_or_default()));
+    if source_ratio.is_some() {
+        canonical.insert("aspect_ratio_from".into(), json!("source"));
+    }
+    let model_key = picked.map(|(key, _)| key).unwrap_or_default();
+    canonical.insert("model".into(), json!(model_key));
     Ok(Value::Object(canonical))
 }
 
@@ -219,6 +234,8 @@ pub struct Canonical {
     pub prompt: String,
     pub source: Option<PathBuf>,
     pub ratio: Option<AspectRatio>,
+    /// `ratio` is the shape closest to the source, not one the call asked for.
+    pub ratio_from_source: bool,
     /// `provider/id` of the verified model.
     pub model: String,
 }
@@ -243,11 +260,13 @@ impl Canonical {
             .get("aspect_ratio")
             .and_then(Value::as_str)
             .and_then(AspectRatio::parse);
+        let ratio_from_source = text_of(object, "aspect_ratio_from") == "source";
         Ok(Self {
             action,
             prompt: text_of(object, "prompt"),
             source,
             ratio,
+            ratio_from_source,
             model,
         })
     }
@@ -269,6 +288,7 @@ mod tests {
         assert_eq!(canonical.action, Action::Create);
         assert_eq!(canonical.prompt, "a fox");
         assert_eq!(canonical.ratio, Some(AspectRatio::Tall916));
+        assert!(!canonical.ratio_from_source);
         assert_eq!(canonical.source, None);
         assert_eq!(canonical.model, "opencode-go/gpt-6-luna");
     }
