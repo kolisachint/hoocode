@@ -181,12 +181,97 @@ fn a_bad_ratio_names_the_five_and_the_three_spellings_are_accepted() {
 }
 
 #[test]
+fn an_edit_without_a_ratio_takes_the_closest_to_its_source() {
+    let (def, _) = definition(&agnes(), Reply::Text(String::new()));
+    let s = session();
+    for (width, height, ratio) in [
+        (164, 92, "16:9"),
+        (92, 164, "9:16"),
+        (64, 64, "1:1"),
+        (300, 100, "16:9"),
+        (100, 300, "9:16"),
+    ] {
+        write_png(s.root.path(), "photo.png", width, height);
+        let edit = json!({"action": "edit", "prompt": "x", "source_image": "photo.png"});
+        let canonical = preflight(&def, &s.ctx, edit.clone()).expect("ok");
+        assert_eq!(canonical["aspect_ratio"], json!(ratio), "{width}x{height}");
+        assert_eq!(canonical["aspect_ratio_from"], json!("source"));
+
+        let mut explicit = edit;
+        explicit["aspect_ratio"] = json!("3:2");
+        let canonical = preflight(&def, &s.ctx, explicit).expect("ok");
+        assert_eq!(
+            canonical["aspect_ratio"],
+            json!("3:2"),
+            "the asked one wins"
+        );
+        assert!(canonical.get("aspect_ratio_from").is_none());
+    }
+    let canonical = preflight(&def, &s.ctx, create("a fox")).expect("ok");
+    assert!(canonical.get("aspect_ratio").is_none(), "create is as sent");
+}
+
+#[test]
+fn a_model_that_gets_the_shape_in_words_is_not_told_the_source_shape() {
+    let (def, _) = definition(
+        &Picker::new("opencode-go", "grok-4.7"),
+        Reply::Text(String::new()),
+    );
+    let s = session();
+    write_png(s.root.path(), "photo.png", 164, 92);
+    let canonical = preflight(
+        &def,
+        &s.ctx,
+        json!({"action": "edit", "prompt": "x", "source_image": "photo.png"}),
+    )
+    .expect("ok");
+    assert!(canonical.get("aspect_ratio").is_none());
+    assert!(canonical.get("aspect_ratio_from").is_none());
+}
+
+#[test]
+fn a_size_is_taken_only_from_a_model_that_makes_it() {
+    let s = session();
+    let sized = |size: &str| json!({"action": "create", "prompt": "a fox", "size": size});
+
+    let (def, _) = definition(&agnes(), Reply::Text(String::new()));
+    let canonical = preflight(&def, &s.ctx, sized("2k")).expect("Agnes makes 2K");
+    assert_eq!(canonical["size"], json!("2K"));
+    let canonical = preflight(&def, &s.ctx, create("a fox")).expect("ok");
+    assert!(canonical.get("size").is_none(), "no size is the default");
+
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let message = error_of(preflight(&def, &s.ctx, sized("4K")));
+    assert_eq!(
+        message,
+        "opencode-go/gpt-6-luna does not make 4K images. It takes size 1K. Leave size out, or ask the user to tag another image model in /scoped-models."
+    );
+    assert!(preflight(&def, &s.ctx, sized("1K")).is_ok());
+}
+
+#[test]
+fn the_source_of_a_ratio_is_not_a_parameter() {
+    let (def, _) = definition(&picker(), Reply::Text(String::new()));
+    let s = session();
+    let mut args = create("a fox");
+    args["aspect_ratio_from"] = json!("source");
+    let message = error_of(preflight(&def, &s.ctx, args));
+    assert!(
+        message.starts_with("Unknown parameter \"aspect_ratio_from\"."),
+        "{message}"
+    );
+}
+
+#[test]
 fn unknown_parameters_are_refused_with_their_fix() {
     let (def, _) = definition(&picker(), Reply::Text(String::new()));
     let s = session();
     let cases = [
-        ("size", "Use aspect_ratio."),
-        ("width", "Use aspect_ratio."),
+        ("resolution", "Use size: 1K, 2K or 4K."),
+        (
+            "width",
+            "Use aspect_ratio for the shape and size for the resolution.",
+        ),
         ("path", "Use source_image."),
         ("images", "Use source_image."),
         (
@@ -216,7 +301,7 @@ fn unknown_parameters_are_refused_with_their_fix() {
     ));
     assert_eq!(
         message,
-        "Unknown parameter \"colour\". Valid parameters: action, prompt, source_image, aspect_ratio."
+        "Unknown parameter \"colour\". Valid parameters: action, prompt, source_image, aspect_ratio, size."
     );
 }
 
@@ -325,7 +410,7 @@ fn an_unreadable_source_says_it_cannot_be_read() {
 }
 
 #[test]
-fn a_source_over_20_mb_is_refused_before_it_is_read() {
+fn a_source_over_64_mb_is_refused_before_it_is_read() {
     let (def, _) = definition(
         &Picker::new("opencode-go", "grok-4.7"),
         Reply::Text(String::new()),
@@ -333,7 +418,7 @@ fn a_source_over_20_mb_is_refused_before_it_is_read() {
     let s = session();
     let big = s.root.path().join("big.png");
     let file = std::fs::File::create(&big).unwrap();
-    file.set_len(21 * 1024 * 1024).unwrap();
+    file.set_len(65 * 1024 * 1024).unwrap();
     let message = error_of(preflight(
         &def,
         &s.ctx,
@@ -341,7 +426,7 @@ fn a_source_over_20_mb_is_refused_before_it_is_read() {
     ));
     assert_eq!(
         message,
-        "source_image \"big.png\" is 21.0 MB. The limit is 20 MB."
+        "source_image \"big.png\" is 65.0 MB. The limit is 64 MB."
     );
 }
 
@@ -396,9 +481,12 @@ fn every_problem_comes_back_together_each_with_its_fix() {
     ));
     let lines: Vec<&str> = message.lines().collect();
     assert_eq!(lines.len(), 3, "{message}");
-    assert_eq!(lines[0], "Unknown parameter \"size\". Use aspect_ratio.");
-    assert_eq!(lines[1], "action must be \"create\" or \"edit\".");
-    assert_eq!(lines[2], "prompt is empty. Describe the image.");
+    assert_eq!(lines[0], "action must be \"create\" or \"edit\".");
+    assert_eq!(lines[1], "prompt is empty. Describe the image.");
+    assert_eq!(
+        lines[2],
+        "size \"big\" is not valid. Use 1K, 2K or 4K. The shape is aspect_ratio."
+    );
 }
 
 #[test]
@@ -432,12 +520,16 @@ fn the_schema_names_the_values_and_leaves_unknown_keys_to_preflight() {
         json!(["1:1", "3:2", "2:3", "16:9", "9:16"])
     );
     assert_eq!(
+        def.parameters["properties"]["size"]["enum"],
+        json!(["1K", "2K", "4K"])
+    );
+    assert_eq!(
         def.parameters["properties"]["action"]["description"],
         json!("\"create\" = make a new image. \"edit\" = change source_image.")
     );
     assert_eq!(
         def.parameters["properties"]["aspect_ratio"]["description"],
-        json!("Shape of the image. Leave out unless the user cares: 9:16 phone, 16:9 wide screen, 1:1 icon.")
+        json!("Shape of the image. Leave out unless the user cares: 9:16 phone, 16:9 wide screen, 1:1 icon. An edit without it keeps the source's shape where it can.")
     );
     assert!(
         !def.parameters.to_string().contains("additionalProperties"),

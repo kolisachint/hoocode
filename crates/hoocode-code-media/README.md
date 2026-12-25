@@ -9,7 +9,8 @@ Part of the [hoocode](https://github.com/kolisachint/hoocode) Rust workspace.
   jpeg/png/gif/webp).
 - `resize_image`: fit within 2000x2000 and 4.5MB of base64, PNG vs JPEG,
   lower JPEG quality, then shrink by 0.75 steps; `format_dimension_note` describes the result.
-- EXIF orientation is applied before measuring (via `image`).
+- EXIF orientation is applied before measuring (via `image`). `image_file_dimensions` reads
+  the same oriented size from a file's header, without decoding it.
 - Clipboard support: `clipboard`, `clipboard_image`, `rich_clipboard` and
   `markdown_to_html`.
 

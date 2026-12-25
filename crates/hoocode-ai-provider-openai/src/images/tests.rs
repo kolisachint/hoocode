@@ -52,11 +52,19 @@ fn context(source: Option<&str>) -> Context {
 
 /// Options that ask for 16:9, as the `Image` tool's hook does.
 fn options(key: &str) -> SimpleStreamOptions {
+    sized_options(key, None)
+}
+
+/// [`options`] that also ask for `size`.
+fn sized_options(key: &str, size: Option<&'static str>) -> SimpleStreamOptions {
     SimpleStreamOptions {
         api_key: Some(key.into()),
-        on_payload: Some(OnPayload::sync(|payload: &Value, _: &Model| {
+        on_payload: Some(OnPayload::sync(move |payload: &Value, _: &Model| {
             let mut payload = payload.clone();
             payload["aspect_ratio"] = json!("16:9");
+            if let Some(size) = size {
+                payload["size"] = json!(size);
+            }
             Some(payload)
         })),
         ..Default::default()
@@ -221,6 +229,59 @@ fn agnes_asks_for_base64_and_reads_it() {
             },
         })
     );
+}
+
+#[test]
+fn agnes_sends_the_asked_size_with_and_without_a_source() {
+    let reply = r#"{"data":[{"b64_json":"iVBORw0"}]}"#;
+    for (asked, sent) in [
+        (None, "1K"),
+        (Some("1K"), "1K"),
+        (Some("2K"), "2K"),
+        (Some("4K"), "4K"),
+    ] {
+        let server = serve_script(vec![(OK, JSON, reply), (OK, JSON, reply)]);
+        let model = model("agnes-images", "agnes", server.base_url.clone());
+        for source in [None, Some("aGVsbG8=")] {
+            super::stream(model.clone(), context(source), sized_options("k", asked))
+                .expect("the request starts")
+                .result_blocking();
+        }
+        let requests = server.requests();
+        assert_eq!(
+            requests[0].json(),
+            json!({
+                "model": "m1", "prompt": "a fox", "size": sent, "ratio": "16:9",
+                "return_base64": true, "extra_body": {"response_format": "b64_json"},
+            })
+        );
+        assert_eq!(
+            requests[1].json(),
+            json!({
+                "model": "m1", "prompt": "a fox", "size": sent, "ratio": "16:9",
+                "extra_body": {
+                    "response_format": "b64_json",
+                    "image": ["data:image/png;base64,aGVsbG8="],
+                },
+            })
+        );
+    }
+}
+
+#[test]
+fn cloudflare_never_sends_a_size_field() {
+    let server = serve_script(vec![(OK, JSON, r#"{"result":{"image":"/9j/AA"}}"#)]);
+    let model = model(
+        "cloudflare-workers-ai-images",
+        "cloudflare-workers-ai",
+        server.base_url.clone(),
+    );
+    super::stream(model, context(None), sized_options("token", Some("1K")))
+        .expect("the request starts")
+        .result_blocking();
+    let request = &server.requests()[0];
+    assert!(!request.body.contains("name=\"size\""), "{}", request.body);
+    assert!(has_field(request, "width", "1824"), "{}", request.body);
 }
 
 #[test]

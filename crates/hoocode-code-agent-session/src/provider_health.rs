@@ -23,6 +23,21 @@ pub struct ProviderExhaustion {
     pub message: String,
 }
 
+impl ProviderExhaustion {
+    /// How long until this record expires.
+    pub fn remaining(&self) -> Duration {
+        PROVIDER_EXHAUSTION_TTL
+            .saturating_sub(Duration::from_millis(now_ms().saturating_sub(self.at)))
+    }
+}
+
+/// The key an image limit is recorded under; `what` is a model and a size. It is apart from the
+/// provider's own key, so an image limit never stops chat or subagents, and a chat reply never
+/// clears it.
+pub fn image_health_key(what: &str) -> String {
+    format!("image:{what}")
+}
+
 static RECORDS: LazyLock<Mutex<HashMap<String, ProviderExhaustion>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 

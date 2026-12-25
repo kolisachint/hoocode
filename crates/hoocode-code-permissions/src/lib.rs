@@ -1126,7 +1126,14 @@ fn describe_image(input: &Value) -> String {
         lines.push(format!("Model   {model}"));
     }
     if let Some(shape) = field("aspect_ratio") {
-        lines.push(format!("Shape   {shape}"));
+        // The preflight picked it from the source; the call did not ask for it.
+        lines.push(match field("aspect_ratio_from").as_deref() {
+            Some("source") => format!("Shape   {shape}  (closest to the source)"),
+            _ => format!("Shape   {shape}"),
+        });
+    }
+    if let Some(size) = field("size") {
+        lines.push(format!("Size    {size}"));
     }
     lines.join("\n")
 }

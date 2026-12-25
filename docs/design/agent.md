@@ -55,14 +55,17 @@ task panel's Agents tab (`TaskSource::Image`, `RowAction::Abort`).
 
 Flow of one call:
 
-1. Schema validation. `prepare_arguments` runs first, so a wrong `action` or `aspect_ratio` gets
-   the friendly text from preflight, not a validator message.
+1. Schema validation. `prepare_arguments` runs first, so a wrong `action`, `aspect_ratio` or
+   `size` gets the friendly text from preflight, not a validator message.
 2. Preflight (`ToolDefinition::preflight`, `PreflightFn` in `hoocode-agent-types`). It runs after
    validation and before the gate. It checks every parameter and collects all problems, each with
    its fix; `Err` refuses the call and nobody is asked. It resolves the model now and returns the
    canonical arguments: `action`, `prompt`, `model` (`provider/id`), `source_image` (absolute, edit
-   only) and `aspect_ratio` when given. The gate shows these, the placeholder sees them and execute
-   runs them, so what the user approves is what runs. `preflight` is a generic hook: any tool may
+   only) and `aspect_ratio` when given. An edit with no `aspect_ratio` gets the one closest to its
+   source (log scale, EXIF orientation applied) on a model with `sizes: true`, with
+   `aspect_ratio_from: "source"`, shown as `(closest to the source)`. `size`
+   (`1K`, `2K`, `4K`) is there when given; one the model does not make is refused. The gate shows
+   these, the placeholder sees them and execute runs them, so what the user approves is what runs. `preflight` is a generic hook: any tool may
    check and complete its call this way.
 3. Gate. One rule: Image always asks, even with `skip_permissions`, unless the mode's `auto_allow`
    names it. Always lasts for this session and this mode, in memory, and is never written to
@@ -76,8 +79,9 @@ Flow of one call:
    new approval.
 6. File and message. The file is `<session file without extension>/images/img-N.<ext>` (a per-process
    temp folder without a session file). Its real type sets the extension. The result text gives the id,
-   the path, the real size and the model. The loop pushes it as a background result, like a finished
-   `Agent` or shell job. The model gets the path, never the pixels; it uses `Read` to look.
+   the path, the real size and the model, and says so when the picture is more than 10% off the
+   asked ratio, or, for an edit that asked for none, off the source's shape. The loop pushes it as a background result, like a finished
+   `Agent` or shell job. The model gets the path, never the pixels; the message tells it to look once with `Read` before it reports.
 
 Why there is no `ImageOutput` tool: the file is the output, and `Read` already shows an image. A second
 tool would add a call and a place to show the pixels twice.
@@ -88,10 +92,21 @@ login, policy, rejected, no image, timeout, dropped, cancelled, provider error) 
 An image call can fail inside a response that completes: the Responses provider keeps its status and error
 in the message's `diagnostics`, and `no_image` (`errors.rs`) reads them. With no reason from the provider the
 text says so and tells the model not to guess; a refusal tells it not to reword the prompt to get around it.
+After a quota or rate-limit failure, preflight refuses the next call for that model and size for 45 s (the
+provider health time), with the provider's message and the seconds left, so nobody approves a call that
+will fail. Another size or model is not held back: Agnes refused 4K and made 2K seconds later. An image of that
+model and size that works clears it. The record is `provider_health` under `image:<provider>/<model>:<size>`; the
+tool reaches it through the `ImageHealth` trait, wired in `hoocode-code-cli` `runtime.rs`.
+The result's `details` hold `seconds` and the provider's `usage` when it reports one. Session totals count
+assistant messages only, so image usage is not in them, as subagent usage is not.
 
 Verified models: `crates/hoocode-ai-models/data/image-models.json`. A row, or a `true` flag, is added
 only after `scripts/live/check_image_models.py --spend` passes for it (see `docs/design/README.md`).
-`edit` says the model takes a source image. `sizes` says it takes the aspect ratio as a size. The
+The script sends 1K only; Agnes 2K and 4K creates were checked by hand on 2026-12-25 (4K took 31 s).
+`edit` says the model takes a source image. `sizes` says it takes the aspect ratio as a size.
+`resolutions` lists the values of `size` it makes (only `1K` when absent). An image may be up to
+64 MB, as a reply, a download or a source; a source is scaled to 2000 px and 4.5 MB of base64 (or
+the row's `maxSource`) before it is sent, so an edit of a 4K image starts from a smaller copy. The
 task panel row shows `image`, the prompt, the model's short name, the run clock while it runs, and
 then `done`, the failure reason, or `cancelled`. `x` twice stops a running one.
 
@@ -347,6 +362,9 @@ rpc (`--mode rpc`):
 
 | Date | Decision |
 |---|---|
+| 2026-12-25 | An image quota or rate-limit failure holds back `Image` calls for that model and size for 45 s (Agnes refused 4K and made 2K seconds later), before the user is asked. It is kept in the provider health record under its own key (`image:<provider>/<model>:<size>`), so it never stops chat subagents, and a chat reply never clears it. A record inside the tool was the other option: it would be lost on `/new` or be a second process-wide one |
+| 2026-12-25 | `Image` takes an optional `size` (`1K`, `2K`, `4K`; default 1K). What a model makes is `resolutions` in `image-models.json`, the one place; only Agnes has more than 1K. Another size is refused before the user is asked, never lowered in silence. The image caps went from 20 MB to 64 MB, since a 4K PNG can pass 20 MB; `Video` sources stay at 20 MB, as they are uploaded unscaled |
+| 2026-12-25 | An `Image` edit with no `aspect_ratio` takes the ratio closest to its source, picked in preflight so the approval shows it. Agnes made a 1024x1024 of a 1312x736 source. Only models with `sizes: true` get it: a hosted chat model sees the source, and a ratio in words would reshape a 4:3 picture it might keep. Every edit that loses the source's shape says so, whatever the model |
 | 2026-12-25 | Video is its own built-in tool, not a mode of `Image`: a job costs money, so it has a job id, a record on disk and `resume` |
 | 2026-12-25 | Every video create asks. No "always" is offered or kept, `skip_permissions` is ignored, and app-server `never` blocks it. A mode's `auto_allow` still allows it: the user sets that on purpose. `resume` does not ask |
 | 2026-12-25 | A create is sent once and never retried. A lost reply leaves the record at `creating`; the user is told it may have been charged and to check their Magic Hour library |
@@ -391,6 +409,7 @@ rpc (`--mode rpc`):
 | 2026-12-25 | An image-only model is marked by its `api` (`IMAGE_ONLY_APIS` in `hoocode-ai-types`). It is in the catalog and `/scoped-models`, and never a chat model. |
 | 2026-12-25 | The Cloudflare account id is not stored: `CLOUDFLARE_ACCOUNT_ID`, else the one account the token lists. A Global API key (`cfk_`) is refused. |
 | 2026-12-25 | The `Image` tool's text asks the chat model for one rich prompt: exact wording in quotes, counts stated, what should be there, and `Read` when the content matters. Decided with the user. |
+| 2026-12-25 | The chat model looks at each finished image once with `Read`, says what is wrong, and does not make another unless asked. Replaces "`Read` when the content matters": pictures were reported unseen. It costs the tokens of one image. Decided with the user. |
 | 2026-12-23 | `Image` is a row of the Tools list in `/settings`, with its schema cost, and its value is `enableImage`. `/scoped-models` (the `i` tag) is the one home for its model. The Image row shows the tagged model. Decided with the user. |
 
 ## Open

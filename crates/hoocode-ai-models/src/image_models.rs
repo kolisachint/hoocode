@@ -27,8 +27,15 @@ pub struct ImageModel {
     /// The longest side of a source image it takes; a larger one is scaled down first.
     #[serde(default)]
     pub max_source: Option<u32>,
+    /// The resolutions it takes (`1K`, `2K`, `4K`), smallest first. Only 1K when the row has none.
+    #[serde(default = "only_1k")]
+    pub resolutions: Vec<String>,
     /// The day of the last live check (`YYYY-MM-DD`).
     pub verified: String,
+}
+
+fn only_1k() -> Vec<String> {
+    vec!["1K".into()]
 }
 
 /// Every verified image model, in order of preference.

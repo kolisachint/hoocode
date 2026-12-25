@@ -292,7 +292,10 @@ background. It is **off** until you turn it on.
    the snow" or "edit img-1 so the sky is dusk". The model calls `Image` with
    `action` (`create` or `edit`), `prompt`, and for an edit `source_image` (a file
    path, or an id like `img-1`). `aspect_ratio` (`1:1`, `3:2`, `2:3`, `16:9`,
-   `9:16`) is optional.
+   `9:16`) is optional. An edit without one keeps the shape of the source, or the closest of
+   the five; the result says so when the shape changed.
+   `size` (`1K`, `2K`, `4K`) is optional too: ask for a wallpaper, a print or "in 4K". Without
+   it you get 1K. Only the Agnes model makes 2K and 4K; the others refuse them.
 
 What to know before you use it:
 
@@ -304,14 +307,18 @@ What to know before you use it:
   names it, and sandbox `read-only` blocks it.
 - **It uses the provider's quota.** A failed image may still count. A failure says why
   (quota, login, policy, and so on) and is not retried, and hoocode does not try
-  another model.
+  another model. After a quota or rate-limit failure, new images of that model and
+  size are refused for 45 seconds without asking you. Another size may still work, and chat
+  is not affected.
 - **Editing uploads your image** to the provider of the chosen model. Create sends
   only the prompt.
+- **A source image** can be up to 64 MB. It is scaled down before it is sent (2000 px on
+  the longest side), so an edit of a 4K image starts from a smaller copy.
 - **Where files go.** Each image is a new file, never a change to the source. It is
   saved in the `images` folder next to the session file, for example
   `sessions/<name>/images/img-1.png`. Without a session file (`--no-session`) it goes
-  to a folder in the temp directory. The model gets the path, and reads the file with
-  `Read` if it needs to see it.
+  to a folder in the temp directory. The model gets the path, and looks at the file once
+  with `Read` to check it. That sends the picture to the chat model and uses some tokens.
 - **`/new` and forks.** `/new` lets a running image finish, and it is saved in the old
   session's `images` folder. A fork has its own `images` folder, so its ids start again
   at `img-1`. To edit an older image from a fork, give its full path, not its id.

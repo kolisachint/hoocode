@@ -17,6 +17,7 @@ use hoocode_code_auth::AuthStorage;
 use hoocode_code_permissions::{ApprovalChannel, HeadlessClearanceRelay, HooPermissionGate};
 
 use crate::print::{json_line, text_result, PrintMode};
+use hoocode_code_agent_session::provider_health;
 use hoocode_code_agent_session::{
     create_agent_session, AgentSession, AgentSessionEvent, AgentSessionRuntime,
     AgentSessionRuntimeDiagnostic, AgentSessionServices, AutoNameMode, BaseTools, BaseToolsFactory,
@@ -34,7 +35,8 @@ use hoocode_code_tool_image::video::{
     create_video_tool_definition, FindVideoModel, ResolveVideoModel, Timing, VideoToolOptions,
 };
 use hoocode_code_tool_image::{
-    create_image_tool_definition, ImageStreamFn, ImageToolOptions, ResolveImageModel,
+    create_image_tool_definition, ImageHealth, ImageLimit, ImageStreamFn, ImageToolOptions,
+    ResolveImageModel,
 };
 use std::io::Write;
 use std::sync::{Arc, Mutex};
@@ -1343,6 +1345,28 @@ fn image_tool_wanted(args: &Args, interactive: bool, is_app_server: bool, light:
     interactive || is_app_server || args.mode == Some(Mode::Rpc)
 }
 
+/// The image limits of this process, in the provider health record under a key of their own.
+struct ProviderImageHealth;
+
+impl ImageHealth for ProviderImageHealth {
+    fn limit(&self, key: &str) -> Option<ImageLimit> {
+        let record =
+            provider_health::get_provider_exhaustion(&provider_health::image_health_key(key))?;
+        Some(ImageLimit {
+            retry_in: record.remaining(),
+            message: record.message,
+        })
+    }
+
+    fn limited(&self, key: &str, message: &str) {
+        provider_health::mark_provider_exhausted(&provider_health::image_health_key(key), message);
+    }
+
+    fn worked(&self, key: &str) {
+        provider_health::clear_provider_exhaustion(&provider_health::image_health_key(key));
+    }
+}
+
 /// The `Image` tool of this process. Its model is read from the settings on disk for the cwd on
 /// every call (`--models` replaces the scope only in memory, so it is not read here), among the
 /// models with auth. Its requests go through the session's auth, with `max_retries` as the
@@ -1377,6 +1401,7 @@ fn image_tool(
     create_image_tool_definition(ImageToolOptions {
         resolve_model,
         stream,
+        health: Arc::new(ProviderImageHealth),
         rows: Some(hoocode_code_task_store::task_store()),
     })
 }
@@ -3062,6 +3087,30 @@ mod tests {
             )
         );
         assert_eq!(child_system_prompt("Be terse.".into(), false), "Be terse.");
+    }
+
+    #[test]
+    fn an_image_limit_is_kept_apart_from_chat_health() {
+        // A provider name of its own: the record is process-wide.
+        let provider = "image-health-test";
+        let health = ProviderImageHealth;
+        assert_eq!(health.limit(provider), None);
+
+        health.limited(provider, "429 daily images used");
+        let limit = health.limit(provider).expect("in force");
+        assert_eq!(limit.message, "429 daily images used");
+        assert!(limit.retry_in <= provider_health::PROVIDER_EXHAUSTION_TTL);
+        // Subagents read this key: the image limit is not there.
+        assert_eq!(provider_health::get_provider_exhaustion(provider), None);
+
+        // A chat limit is not an image limit, and an image that worked does not clear it.
+        health.worked(provider);
+        assert_eq!(health.limit(provider), None);
+        provider_health::mark_provider_exhausted(provider, "chat quota");
+        assert_eq!(health.limit(provider), None);
+        health.worked(provider);
+        assert!(provider_health::get_provider_exhaustion(provider).is_some());
+        provider_health::clear_provider_exhaustion(provider);
     }
 
     #[test]

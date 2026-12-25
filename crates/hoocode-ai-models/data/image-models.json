@@ -6,5 +6,5 @@
  {"provider": "opencode-go", "id": "gpt-5.6-luna", "edit": false, "sizes": false, "forceTool": false, "format": "png", "verified": "2026-12-23"},
  {"provider": "opencode-go", "id": "grok-4.7", "edit": true, "sizes": false, "forceTool": false, "format": "jpeg", "verified": "2026-12-23"},
  {"provider": "cloudflare-workers-ai", "id": "@cf/black-forest-labs/flux-2-klein-4b", "edit": true, "sizes": true, "forceTool": false, "format": "jpeg", "maxSource": 511, "verified": "2026-12-25"},
- {"provider": "agnes", "id": "agnes-image-2.5-flash", "edit": true, "sizes": true, "forceTool": false, "format": "png", "verified": "2026-12-25"}
+ {"provider": "agnes", "id": "agnes-image-2.5-flash", "edit": true, "sizes": true, "forceTool": false, "format": "png", "resolutions": ["1K", "2K", "4K"], "verified": "2026-12-25"}
 ]

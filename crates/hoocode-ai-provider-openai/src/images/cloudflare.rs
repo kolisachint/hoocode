@@ -31,6 +31,8 @@ pub(super) async fn generate(
 ) -> Result<ImageContent, String> {
     // The model is part of the URL, not a form field.
     payload.remove("model");
+    // The pixels come from the ratio; there is no resolution field.
+    payload.remove("size");
     if let Some(ratio) = take_text(&mut payload, "aspect_ratio") {
         if let Some((_, width, height)) = SIZES.iter().find(|(r, ..)| *r == ratio) {
             payload.insert("width".into(), (*width).into());

@@ -4,14 +4,18 @@
 
 use std::path::{Path, PathBuf};
 
-use hoocode_ai_models::image_model;
+use hoocode_ai_models::{image_model, ImageModel};
+use hoocode_code_media::image_file_dimensions;
 use hoocode_code_tool_api::{resolve_read_path, ToolContext};
 use serde_json::{json, Map, Value};
 
-use crate::files::{check_source_file, id_number, newest_ids};
+use crate::files::{check_source_file, id_number, newest_ids, MAX_SOURCE_BYTES};
 use crate::manager::running_in;
-use crate::schema::{ratio_list, unknown_keys, Action, AspectRatio, BAD_ACTION, BAD_ASPECT_RATIO};
-use crate::{ImageToolOptions, MAX_RUNNING};
+use crate::schema::{
+    ratio_list, unknown_keys, Action, AspectRatio, Resolution, BAD_ACTION, BAD_ASPECT_RATIO,
+    BAD_SIZE,
+};
+use crate::{ImageLimit, ImageToolOptions, MAX_RUNNING};
 
 /// The longest prompt the image model is sent.
 pub const PROMPT_MAX_CHARS: usize = 8000;
@@ -19,7 +23,10 @@ pub const PROMPT_MAX_CHARS: usize = 8000;
 /// The fix for each parameter the model may have meant instead.
 fn unknown_fix(key: &str) -> String {
     match key.to_ascii_lowercase().as_str() {
-        "size" | "width" | "height" | "dimensions" => "Use aspect_ratio.".into(),
+        "size" | "resolution" => "Use size: 1K, 2K or 4K.".into(),
+        "width" | "height" | "dimensions" => {
+            "Use aspect_ratio for the shape and size for the resolution.".into()
+        }
         "path" | "image" | "images" | "source" | "input_image" => "Use source_image.".into(),
         "output" | "filename" | "output_path" => {
             "The file name is chosen for you; copy the file afterwards.".into()
@@ -33,7 +40,8 @@ fn unknown_fix(key: &str) -> String {
 
 /// The text of a call's arguments as the model sent them, checked. `Ok` is the canonical
 /// arguments: `action`, `prompt`, `source_image` (absolute, edit only), `aspect_ratio` (when
-/// given) and `model` (`provider/id`).
+/// given, or taken from the source: then `aspect_ratio_from` is `source`), `size` (when given)
+/// and `model` (`provider/id`).
 pub fn preflight(
     args: Value,
     ctx: Option<&ToolContext>,
@@ -96,6 +104,17 @@ pub fn preflight(
         }
     };
 
+    let size = match object.get(BAD_SIZE).and_then(Value::as_str) {
+        Some(refused) => {
+            problems.push(format!(
+                "size \"{}\" is not valid. Use 1K, 2K or 4K. The shape is aspect_ratio.",
+                refused.trim()
+            ));
+            None
+        }
+        None => Resolution::parse(&text_of(object, "size")),
+    };
+
     let source_raw = text_of(object, "source_image");
     let has_source = !source_raw.trim().is_empty();
     let mut source: Option<PathBuf> = None;
@@ -124,7 +143,7 @@ pub fn preflight(
         _ => {}
     }
 
-    let model_key = match (options.resolve_model)() {
+    let picked: Option<(String, &'static ImageModel)> = match (options.resolve_model)() {
         Err(message) => {
             problems.push(message);
             None
@@ -144,7 +163,18 @@ pub fn preflight(
                         "{key} is not verified for editing. Ask the user to tag another image model in /scoped-models."
                     ));
                 }
-                Some(key)
+                if let Some(size) = size.map(Resolution::label) {
+                    if !entry.resolutions.iter().any(|r| r == size) {
+                        problems.push(format!(
+                            "{key} does not make {size} images. It takes size {}. Leave size out, or ask the user to tag another image model in /scoped-models.",
+                            entry.resolutions.join(", ")
+                        ));
+                    }
+                }
+                if let Some(limit) = options.health.limit(&limit_key(&key, size)) {
+                    problems.push(limit_text(&key, size, &limit));
+                }
+                Some((key, entry))
             }
         },
     };
@@ -165,14 +195,50 @@ pub fn preflight(
         json!(parsed_action.map(Action::as_str).unwrap_or("")),
     );
     canonical.insert("prompt".into(), json!(prompt));
+    // An edit with no ratio keeps the source's shape: the endpoint takes the ratio as a field and
+    // falls back to a square without one. A model that only reads words (`sizes: false`) is not
+    // told: it sees the source, and "3:2" in words would reshape a 4:3 picture it might keep.
+    let source_ratio = match (&source, &picked) {
+        (Some(path), Some((_, entry))) if ratio.is_none() && entry.sizes => {
+            image_file_dimensions(path).map(|(w, h)| AspectRatio::closest(w, h))
+        }
+        _ => None,
+    };
     if let Some(path) = source {
         canonical.insert("source_image".into(), json!(path.to_string_lossy()));
     }
-    if let Some(ratio) = ratio {
+    if let Some(ratio) = ratio.or(source_ratio) {
         canonical.insert("aspect_ratio".into(), json!(ratio.label()));
     }
-    canonical.insert("model".into(), json!(model_key.unwrap_or_default()));
+    if source_ratio.is_some() {
+        canonical.insert("aspect_ratio_from".into(), json!("source"));
+    }
+    if let Some(size) = size {
+        canonical.insert("size".into(), json!(size.label()));
+    }
+    let model_key = picked.map(|(key, _)| key).unwrap_or_default();
+    canonical.insert("model".into(), json!(model_key));
     Ok(Value::Object(canonical))
+}
+
+/// What an image limit is recorded for: the model and the size (`agnes/agnes-image-2.5-flash:4K`).
+/// A provider can refuse 4K and still make 2K, and limit one of its models alone.
+pub fn limit_key(model: &str, size: Option<Resolution>) -> String {
+    format!("{model}:{}", size.unwrap_or(Resolution::One).label())
+}
+
+/// The refusal while an image limit is in force. Nothing was asked or sent.
+fn limit_text(model: &str, size: Option<Resolution>, limit: &ImageLimit) -> String {
+    let said = if limit.message.is_empty() {
+        String::new()
+    } else {
+        format!(" Provider message: \"{}\".", limit.message)
+    };
+    format!(
+        "{model} just refused a {} image: quota or rate limit reached.{said} Nothing was sent. Tell the user. Do not try this size again for {} s; another size may work, if the user wants it.",
+        size.unwrap_or(Resolution::One).label(),
+        limit.retry_in.as_secs().max(1)
+    )
 }
 
 /// The string at `key`; a missing or non-string value is empty.
@@ -188,12 +254,12 @@ fn text_of(object: &Map<String, Value>, key: &str) -> String {
 fn resolve_source(shown: &str, dir: &Path, cwd: &Path) -> Result<PathBuf, String> {
     if let Some(n) = id_number(shown) {
         if let Some(path) = crate::files::find_image_file(dir, n) {
-            check_source_file(&path, shown)?;
+            check_source_file(&path, shown, MAX_SOURCE_BYTES)?;
             return Ok(path);
         }
     }
     let path = resolve_read_path(shown, cwd);
-    match check_source_file(&path, shown) {
+    match check_source_file(&path, shown, MAX_SOURCE_BYTES) {
         Ok(_) => Ok(path),
         Err(message) if id_number(shown).is_some() => {
             let newest = newest_ids(dir, 5);
@@ -219,6 +285,9 @@ pub struct Canonical {
     pub prompt: String,
     pub source: Option<PathBuf>,
     pub ratio: Option<AspectRatio>,
+    /// `ratio` is the shape closest to the source, not one the call asked for.
+    pub ratio_from_source: bool,
+    pub size: Option<Resolution>,
     /// `provider/id` of the verified model.
     pub model: String,
 }
@@ -243,11 +312,14 @@ impl Canonical {
             .get("aspect_ratio")
             .and_then(Value::as_str)
             .and_then(AspectRatio::parse);
+        let ratio_from_source = text_of(object, "aspect_ratio_from") == "source";
         Ok(Self {
             action,
             prompt: text_of(object, "prompt"),
             source,
             ratio,
+            ratio_from_source,
+            size: Resolution::parse(&text_of(object, "size")),
             model,
         })
     }
@@ -263,19 +335,22 @@ mod tests {
             "action": "create",
             "prompt": "a fox",
             "aspect_ratio": "9:16",
+            "size": "1K",
             "model": "opencode-go/gpt-6-luna",
         });
         let canonical = Canonical::from_args(&args).expect("canonical");
         assert_eq!(canonical.action, Action::Create);
         assert_eq!(canonical.prompt, "a fox");
         assert_eq!(canonical.ratio, Some(AspectRatio::Tall916));
+        assert!(!canonical.ratio_from_source);
+        assert_eq!(canonical.size, Some(Resolution::One));
         assert_eq!(canonical.source, None);
         assert_eq!(canonical.model, "opencode-go/gpt-6-luna");
     }
 
     #[test]
     fn unknown_fixes_name_the_right_parameter() {
-        assert_eq!(unknown_fix("Size"), "Use aspect_ratio.");
+        assert_eq!(unknown_fix("Size"), "Use size: 1K, 2K or 4K.");
         assert_eq!(unknown_fix("images"), "Use source_image.");
         assert_eq!(unknown_fix("count"), "One image per call.");
         assert!(unknown_fix("colour").starts_with("Valid parameters: action, prompt"));

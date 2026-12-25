@@ -29,6 +29,20 @@ fn provider_health() {
     );
     assert_eq!(get_provider_exhaustion("anthropic"), None);
 
+    // an image limit is apart from the provider's chat health, both ways, and expires too
+    let image = image_health_key("anthropic");
+    mark_provider_exhausted(&image, "image quota");
+    assert_eq!(get_provider_exhaustion("anthropic"), None);
+    clear_provider_exhaustion("anthropic");
+    let record = get_provider_exhaustion(&image).unwrap();
+    assert!(record.remaining() > Duration::ZERO);
+    assert!(record.remaining() <= PROVIDER_EXHAUSTION_TTL);
+    assert_eq!(
+        get_provider_exhaustion_with_ttl(&image, Duration::ZERO),
+        None
+    );
+    assert_eq!(get_provider_exhaustion(&image), None);
+
     // truncates very long messages
     mark_provider_exhausted("anthropic", &"x".repeat(500));
     let record = get_provider_exhaustion("anthropic").unwrap();

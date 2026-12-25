@@ -19,6 +19,9 @@ use crate::schema::unknown_keys_of;
 /// The longest prompt sent.
 const PROMPT_MAX_CHARS: usize = 2000;
 
+/// The largest source image: it is uploaded as it is.
+pub(super) const MAX_SOURCE_BYTES: u64 = 20 * 1024 * 1024;
+
 /// The length of a video when the call names none.
 pub const DEFAULT_SECONDS: u32 = 5;
 
@@ -230,7 +233,7 @@ fn resolve_source(shown: &str, images: &Path, cwd: &Path) -> Result<(PathBuf, St
     let path = id_number(shown)
         .and_then(|n| find_image_file(images, n))
         .unwrap_or_else(|| resolve_read_path(shown, cwd));
-    match check_source_file(&path, shown) {
+    match check_source_file(&path, shown, MAX_SOURCE_BYTES) {
         Ok("image/gif") => Err(format!(
             "source_image \"{shown}\" is a GIF. Video takes a PNG, JPEG or WebP image."
         )),

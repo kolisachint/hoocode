@@ -288,6 +288,35 @@ fn read_tool_returns_text_only_output_when_auto_resize_cannot_produce_a_safe_ima
 }
 
 #[test]
+fn an_image_past_the_inline_limit_is_never_sent_as_it_is_even_with_auto_resize_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let tool = create_read_tool(
+        std::env::current_dir().unwrap(),
+        ReadToolOptions {
+            auto_resize_images: false,
+            ..Default::default()
+        },
+        None,
+    );
+    let has_image = |file: &Path| {
+        let result = exec(&tool, "test-raw-image", json!({ "path": p(file) })).unwrap();
+        result
+            .content
+            .iter()
+            .any(|c| matches!(c, Content::Image(_)))
+    };
+    let small = dir.path().join("small.png");
+    std::fs::write(&small, undecodable_png()).unwrap();
+    assert!(has_image(&small), "a small image goes as it is");
+
+    let large = dir.path().join("large.png");
+    let mut bytes = undecodable_png();
+    bytes.resize(4_000_000, 0);
+    std::fs::write(&large, bytes).unwrap();
+    assert!(!has_image(&large), "a large one is resized, or left out");
+}
+
+#[test]
 fn should_treat_files_with_image_extension_but_non_image_content_as_text() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("not-an-image.png");

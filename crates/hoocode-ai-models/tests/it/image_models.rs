@@ -66,6 +66,33 @@ fn every_row_returns_png_or_jpeg() {
     }
 }
 
+/// Every row makes 1K. Only an image-only model can be asked for more: the hosted tool has no
+/// field for it.
+#[test]
+fn every_row_has_known_resolutions() {
+    for row in image_models() {
+        let name = format!("{}/{}", row.provider, row.id);
+        assert_eq!(
+            row.resolutions.first().map(String::as_str),
+            Some("1K"),
+            "{name}"
+        );
+        assert!(
+            row.resolutions
+                .iter()
+                .all(|r| matches!(r.as_str(), "1K" | "2K" | "4K")),
+            "{name} has resolutions {:?}",
+            row.resolutions
+        );
+        if row.resolutions.len() > 1 {
+            assert!(
+                get_model(&row.provider, &row.id).is_some_and(|m| m.is_image_only()),
+                "{name} is not image-only"
+            );
+        }
+    }
+}
+
 #[test]
 fn every_row_has_a_valid_verified_date() {
     for row in image_models() {

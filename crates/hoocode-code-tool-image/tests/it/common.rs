@@ -1,20 +1,22 @@
 //! Shared fakes: a model picker, a scripted fake stream, a session folder, and the calls a
 //! test makes (preflight, placeholder, execute), as the loop makes them.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use hoocode_agent_types::{AgentToolCall, AgentToolResult};
 use hoocode_ai_stream::create_assistant_message_event_stream;
 use hoocode_ai_types::{
-    AbortSignal, AssistantMessage, Content, Context, ImageContent, Model, SimpleStreamOptions,
-    StopReason,
+    AbortSignal, AssistantMessage, Content, Context, ImageContent, Model, OnPayload,
+    SimpleStreamOptions, StopReason,
 };
 use hoocode_ai_util::SchemaOrigin;
 use hoocode_code_media::clipboard_image::rgba_to_png;
 use hoocode_code_tool_api::{ToolContext, ToolDefinition, ToolError, ToolOrigin};
-use hoocode_code_tool_image::{ImageStreamFn, ImageToolOptions};
+use hoocode_code_tool_image::{ImageHealth, ImageLimit, ImageStreamFn, ImageToolOptions};
 use serde_json::{json, Value};
 
 /// A model as the catalog would list it.
@@ -48,6 +50,24 @@ impl Picker {
     pub fn set(&self, picked: Result<Model, String>) {
         *self.0.lock().unwrap() = picked;
     }
+}
+
+/// The Agnes model: image-only, takes the ratio and the size as fields.
+pub fn agnes() -> Picker {
+    let mut picked = model("agnes", "agnes-image-2.5-flash");
+    picked.api = "agnes-images".into();
+    let picker = Picker::new("agnes", "agnes-image-2.5-flash");
+    picker.set(Ok(picked));
+    picker
+}
+
+/// The request body after the tool's hook, from `body`.
+pub fn shaped(call: &Call, body: Value) -> Value {
+    hoocode_runtime::block_on_entry(OnPayload::apply(
+        call.options.on_payload.as_ref(),
+        body,
+        &call.model,
+    ))
 }
 
 /// What the fake provider answers with.
@@ -170,7 +190,48 @@ pub fn fake_stream(reply: Reply) -> (ImageStreamFn, Calls) {
     (stream, calls)
 }
 
-/// The tool's options: the picker, the stream, and optional rows.
+/// A record of image limits that each last `ttl`.
+pub struct FakeHealth {
+    ttl: Duration,
+    limits: Mutex<HashMap<String, (Instant, String)>>,
+}
+
+impl FakeHealth {
+    pub fn new(ttl: Duration) -> Arc<Self> {
+        Arc::new(Self {
+            ttl,
+            limits: Mutex::default(),
+        })
+    }
+}
+
+impl ImageHealth for FakeHealth {
+    fn limit(&self, provider: &str) -> Option<ImageLimit> {
+        let limits = self.limits.lock().unwrap();
+        let (at, message) = limits.get(provider)?;
+        let retry_in = self
+            .ttl
+            .checked_sub(at.elapsed())
+            .filter(|left| !left.is_zero())?;
+        Some(ImageLimit {
+            message: message.clone(),
+            retry_in,
+        })
+    }
+
+    fn limited(&self, provider: &str, message: &str) {
+        self.limits
+            .lock()
+            .unwrap()
+            .insert(provider.into(), (Instant::now(), message.into()));
+    }
+
+    fn worked(&self, provider: &str) {
+        self.limits.lock().unwrap().remove(provider);
+    }
+}
+
+/// The tool's options: the picker, the stream, a health record of its own, and optional rows.
 pub fn options(
     picker: &Picker,
     stream: ImageStreamFn,
@@ -180,6 +241,7 @@ pub fn options(
     ImageToolOptions {
         resolve_model: Arc::new(move || picker.0.lock().unwrap().clone()),
         stream,
+        health: FakeHealth::new(Duration::from_secs(45)),
         rows,
     }
 }
@@ -302,6 +364,13 @@ pub fn error_text(result: Result<AgentToolResult, ToolError>) -> String {
 /// The `create` arguments of a prompt.
 pub fn create(prompt: &str) -> Value {
     json!({"action": "create", "prompt": prompt})
+}
+
+/// [`definition`] with a health record the test shares between definitions.
+pub fn definition_with(picker: &Picker, reply: Reply, health: Arc<FakeHealth>) -> ToolDefinition {
+    let mut options = options(picker, fake_stream(reply).0, None);
+    options.health = health;
+    hoocode_code_tool_image::create_image_tool_definition(options)
 }
 
 /// Builds the definition with the given picker and reply.

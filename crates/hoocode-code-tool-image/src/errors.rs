@@ -60,6 +60,8 @@ impl Reason {
 pub struct Failure {
     pub reason: Reason,
     pub body: String,
+    /// The provider's own message, cleaned. Empty when it gave none.
+    pub provider_message: String,
 }
 
 impl Failure {
@@ -68,6 +70,7 @@ impl Failure {
         Self {
             reason,
             body: body.into(),
+            provider_message: String::new(),
         }
     }
 }
@@ -151,7 +154,9 @@ pub fn classify(message: &str) -> Reason {
             "rate_limit",
             "ratelimit",
             "too many requests",
-            "insufficient",
+            "insufficient credit",
+            "insufficient balance",
+            "insufficient funds",
             "out of credit",
             "credit balance",
             "billing",
@@ -226,7 +231,11 @@ pub fn from_provider(provider: &str, message: &str) -> Failure {
         ),
         _ => with_detail("the provider returned an error.".into(), &detail),
     };
-    Failure { reason, body }
+    Failure {
+        reason,
+        body,
+        provider_message: detail,
+    }
 }
 
 fn with_detail(sentence: String, detail: &str) -> String {
@@ -287,6 +296,9 @@ mod tests {
             Reason::Policy
         );
         assert_eq!(classify("403 Forbidden"), Reason::Login);
+        assert_eq!(classify("403 insufficient permissions"), Reason::Login);
+        assert_eq!(classify("insufficient credits"), Reason::Quota);
+        assert_eq!(classify("insufficient_quota"), Reason::Quota);
         assert_eq!(classify("401 invalid_api_key"), Reason::Login);
     }
 
@@ -319,6 +331,7 @@ mod tests {
     fn each_class_has_its_sentence() {
         let quota = from_provider("p", "429 rate limit exceeded");
         assert_eq!(quota.reason, Reason::Quota);
+        assert_eq!(quota.provider_message, "429 rate limit exceeded");
         assert!(quota
             .body
             .starts_with("quota or rate limit reached. Do not try again now; tell the user."));

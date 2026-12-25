@@ -6,6 +6,7 @@
 //! gate, then the placeholder (the id and the file path), then the background run.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use hoocode_agent_types::AgentToolCall;
 use hoocode_ai_stream::AssistantMessageEventStream;
@@ -40,11 +41,32 @@ pub type ImageStreamFn = Arc<
         + Sync,
 >;
 
+/// An image limit (quota or rate) that is still in force.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageLimit {
+    /// The provider's own message.
+    pub message: String,
+    /// When an image may be tried again.
+    pub retry_in: Duration,
+}
+
+/// The record of image limits, by key: a model and a size (see `preflight::limit_key`). The session owns it, so it outlives one tool
+/// definition and the time a limit holds is set in one place.
+pub trait ImageHealth: Send + Sync {
+    /// The limit in force for `key`, if any.
+    fn limit(&self, key: &str) -> Option<ImageLimit>;
+    /// An image of `key` failed on a quota or rate limit.
+    fn limited(&self, key: &str, message: &str);
+    /// `key` made an image.
+    fn worked(&self, key: &str);
+}
+
 /// What the tool needs from the session.
 #[derive(Clone)]
 pub struct ImageToolOptions {
     pub resolve_model: ResolveImageModel,
     pub stream: ImageStreamFn,
+    pub health: Arc<dyn ImageHealth>,
     /// Where running images show as rows (`None` in tests that do not look at them).
     pub rows: Option<&'static TaskStore>,
 }

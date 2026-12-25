@@ -306,10 +306,11 @@ fn create_detail_lists_the_call_fields() {
         "prompt": "a red fox\n\nin snow",
         "model": "openai/gpt-image-1",
         "aspect_ratio": "16:9",
+        "size": "4K",
     });
     assert_eq!(
         describe_tool("Image", &input),
-        "Image create\nPrompt  a red fox in snow\nModel   openai/gpt-image-1\nShape   16:9"
+        "Image create\nPrompt  a red fox in snow\nModel   openai/gpt-image-1\nShape   16:9\nSize    4K"
     );
 }
 
@@ -324,6 +325,22 @@ fn edit_detail_names_the_source_and_its_provider() {
     assert_eq!(
         describe_tool("Image", &input),
         "Image edit\nPrompt  add a hat\nSource  /p/images/img-1.png  (uploaded to openai)\nModel   openai/gpt-image-1"
+    );
+}
+
+#[test]
+fn a_shape_taken_from_the_source_says_so() {
+    let input = json!({
+        "action": "edit",
+        "prompt": "add a hat",
+        "source_image": "/p/a.png",
+        "model": "agnes/m",
+        "aspect_ratio": "16:9",
+        "aspect_ratio_from": "source",
+    });
+    assert_eq!(
+        describe_tool("Image", &input),
+        "Image edit\nPrompt  add a hat\nSource  /p/a.png  (uploaded to agnes)\nModel   agnes/m\nShape   16:9  (closest to the source)"
     );
 }
 
