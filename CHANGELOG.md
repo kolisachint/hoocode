@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.30] - 2026-12-25
+
 ### Fixed: a turn whose retry worked (2026-12-26)
 - **The app server no longer ends a turn as failed when a retry got through.** After a rate limit or another passing error, hoomate and other clients showed a task as stopped although its answer was there. A turn is failed only when its last message is an error.
 
