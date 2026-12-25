@@ -53,6 +53,8 @@ struct Fake {
     /// The record folder, read while the create call runs.
     records: Mutex<Option<PathBuf>>,
     seen_at_create: Mutex<Option<Value>>,
+    /// Makes the record unwritable while the create call runs.
+    break_record: bool,
     /// Then "rendering" for ever.
     polls: Mutex<VecDeque<Result<VideoPoll, VideoError>>>,
     download: Option<Vec<u8>>,
@@ -84,6 +86,11 @@ impl VideoBackend for Backend {
                 .and_then(|b| serde_json::from_slice(&b).ok());
         }
         fake.requests.lock().unwrap().push(request);
+        if let (true, Some(dir)) = (fake.break_record, fake.records.lock().unwrap().as_ref()) {
+            let record = dir.join("vid-1.json");
+            std::fs::remove_file(&record).expect("record");
+            std::fs::create_dir_all(record.join("taken")).expect("dir");
+        }
         if let Some(signal) = fake.abort_in_create.lock().unwrap().as_ref() {
             signal.abort();
         }
@@ -351,14 +358,13 @@ fn a_lost_create_reply_is_never_sent_again_or_resumed() {
     });
     let def = tool(&fake, LONG);
     let err = error_text(call(&def, &session, "c1", create("a fox"), None));
-    assert!(
-        err.contains("may have accepted the job and charged"),
-        "{err}"
-    );
+    assert!(err.contains("It may have been charged"), "{err}");
     assert_eq!(record(&session, 1)["state"], "creating");
     assert_eq!(fake.creates.load(Ordering::SeqCst), 1);
     let resumed = preflight(&def, &session.ctx, resume("vid-1")).unwrap_err();
     assert!(resumed.contains("cannot be resumed"), "{resumed}");
+    assert!(resumed.contains("Magic Hour library"), "{resumed}");
+    assert!(err.contains("Magic Hour library"), "{err}");
 }
 
 #[test]
@@ -445,4 +451,24 @@ fn one_video_at_a_time() {
     (def.background_placeholder.as_ref().unwrap())(&first, Some(&session.ctx)).unwrap();
     let err = preflight(&def, &session.ctx, create("another")).unwrap_err();
     assert!(err.contains("already being made"), "{err}");
+}
+
+#[test]
+fn a_job_id_that_cannot_be_saved_is_still_polled_and_shown() {
+    let session = session();
+    let fake = Arc::new(Fake {
+        break_record: true,
+        ..Default::default()
+    });
+    *fake.records.lock().unwrap() = Some(videos(&session));
+    let err = error_text(call(
+        &tool(&fake, Duration::from_millis(30)),
+        &session,
+        "c1",
+        create("a fox"),
+        None,
+    ));
+    assert!(err.contains("the job id is job_1"), "{err}");
+    assert!(!err.contains("action \"resume\""), "{err}");
+    assert!(fake.poll_count.load(Ordering::SeqCst) > 0);
 }

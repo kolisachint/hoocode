@@ -44,6 +44,9 @@ pub struct Record {
     pub cost: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    /// The job id could not be written after the create, so only this run knows it.
+    #[serde(skip)]
+    pub unsaved: bool,
 }
 
 /// The folder the session's videos and records are in.

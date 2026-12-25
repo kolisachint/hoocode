@@ -272,7 +272,7 @@ fn resume(
     let id = record::format_id(n);
     match job.state {
         State::Creating => problems.push(format!(
-            "{id} has no job id: the create call never got an answer, so it cannot be resumed. It may have been charged; tell the user, and create again only if they ask."
+            "{id} has no job id: the create call never got an answer, so it cannot be resumed. It may have been charged: tell the user to check their Magic Hour library, and create again only if they ask."
         )),
         State::Failed => problems.push(format!(
             "{id} failed, so there is nothing to fetch."

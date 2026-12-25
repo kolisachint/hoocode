@@ -314,6 +314,17 @@ fn stopped_waiting(status: TaskStatus, job: &Record, id: &str, why: &str) -> Fai
         Some(cost) => format!("you were charged {cost}"),
         None => "it was charged".into(),
     };
+    if job.unsaved {
+        return Failure {
+            status,
+            note: "stopped; job id not saved",
+            text: format!(
+                "stopped: {} The job continues at the provider and {charged}. Its job id could not be saved, so it cannot be resumed: the job id is {}. Tell the user to get it from their Magic Hour library. Do not create it again.",
+                sentence(why),
+                job.job_id.as_deref().unwrap_or("unknown")
+            ),
+        };
+    }
     Failure {
         status,
         note: "stopped waiting; can resume",
@@ -498,6 +509,7 @@ async fn create_job(
         job_id: None,
         cost: None,
         file: None,
+        unsaved: false,
     };
     // Nothing is sent unless the record is on disk.
     ensure_dir(&claim.dir)
@@ -523,14 +535,15 @@ async fn create_job(
             job.state = State::Created;
             job.job_id = Some(created.id);
             job.cost = created.cost.map(|c| c.to_string());
-            // A failed write keeps the run going: the file can still be fetched now.
-            let _ = job.update(&claim.dir, claim.id);
+            // A failed write keeps the run going: the file can still be fetched now, and
+            // whatever this run says names the job id.
+            job.unsaved = job.update(&claim.dir, claim.id).is_err();
             Ok((model, job))
         }
         Err(error) if error.may_have_created => Err(failed(
             "create not confirmed",
             &format!(
-                "{} The provider may have accepted the job and charged for it, but sent no job id, so it cannot be resumed. Tell the user, and create again only if they ask",
+                "{} It may have been charged: the provider may have accepted the job but sent no job id, so it cannot be resumed. Tell the user to check their Magic Hour library, and create again only if they ask",
                 sentence(&error.message)
             ),
         )),
@@ -718,7 +731,7 @@ fn write_video(bytes: &[u8], mut job: Record, claim: &Claim) -> Result<AgentTool
         Some(cost) => format!(" Charged {cost}."),
         None => String::new(),
     };
-    let text = format!(
+    let mut text = format!(
         "{id} done. Saved to {} ({} s requested, {}, {size:.1} MB, {}/{}).{charged} You cannot view it; tell the user the path.",
         path.display(),
         job.seconds,
@@ -726,6 +739,12 @@ fn write_video(bytes: &[u8], mut job: Record, claim: &Claim) -> Result<AgentTool
         job.provider,
         job.model,
     );
+    if job.unsaved {
+        text.push_str(&format!(
+            " The job record could not be updated; the provider job id is {}.",
+            job.job_id.as_deref().unwrap_or("unknown")
+        ));
+    }
     Ok(AgentToolResult {
         content: vec![Content::text(text)],
         details: json!({
