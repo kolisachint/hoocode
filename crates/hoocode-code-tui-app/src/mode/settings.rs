@@ -508,7 +508,7 @@ impl Mode {
         let saved = SettingsManager::create_default(self.session.cwd())
             .scoped_models()
             .unwrap_or_default();
-        let available = self.session.get_available_models();
+        let available = self.session.get_available_models_with_images();
         let picked = pick_image_model(&saved, &available);
         if picked.is_ok() {
             self.set_image_tool(true);
@@ -576,7 +576,7 @@ impl Mode {
                 .strip_suffix(CREATE_ONLY)
                 .unwrap_or(&choice)
                 .to_string();
-            let available = self.session.get_available_models();
+            let available = self.session.get_available_models_with_images();
             let model = available
                 .iter()
                 .find(|m| format!("{}/{}", m.provider, m.id) == reference)
@@ -645,7 +645,10 @@ mod tests {
 
     #[test]
     fn provider_list_names_the_verified_providers_in_catalog_order() {
-        assert_eq!(provider_list(), "openai-codex or opencode-go");
+        assert_eq!(
+            provider_list(),
+            "openai-codex, opencode-go, cloudflare-workers-ai or agnes"
+        );
     }
 
     /// The user file and the repo file under two temp dirs, loaded as the app

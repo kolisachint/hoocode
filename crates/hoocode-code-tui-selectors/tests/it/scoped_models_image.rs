@@ -161,7 +161,7 @@ fn searching_image_puts_every_verified_model_of_the_catalog_first() {
     // The window shows the first rows: every verified row it can show comes first.
     let first = rows
         .iter()
-        .take_while(|r| r.contains("text + image"))
+        .take_while(|r| r.contains("text + image") || r.contains("image only"))
         .count();
     assert!(first >= verified.min(rows.len()), "{rows:?}");
 }
@@ -479,4 +479,42 @@ fn the_image_hint_shows_on_a_tagged_row() {
     );
     let shown = strip(&selector.render(80));
     assert!(hint_row(&shown).contains("i image model"), "{shown}");
+}
+
+/// A verified image-only model is never on for chat: it takes the tag as `only`, and the
+/// toggle, enable and save keys leave it out of the chat list.
+#[test]
+fn an_image_only_model_is_never_a_chat_model() {
+    let _g = lock();
+    const AGNES: &str = "agnes/agnes-image-2.5-flash";
+    let mut picture = model("agnes", "agnes-image-2.5-flash");
+    picture.api = "agnes-images".into();
+    let all = vec![picture, model("openai", "gpt-5")];
+    let mut selector = ScopedModelsSelectorComponent::new(all.clone(), None);
+    let shown = text(&mut selector);
+    assert!(shown.contains("all 1 on"), "{shown}");
+    assert!(shown.contains("image only"), "{shown}");
+    press(&mut selector, &["\r"]);
+    assert!(text(&mut selector).contains("not a chat model"));
+    assert_eq!(save(&mut selector), Vec::new());
+
+    press(&mut selector, &["i"]);
+    assert!(text(&mut selector).contains("image model only"));
+    assert_eq!(
+        save(&mut selector),
+        vec![saved(AGNES, Some(ImageUse::Only))]
+    );
+
+    // With a chat list, clearing and enabling all move only the chat model.
+    let entries = vec![
+        saved("openai/gpt-5", None),
+        saved(AGNES, Some(ImageUse::Only)),
+    ];
+    let mut selector = ScopedModelsSelectorComponent::new(all, Some(entries.clone()));
+    press(&mut selector, &["x", "a"]);
+    assert!(text(&mut selector).contains("1 of 1 on") || text(&mut selector).contains("all 1 on"));
+    assert_eq!(
+        save(&mut selector),
+        vec![saved(AGNES, Some(ImageUse::Only))]
+    );
 }

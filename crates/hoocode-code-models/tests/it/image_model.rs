@@ -2,7 +2,7 @@
 //! never a chat scope (the list of `only` entries alone is all models).
 
 use hoocode_ai_types::{Model, ModelCost};
-use hoocode_code_models::{pick_image_model, resolve_scoped_models};
+use hoocode_code_models::{pick_image_model, resolve_scoped_models, AuthLookup, ModelRegistry};
 use hoocode_code_settings::{ImageUse, ScopedModel};
 
 fn model(provider: &str, id: &str) -> Model {
@@ -128,4 +128,34 @@ fn only_the_chat_entries_of_a_mixed_list_resolve() {
 fn an_also_entry_for_the_image_model_still_resolves_for_chat() {
     let entries = vec![tagged("openai-codex/gpt-6-luna", ImageUse::Also)];
     assert_eq!(resolve_scoped_models(&entries, &available()).len(), 1);
+}
+
+/// Both image-only providers are picked for images and are not chat models.
+#[test]
+fn an_image_only_model_is_for_the_image_tool_and_not_for_chat() {
+    let registry = ModelRegistry::in_memory();
+    let auth = Keys;
+    let chat = registry.get_available(&auth);
+    assert!(chat.iter().all(|m| !m.is_image_only()));
+    let all: Vec<Model> = registry
+        .get_available_with_images(&auth)
+        .into_iter()
+        .cloned()
+        .collect();
+    for reference in [
+        "cloudflare-workers-ai/@cf/black-forest-labs/flux-2-klein-4b",
+        "agnes/agnes-image-2.5-flash",
+    ] {
+        let entries = [tagged(reference, ImageUse::Only)];
+        let picked = pick_image_model(&entries, &all).unwrap();
+        assert!(picked.is_image_only());
+    }
+}
+
+struct Keys;
+
+impl AuthLookup for Keys {
+    fn api_key(&self, provider: &str) -> Option<String> {
+        matches!(provider, "cloudflare-workers-ai" | "agnes").then(|| "k".to_string())
+    }
 }

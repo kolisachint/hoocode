@@ -3,8 +3,10 @@
 
 /// `BUILT_IN_PROVIDER_DISPLAY_NAMES`.
 pub const BUILT_IN_PROVIDER_DISPLAY_NAMES: &[(&str, &str)] = &[
+    ("agnes", "Agnes AI"),
     ("anthropic", "Anthropic"),
     ("cerebras", "Cerebras"),
+    ("cloudflare-workers-ai", "Cloudflare Workers AI"),
     ("deepseek", "DeepSeek"),
     ("fireworks", "Fireworks"),
     ("google", "Google Gemini"),

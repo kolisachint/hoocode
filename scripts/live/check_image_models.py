@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Live check of the verified image models (`crates/hoocode-ai-models/data/image-models.json`).
 
-The release check, run by hand. Each row is sent one small image request through the
-hosted `image_generation` tool, the way hoocode sends it, and the result is read back:
+The release check, run by hand. Each row is sent one small image request the way
+hoocode sends it (the hosted `image_generation` tool of a chat model, or the REST endpoint of
+an image-only model), and the result is read back:
 the file type (by its first bytes), the real size (from the PNG or JPEG header), and the
 time taken. A row passes when an image comes back, its type matches the row's `format`,
 and, for rows with `sizes: true`, the size matches the requested one.
@@ -18,7 +19,9 @@ Rules:
 
 - The default is a dry run. Nothing is sent and no image is made.
 - `--spend` is the only way to send. Each row is one real image generation on the account
-  in `~/.hoocode/auth.json`.
+  in `~/.hoocode/auth.json`. The image-only rows also take `CLOUDFLARE_API_KEY` (with
+  `CLOUDFLARE_ACCOUNT_ID` when the token lists several accounts) or `AGNES_API_KEY`
+  from the environment when `auth.json` has none.
 - The stored tokens are used as they are. The script never refreshes a token and never
   writes `auth.json`. A Codex token that has expired: open hoocode once (it refreshes the
   token), then run this again.
@@ -50,6 +53,9 @@ MODELS = ROOT / "crates/hoocode-ai-models/data/models.json"
 AUTH = Path(os.path.expanduser("~/.hoocode/auth.json"))
 
 APIS = ("openai-responses", "openai-codex-responses")
+# Image-only APIs (`IMAGE_ONLY_APIS`) and the variable that can hold each key.
+REST_APIS = {"cloudflare-workers-ai-images": "CLOUDFLARE_API_KEY", "agnes-images": "AGNES_API_KEY"}
+CLOUDFLARE_SIZE = (1024, 1536)
 GENERATE_PROMPT = "Generate an image: a plain red apple on white."
 EDIT_PROMPT = "Edit this image: make the red circle blue, change nothing else."
 INSTRUCTIONS = "Always call the image_generation tool."
@@ -72,8 +78,8 @@ def load_rows(only: list[str], edit: bool) -> list[dict]:
     rows = json.loads(IMAGE_MODELS.read_text())
     for row in rows:
         model = models.get((row["provider"], row["id"]))
-        if model is None or model["api"] not in APIS:
-            raise Setup(f"{row['provider']}/{row['id']} is not an openai-responses model in models.json")
+        if model is None or model["api"] not in (*APIS, *REST_APIS):
+            raise Setup(f"{row['provider']}/{row['id']} is not an image-capable model in models.json")
         row["api"] = model["api"]
         row["baseUrl"] = model["baseUrl"]
     if only:
@@ -89,6 +95,10 @@ def load_rows(only: list[str], edit: bool) -> list[dict]:
 def endpoint(row: dict) -> str:
     """The URL hoocode posts to (`resolve_codex_url` for Codex, `{base}/responses` otherwise)."""
     base = row["baseUrl"].rstrip("/")
+    if row["api"] == "cloudflare-workers-ai-images":
+        return f"{base}/{row['id']}"
+    if row["api"] == "agnes-images":
+        return f"{base}/images/generations"
     if row["api"] == "openai-codex-responses":
         if base.endswith("/codex/responses"):
             return base
@@ -133,6 +143,8 @@ def request_body(row: dict, edit_image: str | None) -> dict:
 
 def load_auth() -> dict:
     if not AUTH.exists():
+        if any(os.environ.get(var) for var in REST_APIS.values()):
+            return {}
         raise Setup(f"no {AUTH}: open hoocode and log in first")
     return json.loads(AUTH.read_text())
 
@@ -141,6 +153,14 @@ def auth_for(row: dict, auth: dict, now_ms: int) -> tuple[dict, str | None, str]
     """Headers for the row, an error or None, and a status line for the dry run.
     Never returns a secret in the status line."""
     provider = row["provider"]
+    if row["api"] in REST_APIS:
+        variable = REST_APIS[row["api"]]
+        key = (auth.get(provider) or {}).get("key") or os.environ.get(variable)
+        if not key:
+            return {}, f"no {provider} key in auth.json and {variable} is not set", "missing"
+        if key.startswith("cfk_"):
+            return {}, "a Cloudflare Global API key: use an API token", "unusable"
+        return {"Authorization": "Bearer " + key, "user-agent": "hoocode"}, None, "key present"
     if provider == "openai-codex":
         entry = auth.get("openai-codex")
         if not entry or not entry.get("access"):
@@ -282,6 +302,84 @@ def read_stream(path: Path) -> tuple[dict | None, list[str], str | None]:
 # -----------------------------------------------------------------------------
 
 
+def curl(args: list[str], headers: dict) -> tuple[int, str, bytes]:
+    """curl with the headers on stdin. Returns (exit code, HTTP status, body)."""
+    config = "".join("header = " + curl_quote(f"{k}: {v}") + "\n" for k, v in headers.items())
+    with tempfile.TemporaryDirectory(prefix="check-image-") as tmp:
+        out = Path(tmp) / "out"
+        cmd = ["curl", "-s", "-m", str(CURL_TIMEOUT_S), "-o", str(out),
+               "-w", "%{http_code}", *args, "--config", "-"]
+        proc = subprocess.run(cmd, input=config, capture_output=True, text=True,
+                              timeout=CURL_TIMEOUT_S + 30)
+        return proc.returncode, proc.stdout.strip(), out.read_bytes() if out.exists() else b""
+
+
+def cloudflare_url(row: dict, headers: dict) -> str | None:
+    """The endpoint with the account id filled in, as hoocode does it."""
+    account = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
+    if not account:
+        root = row["baseUrl"].split("/accounts/")[0]
+        _, status, body = curl([root + "/accounts"], headers)
+        accounts = json.loads(body).get("result") or [] if status == "200" else []
+        if len(accounts) != 1:
+            return None
+        account = accounts[0]["id"]
+    return endpoint(row).replace("{CLOUDFLARE_ACCOUNT_ID}", account)
+
+
+def send_rest(row: dict, headers: dict, edit_image: str | None, secrets: list[str]) -> dict:
+    """One create or edit on an image-only endpoint."""
+    prompt = EDIT_PROMPT if edit_image else GENERATE_PROMPT
+    with tempfile.TemporaryDirectory(prefix="check-image-") as tmp:
+        if row["api"] == "cloudflare-workers-ai-images":
+            url = cloudflare_url(row, headers)
+            if url is None:
+                return {"ok": False, "seconds": 0.0, "reason": "set CLOUDFLARE_ACCOUNT_ID"}
+            args = ["--form-string", f"prompt={prompt}"]
+            if row["sizes"]:
+                width, height = CLOUDFLARE_SIZE
+                args += ["-F", f"width={width}", "-F", f"height={height}"]
+            if edit_image:
+                source = Path(tmp) / "input.png"
+                source.write_bytes(base64.b64decode(edit_image))
+                args += ["-F", f"input_image_0=@{source};type=image/png"]
+        else:
+            url = endpoint(row)
+            extra: dict = {"response_format": "b64_json"}
+            body = {"model": row["id"], "prompt": prompt, "size": "1K", "extra_body": extra}
+            if row["sizes"]:
+                body["ratio"] = "2:3"
+            if edit_image:
+                extra["image"] = ["data:image/png;base64," + edit_image]
+            else:
+                body["return_base64"] = True
+            path = Path(tmp) / "body.json"
+            path.write_text(json.dumps(body))
+            headers = {**headers, "Content-Type": "application/json"}
+            args = ["--data-binary", f"@{path}"]
+        started = time.monotonic()
+        code, status, reply = curl(["-X", "POST", url, *args], headers)
+        seconds = time.monotonic() - started
+    if code != 0 or status != "200":
+        detail = redact(reply.decode(errors="replace")[:300].replace("\n", " "), secrets)
+        return {"ok": False, "seconds": seconds, "reason": f"curl exit {code}, HTTP {status}: {detail}"}
+    data = json.loads(reply)
+    if row["api"] == "cloudflare-workers-ai-images":
+        image = (data.get("result") or {}).get("image")
+    else:
+        image = (data.get("data") or [{}])[0].get("b64_json")
+    if not image:
+        return {"ok": False, "seconds": seconds, "reason": "no b64 image in the reply"}
+    return {"ok": True, "seconds": seconds, "image": {"result": image}}
+
+
+def expected_size(row: dict) -> str:
+    """The size a row that follows sizes returns for the check's 2:3 request."""
+    return {"agnes-images": "832x1248", "cloudflare-workers-ai-images": "1024x1536"}.get(
+        row["api"], REQUEST_SIZE
+    )
+
+
 def send(row: dict, headers: dict, body: dict, secrets: list[str]) -> dict:
     """POST one request with curl. Returns the outcome; never prints a secret."""
     url = endpoint(row)
@@ -341,8 +439,8 @@ def judge(row: dict, outcome: dict) -> dict:
         result["reason"] = f"returned {fmt}, want png or jpeg"
     elif fmt != row["format"]:
         result["reason"] = f"returned {fmt}, the row says {row['format']}"
-    elif row["sizes"] and result["size"] != REQUEST_SIZE:
-        result["reason"] = f"asked {REQUEST_SIZE}, got {result['size']}"
+    elif row["sizes"] and result["size"] != expected_size(row):
+        result["reason"] = f"asked {expected_size(row)}, got {result['size']}"
     else:
         result["ok"] = True
     return result
@@ -367,8 +465,11 @@ def dry_run(rows: list[dict], auth: dict, edit: bool) -> int:
         headers, error, status = auth_for(row, auth, now_ms)
         print(f"- {name(row)}")
         print(f"    POST {endpoint(row)}")
-        print(f"    tool: {json.dumps({'type': 'image_generation', **tool_params(row)})}")
-        print(f"    tool_choice: {'forced' if row['forceTool'] else 'auto'}; expects {row['format']}")
+        if row["api"] in REST_APIS:
+            print(f"    REST image endpoint; expects {row['format']}")
+        else:
+            print(f"    tool: {json.dumps({'type': 'image_generation', **tool_params(row)})}")
+            print(f"    tool_choice: {'forced' if row['forceTool'] else 'auto'}; expects {row['format']}")
         print(f"    headers: {', '.join(headers) or '(none)'}")
         print(f"    auth: {status}" + (f" ({error})" if error else ""))
     count = sum(1 for r in rows if not edit or r["edit"])
@@ -389,6 +490,8 @@ def spend(rows: list[dict], auth: dict, edit: bool) -> int:
         secrets = [headers[k].removeprefix("Bearer ") for k in ("Authorization",) if k in headers]
         if error:
             outcome = {"ok": False, "seconds": 0.0, "reason": error}
+        elif row["api"] in REST_APIS:
+            outcome = send_rest(row, headers, edit_image, secrets)
         else:
             body = request_body(row, edit_image)
             outcome = send(row, headers, body, secrets)

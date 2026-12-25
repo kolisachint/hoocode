@@ -382,6 +382,46 @@
    },
    "contextWindow": 1048576,
    "maxTokens": 65536
+  },
+  {
+   "id": "@cf/black-forest-labs/flux-2-klein-4b",
+   "name": "FLUX.2 [klein] 4B",
+   "api": "cloudflare-workers-ai-images",
+   "provider": "cloudflare-workers-ai",
+   "baseUrl": "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/run",
+   "reasoning": false,
+   "input": [
+    "text",
+    "image"
+   ],
+   "cost": {
+    "input": 0,
+    "output": 0,
+    "cacheRead": 0,
+    "cacheWrite": 0
+   },
+   "contextWindow": 8192,
+   "maxTokens": 8192
+  },
+  {
+   "id": "agnes-image-2.5-flash",
+   "name": "Agnes Image 2.5 Flash",
+   "api": "agnes-images",
+   "provider": "agnes",
+   "baseUrl": "https://apihub.agnes-ai.com/v1",
+   "reasoning": false,
+   "input": [
+    "text",
+    "image"
+   ],
+   "cost": {
+    "input": 0,
+    "output": 0,
+    "cacheRead": 0,
+    "cacheWrite": 0
+   },
+   "contextWindow": 8192,
+   "maxTokens": 8192
   }
  ],
  "allow": {
@@ -395,7 +435,9 @@
   ],
   "google-antigravity": [
    "gemini-4-hydrogen-sonar"
-  ]
+  ],
+  "cloudflare-workers-ai": [],
+  "agnes": []
  },
  "exclude": [
   {
@@ -2122,5 +2164,19 @@
  "keep_prices": [
   "openrouter",
   "vercel-ai-gateway"
+ ],
+ "image_models": [
+  {
+   "provider": "cloudflare-workers-ai",
+   "id": "@cf/black-forest-labs/flux-2-klein-4b",
+   "like": {
+    "provider": "vercel",
+    "id": "bfl/flux-2-klein-4b"
+   }
+  },
+  {
+   "provider": "agnes",
+   "id": "agnes-image-2.5-flash"
+  }
  ]
 }

@@ -50,6 +50,14 @@ fn builtins() -> Vec<(&'static str, ApiStreamSimpleFn)> {
             Arc::new(hoocode_ai_provider_openai::stream),
         ),
         (
+            "cloudflare-workers-ai-images",
+            Arc::new(hoocode_ai_provider_openai::images::stream),
+        ),
+        (
+            "agnes-images",
+            Arc::new(hoocode_ai_provider_openai::images::stream),
+        ),
+        (
             "openai-responses",
             Arc::new(hoocode_ai_provider_openai_responses::stream),
         ),

@@ -2,8 +2,9 @@
 
 The `Image` tool: creates a new image, or edits an existing one, in the background.
 
-The image comes from a chat model with a hosted `image_generation` tool (the scoped model with
-`image` set, see `hoocode_ai_models::image_models`). The file is saved in the session's `images/`
+The image comes from the scoped model with `image` set (see `hoocode_ai_models::image_models`):
+a chat model with a hosted `image_generation` tool, or an image-only model behind a REST endpoint
+(`Model::is_image_only`, served by `hoocode-ai-provider-openai`'s `images`). The file is saved in the session's `images/`
 folder and the model gets its path, never the pixels.
 
 - `action` is `create` or `edit`; `aspect_ratio` is one of `1:1`, `3:2`, `2:3`, `16:9`, `9:16`.

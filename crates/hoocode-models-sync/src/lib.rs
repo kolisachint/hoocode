@@ -259,6 +259,20 @@ pub struct Overrides {
     /// Providers whose existing prices are never refreshed from models.dev.
     #[serde(default)]
     pub keep_prices: Vec<String>,
+    /// Image-only entries of `add` to check against models.dev's modalities.
+    #[serde(default)]
+    pub image_models: Vec<ImageCheck>,
+}
+
+/// An image-only catalog entry, and where models.dev lists the same model.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ImageCheck {
+    pub provider: String,
+    pub id: String,
+    /// The models.dev provider and id to check against when the entry's own
+    /// provider does not list it.
+    #[serde(default)]
+    pub like: Option<ModelKey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -336,20 +350,12 @@ pub fn sync(
     upstream: &Upstream,
     overrides: &Overrides,
 ) -> Result<Sync, String> {
-    let providers = provider_order(baseline);
+    let providers = provider_order(baseline, &overrides.add);
     for (hoocode, source) in SOURCES {
         if providers.iter().any(|p| p.as_str() == *hoocode) && !upstream.contains_key(*source) {
             return Err(format!(
                 "models.dev has no provider `{source}` (hoocode `{hoocode}`); \
                  check SOURCES in crates/hoocode-models-sync/src/lib.rs"
-            ));
-        }
-    }
-    for add in &overrides.add {
-        if !providers.contains(&add.provider) {
-            return Err(format!(
-                "overrides.json adds {}/{}, but the catalog has no such provider",
-                add.provider, add.id
             ));
         }
     }
@@ -447,8 +453,65 @@ pub fn sync(
     }
 
     apply_mirrors(&mut models, &mut report, overrides);
+    check_image_models(&models, upstream, overrides, &mut report)?;
 
     Ok(Sync { models, report })
+}
+
+/// Each `image_models` entry against models.dev: its output must be `image` only
+/// and its input the entry's. A contradiction is an error; a model models.dev does
+/// not list is reported.
+fn check_image_models(
+    models: &[CatalogModel],
+    upstream: &Upstream,
+    overrides: &Overrides,
+    report: &mut Report,
+) -> Result<(), String> {
+    for check in &overrides.image_models {
+        let name = format!("{}/{}", check.provider, check.id);
+        let Some(entry) = models
+            .iter()
+            .find(|m| m.provider == check.provider && m.id == check.id)
+        else {
+            return Err(format!(
+                "overrides.json checks image model {name}, but the catalog has no such entry"
+            ));
+        };
+        let listed = |provider: &str, id: &str| upstream.get(provider)?.models.get(id);
+        let found = listed(source_of(&check.provider), &check.id).or_else(|| {
+            check
+                .like
+                .as_ref()
+                .and_then(|like| listed(&like.provider, &like.id))
+        });
+        let Some(up) = found else {
+            if let Some(rep) = report
+                .providers
+                .iter_mut()
+                .find(|p| p.name == check.provider)
+            {
+                rep.drift.push(format!(
+                    "{}: no models.dev entry to check its modalities against",
+                    check.id
+                ));
+            }
+            continue;
+        };
+        let output = up.modalities.as_ref().and_then(|m| m.output.as_ref());
+        if output.is_none_or(|out| out.len() != 1 || out[0] != "image") {
+            return Err(format!(
+                "image model {name}: models.dev says its output is {output:?}, not image only"
+            ));
+        }
+        let input = input_of(up);
+        if input != entry.input {
+            return Err(format!(
+                "image model {name}: models.dev says its input is {input:?}, the catalog says {:?}",
+                entry.input
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Mirrors (see [`MIRRORS`]): copy allowlisted ids from the source provider's
@@ -741,14 +804,25 @@ fn source_of(provider: &str) -> &str {
         .map_or(provider, |(_, source)| *source)
 }
 
-/// Providers in the baseline's order, without the dropped ones.
-fn provider_order(baseline: &[CatalogModel]) -> Vec<String> {
+/// Providers in the baseline's order, without the dropped ones. A provider only
+/// `add` names is placed by id.
+fn provider_order(baseline: &[CatalogModel], add: &[CatalogModel]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for m in baseline {
         if DROPPED_PROVIDERS.contains(&m.provider.as_str()) || out.contains(&m.provider) {
             continue;
         }
         out.push(m.provider.clone());
+    }
+    for m in add {
+        if DROPPED_PROVIDERS.contains(&m.provider.as_str()) || out.contains(&m.provider) {
+            continue;
+        }
+        let at = out
+            .iter()
+            .position(|p| *p > m.provider)
+            .unwrap_or(out.len());
+        out.insert(at, m.provider.clone());
     }
     out
 }

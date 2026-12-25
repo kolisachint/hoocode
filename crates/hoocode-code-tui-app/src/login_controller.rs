@@ -144,6 +144,15 @@ pub fn post_login_model(
     if had_model {
         return PostLoginModel::Keep;
     }
+    let mut own = available
+        .iter()
+        .filter(|m| m.provider == provider_id)
+        .peekable();
+    if own.peek().is_some() && own.all(Model::is_image_only) {
+        return PostLoginModel::Error(format!(
+            "{action_label}. It has image models only: tag one in /scoped-models, and use /model for chat."
+        ));
+    }
     let Some((_, default_id)) = DEFAULT_MODEL_PER_PROVIDER
         .iter()
         .find(|(p, _)| *p == provider_id)

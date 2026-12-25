@@ -733,7 +733,12 @@ pub struct RegistryWithAuth<'a> {
 
 impl ModelSource for RegistryWithAuth<'_> {
     fn all_models(&self) -> Vec<Model> {
-        self.registry.get_all().to_vec()
+        self.registry
+            .get_all()
+            .iter()
+            .filter(|m| !m.is_image_only())
+            .cloned()
+            .collect()
     }
     fn available_models(&self) -> Vec<Model> {
         self.registry

@@ -208,6 +208,13 @@ impl Mode {
                             ));
                             return;
                         }
+                        if let Some(problem) = hoocode_ai_env::api_key_problem(&provider.id, key) {
+                            self.show_error(&format!(
+                                "Failed to save API key for {}: {problem}",
+                                provider.name
+                            ));
+                            return;
+                        }
                         self.auth_storage.set(
                             &provider.id,
                             AuthCredential::ApiKey {

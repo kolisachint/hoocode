@@ -1379,7 +1379,7 @@ fn image_tool(
         let settings = SettingsManager::create_default(&model_cwd);
         let entries = settings.scoped_models().unwrap_or_default();
         let available: Vec<Model> = resolve_registry
-            .get_available(resolve_auth.as_ref())
+            .get_available_with_images(resolve_auth.as_ref())
             .into_iter()
             .cloned()
             .collect();

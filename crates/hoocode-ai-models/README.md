@@ -20,10 +20,16 @@ refreshes what models.dev reports (prices, and new models), and it keeps the
 fields models.dev cannot tell us: `api`, `baseUrl`, `headers`, `compat`,
 `thinkingLevelMap` and `name`.
 
+Image-only models (`Model::is_image_only`, REST endpoints) are not on models.dev under their
+provider, so they are `add` entries in `overrides.json`. Its `image_models` key names the ones
+the sync checks: models.dev's modalities for the entry (or for the `like` entry of another
+provider) must be image-only output and the same input, else the sync fails.
+
 `image-models.json` is not generated, and it is not a copy of any provider's catalog. It is
-the verified list: each row is a chat model (`provider` and `id` in `models.json`, API
-`openai-responses` or `openai-codex-responses`) that a live check saw return an image through
-the hosted `image_generation` tool. Before this change it listed OpenRouter image models; those
+the verified list: each row is a catalog model (`provider` and `id` in `models.json`) that a live check saw return
+an image: a chat model (API `openai-responses` or `openai-codex-responses`) through the hosted
+`image_generation` tool, or an image-only model through its REST endpoint. `maxSource` is the
+longest side of a source image the model takes. Before this change it listed OpenRouter image models; those
 rows are gone.
 
 A row changes only after a live check. Run `scripts/live/check_image_models.py` by hand (it
@@ -62,7 +68,7 @@ with the default `GITHUB_TOKEN` does not trigger CI.
 ## Overrides
 
 `data/overrides.json` holds the hand-maintained rules. The tool reads it on every
-run. It has four keys:
+run. It has five keys:
 
 - `add`: full model entries hoocode ships that models.dev does not list. An entry
   is added only when it is missing, so the file can rebuild the catalog from
@@ -78,6 +84,7 @@ run. It has four keys:
   flags upstream-deprecated ones as "deprecated upstream, kept"), and a
   reviewer moves the confirmed-dead ones here. Nothing is removed automatically,
   so a pinned `scopedModels` id never vanishes without a human saying so.
+- `image_models`: `{ "provider", "id", "like"? }` for image-only entries of `add` (see above).
 - `keep_prices`: providers whose prices are never refreshed from models.dev. Their
   own API is the source of truth (for example `openrouter`). Differences are still
   reported as "prices differ upstream, not applied".

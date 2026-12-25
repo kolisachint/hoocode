@@ -300,7 +300,14 @@ only after a live check passes:
 | `opencode-go/gpt-6-luna` | yes | no |
 | `opencode-go/gpt-5.6-luna` | yes | no |
 | `opencode-go/grok-4.7` | yes | yes |
+| `cloudflare-workers-ai/@cf/black-forest-labs/flux-2-klein-4b` | yes | yes |
+| `agnes/agnes-image-2.5-flash` | yes | yes |
 
-Only `opencode-go/gpt-6-luna` takes the aspect ratio as a size. The other models get
-the shape in the prompt, and the image may come out in another shape. The result says
-so.
+`opencode-go/gpt-6-luna`, the Cloudflare model and the Agnes model take the aspect ratio as
+a size. The other models get the shape in the prompt, and the image may come out in
+another shape. The result says so.
+
+The last two are **image-only models**: tag one with `i` as above; they are never chat
+models. Both sign in with `/login`, **Use an API key** (see [sign-in](login.md#image-providers)).
+The Cloudflare model takes a source image under 512×512, so hoocode scales a larger one
+down before an edit.

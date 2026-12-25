@@ -177,7 +177,8 @@ fn sync_image_tags(state: &mut State) {
     let enabled = &state.enabled;
     for (id, extras) in state.extras.iter_mut() {
         if extras.image.is_some() {
-            extras.image = Some(if is_enabled(enabled, id) {
+            let image_only = state.models.get(id).is_some_and(Model::is_image_only);
+            extras.image = Some(if !image_only && is_enabled(enabled, id) {
                 ImageUse::Also
             } else {
                 ImageUse::Only
@@ -192,7 +193,13 @@ fn output_fact(item: &Item) -> Option<&'static str> {
     match item.extras.image {
         Some(ImageUse::Also) => Some("image model"),
         Some(ImageUse::Only) => Some("image model only"),
-        None => image_model(&item.model.provider, &item.model.id).map(|_| "text + image"),
+        None => image_model(&item.model.provider, &item.model.id).map(|_| {
+            if item.model.is_image_only() {
+                "image only"
+            } else {
+                "text + image"
+            }
+        }),
     }
 }
 
@@ -241,6 +248,8 @@ struct State {
     enabled: EnabledIds,
     /// Per model, kept even while the model is disabled, so re-enabling it in
     /// the same session restores its effort and category.
+    /// `all` without the image-only models: the ones that can be on.
+    chat: Vec<String>,
     extras: HashMap<String, Extras>,
     filtered: Vec<Item>,
     cursor: PickerCursor,
@@ -257,7 +266,7 @@ impl State {
             .filter_map(|id| {
                 let model = self.models.get(&id)?.clone();
                 Some(Item {
-                    enabled: is_enabled(&self.enabled, &id),
+                    enabled: !model.is_image_only() && is_enabled(&self.enabled, &id),
                     extras: self.extras.get(&id).cloned().unwrap_or_default(),
                     full_id: id,
                     model,
@@ -270,8 +279,8 @@ impl State {
     /// are saved.
     fn count_text(&self) -> String {
         let on = match &self.enabled {
-            None => format!("all {} on", self.all.len()),
-            Some(ids) => format!("{} of {} on", ids.len(), self.all.len()),
+            None => format!("all {} on", self.chat.len()),
+            Some(ids) => format!("{} of {} on", ids.len(), self.chat.len()),
         };
         if self.dirty {
             format!("{on} · unsaved, this session only")
@@ -360,12 +369,11 @@ impl State {
         let pal = Palette::current();
         let window = self.cursor.window();
         let selected = self.cursor.selected();
-        let all_enabled = self.enabled.is_none();
         let rows = window
             .clone()
             .map(|i| {
                 let item = &self.filtered[i];
-                let on = all_enabled || item.enabled;
+                let on = item.enabled;
                 let primary = vec![
                     (item.model.provider.clone(), pal.dim()),
                     (
@@ -434,7 +442,10 @@ impl ScopedModelsSelectorComponent {
             };
             // An `only` entry is an image tag, not chat scope: it does not enable
             // the row. With no chat entries left, every model is on (the default).
-            if entry.image != Some(ImageUse::Only) && !enabled_ids.contains(&entry.model) {
+            if entry.image != Some(ImageUse::Only)
+                && !model.is_image_only()
+                && !enabled_ids.contains(&entry.model)
+            {
                 enabled_ids.push(entry.model.clone());
             }
             // A model named twice keeps its first entry's settings and the tag of either.
@@ -456,9 +467,15 @@ impl ScopedModelsSelectorComponent {
                 },
             );
         }
+        let chat = all
+            .iter()
+            .filter(|id| !models[*id].is_image_only())
+            .cloned()
+            .collect();
         let mut state = State {
             models,
             all,
+            chat,
             enabled: (!enabled_ids.is_empty()).then_some(enabled_ids),
             extras,
             filtered: Vec::new(),
@@ -579,7 +596,7 @@ impl ScopedModelsSelectorComponent {
         };
         let ids: Vec<String> = match &state.enabled {
             Some(ids) => ids.clone(),
-            None => state.all.clone(),
+            None => state.chat.clone(),
         };
         let mut entries: Vec<ScopedModel> = ids
             .iter()
@@ -608,7 +625,7 @@ impl ScopedModelsSelectorComponent {
         let plain_chat = chat
             .iter()
             .all(|e| e.effort.is_none() && e.category.is_none() && e.alias.is_none())
-            && chat.iter().map(|e| &e.model).eq(state.all.iter());
+            && chat.iter().map(|e| &e.model).eq(state.chat.iter());
         if plain_chat {
             return entries
                 .into_iter()
@@ -792,6 +809,13 @@ impl Component for ScopedModelsSelectorComponent {
                 )
             };
             if let Some(item) = item {
+                if !self.state.borrow().chat.contains(&item) {
+                    let image = key_text("app.models.image");
+                    self.state.borrow_mut().notice = Some(format!(
+                        "Image only, not a chat model. Press {image} to tag it."
+                    ));
+                    return;
+                }
                 self.apply(toggle(&enabled, &item));
             }
             return;
@@ -802,10 +826,14 @@ impl Component for ScopedModelsSelectorComponent {
             let targets = self.search_targets();
             let next = {
                 let state = self.state.borrow();
+                let targets = targets.map(|mut ids| {
+                    ids.retain(|id| state.chat.contains(id));
+                    ids
+                });
                 if enable {
-                    enable_all(&state.enabled, &state.all, targets.as_deref())
+                    enable_all(&state.enabled, &state.chat, targets.as_deref())
                 } else {
-                    clear_all(&state.enabled, &state.all, targets.as_deref())
+                    clear_all(&state.enabled, &state.chat, targets.as_deref())
                 }
             };
             self.apply(next);
@@ -818,15 +846,17 @@ impl Component for ScopedModelsSelectorComponent {
                 state.filtered.get(state.cursor.selected()).map(|item| {
                     let provider = &item.model.provider;
                     let ids: Vec<String> = state
-                        .all
+                        .chat
                         .iter()
                         .filter(|id| &state.models[*id].provider == provider)
                         .cloned()
                         .collect();
-                    if ids.iter().all(|id| is_enabled(&state.enabled, id)) {
-                        clear_all(&state.enabled, &state.all, Some(&ids))
+                    if ids.is_empty() {
+                        state.enabled.clone()
+                    } else if ids.iter().all(|id| is_enabled(&state.enabled, id)) {
+                        clear_all(&state.enabled, &state.chat, Some(&ids))
                     } else {
-                        enable_all(&state.enabled, &state.all, Some(&ids))
+                        enable_all(&state.enabled, &state.chat, Some(&ids))
                     }
                 })
             };

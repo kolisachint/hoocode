@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use hoocode_ai_models::{get_model, image_models};
+use hoocode_ai_models::{get_model, get_models, get_providers, image_model, image_models};
 
 fn valid_date(date: &str) -> bool {
     let parts: Vec<&str> = date.split('-').collect();
@@ -32,10 +32,11 @@ fn every_row_is_a_catalog_model_that_can_take_the_request() {
         let model = get_model(&row.provider, &row.id)
             .unwrap_or_else(|| panic!("{}/{} is in models.json", row.provider, row.id));
         assert!(
-            matches!(
-                model.api.as_str(),
-                "openai-responses" | "openai-codex-responses"
-            ),
+            model.is_image_only()
+                || matches!(
+                    model.api.as_str(),
+                    "openai-responses" | "openai-codex-responses"
+                ),
             "{}/{} has api {}",
             row.provider,
             row.id,
@@ -87,6 +88,23 @@ fn no_provider_and_id_pair_is_listed_twice() {
             "{}/{} is listed twice",
             row.provider,
             row.id
+        );
+    }
+}
+
+/// An image-only model can do nothing but make images, so it must be on the list.
+#[test]
+fn every_image_only_catalog_model_is_listed() {
+    for model in get_providers()
+        .into_iter()
+        .flat_map(get_models)
+        .filter(|m| m.is_image_only())
+    {
+        assert!(
+            image_model(&model.provider, &model.id).is_some(),
+            "{}/{} is image-only but not in image-models.json",
+            model.provider,
+            model.id
         );
     }
 }

@@ -355,8 +355,17 @@ impl ModelRegistry {
         &self.models
     }
 
-    /// Models whose provider has auth configured.
+    /// Chat models whose provider has auth configured.
     pub fn get_available(&self, auth: &dyn AuthLookup) -> Vec<&Model> {
+        self.get_available_with_images(auth)
+            .into_iter()
+            .filter(|m| !m.is_image_only())
+            .collect()
+    }
+
+    /// [`Self::get_available`] and the image-only models too, for choosing the
+    /// image model.
+    pub fn get_available_with_images(&self, auth: &dyn AuthLookup) -> Vec<&Model> {
         self.models
             .iter()
             .filter(|m| self.has_configured_auth(m, auth))

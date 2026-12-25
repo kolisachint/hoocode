@@ -369,6 +369,10 @@ rpc (`--mode rpc`):
 | 2026-12-23 | Only verified image models can be used: the list is `image-models.json`, and a row is added only after the live check passes. Decided with the user. |
 | 2026-12-23 | Image is build mode only, and not in print, json or subagent runs. It is off by default (`enableImage`). It works in the TUI, rpc and app-server. Decided with the user. |
 | 2026-12-23 | No retry and no fallback to another model when an image fails. The failure says why and ends with `Not retried.`. Decided with the user. |
+| 2026-12-25 | Image-only REST models (Cloudflare `flux-2-klein-4b`, Agnes `agnes-image-2.5-flash`) are image providers: modules in `hoocode-ai-provider-openai` (`images/`), no new crate and no chat provider. Decided with the user. |
+| 2026-12-25 | An image-only model is marked by its `api` (`IMAGE_ONLY_APIS` in `hoocode-ai-types`). It is in the catalog and `/scoped-models`, and never a chat model. |
+| 2026-12-25 | The Cloudflare account id is not stored: `CLOUDFLARE_ACCOUNT_ID`, else the one account the token lists. A Global API key (`cfk_`) is refused. |
+| 2026-12-25 | The `Image` tool's text asks the chat model for one rich prompt: exact wording in quotes, counts stated, what should be there, and `Read` when the content matters. Decided with the user. |
 | 2026-12-23 | `Image` is a row of the Tools list in `/settings`, with its schema cost, and its value is `enableImage`. `/scoped-models` (the `i` tag) is the one home for its model. The Image row shows the tagged model. Decided with the user. |
 
 ## Open

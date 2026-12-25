@@ -1,5 +1,25 @@
 [
  {
+  "id": "agnes-image-2.5-flash",
+  "name": "Agnes Image 2.5 Flash",
+  "api": "agnes-images",
+  "provider": "agnes",
+  "baseUrl": "https://apihub.agnes-ai.com/v1",
+  "reasoning": false,
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 0,
+   "output": 0,
+   "cacheRead": 0,
+   "cacheWrite": 0
+  },
+  "contextWindow": 8192,
+  "maxTokens": 8192
+ },
+ {
   "id": "claude-fable-5",
   "name": "Claude Fable 5",
   "api": "anthropic-messages",
@@ -472,6 +492,26 @@
   },
   "contextWindow": 262144,
   "maxTokens": 40960
+ },
+ {
+  "id": "@cf/black-forest-labs/flux-2-klein-4b",
+  "name": "FLUX.2 [klein] 4B",
+  "api": "cloudflare-workers-ai-images",
+  "provider": "cloudflare-workers-ai",
+  "baseUrl": "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/run",
+  "reasoning": false,
+  "input": [
+   "text",
+   "image"
+  ],
+  "cost": {
+   "input": 0,
+   "output": 0,
+   "cacheRead": 0,
+   "cacheWrite": 0
+  },
+  "contextWindow": 8192,
+  "maxTokens": 8192
  },
  {
   "id": "deepseek-v4-flash",

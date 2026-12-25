@@ -18,6 +18,21 @@ Sign out with **`/logout`**, which removes the saved login for one provider.
 
 GitHub Copilot does not use a callback port. It shows a code to enter at GitHub instead.
 
+## Image providers
+
+These two make and edit images for the `Image` tool only (see
+[configuration](configuration.md)). Run `/login`, choose **Use an API key**, and pick the
+provider, or set the variable.
+
+| Shown in `/login` as | Key | Variable |
+|---|---|---|
+| Cloudflare Workers AI | An API token with Workers AI permission. A Global API key (`cfk_…`) is refused | `CLOUDFLARE_API_KEY` |
+| Agnes AI | An API key from Agnes AI | `AGNES_API_KEY` |
+
+hoocode asks Cloudflare which account the token belongs to. If the token lists more than
+one account, or cannot list them, set `CLOUDFLARE_ACCOUNT_ID`. Cloudflare's free tier has
+a daily limit; past it an image fails with a quota error.
+
 ## Google logins just work
 
 Both Google providers ship the public installed-app OAuth client their upstream

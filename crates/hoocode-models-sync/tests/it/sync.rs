@@ -2,8 +2,8 @@
 //! models.dev shape; `tests/fixtures/models-dev.json` covers every rule.
 
 use hoocode_models_sync::{
-    parse_catalog, sync, to_json, CatalogModel, Cost, ModelKey, Overrides, Sync, UpProvider,
-    Upstream,
+    parse_catalog, sync, to_json, CatalogModel, Cost, ImageCheck, ModelKey, Overrides, Sync,
+    UpProvider, Upstream,
 };
 
 fn baseline() -> Vec<CatalogModel> {
@@ -421,4 +421,70 @@ fn the_report_names_each_change() {
         "{text}"
     );
     assert!(text.contains("not on models.dev: kept as is"));
+}
+
+/// An image-only entry of a provider the catalog did not have, checked against
+/// models.dev's listing under `like`.
+fn with_image_model() -> (Overrides, Upstream) {
+    let mut o = overrides();
+    let mut entry = o.add[0].clone();
+    entry.provider = "cerebras".into();
+    entry.id = "pic".into();
+    entry.api = "agnes-images".into();
+    entry.input = vec!["text".into(), "image".into()];
+    o.add.push(entry);
+    o.image_models.push(ImageCheck {
+        provider: "cerebras".into(),
+        id: "pic".into(),
+        like: Some(ModelKey {
+            provider: "maker".into(),
+            id: "pic".into(),
+        }),
+    });
+    let mut data = upstream();
+    let maker: UpProvider = serde_json::from_value(serde_json::json!({
+        "models": {"pic": {"modalities": {"input": ["text", "image"], "output": ["image"]}}}
+    }))
+    .unwrap();
+    data.insert("maker".into(), maker);
+    (o, data)
+}
+
+#[test]
+fn an_add_only_provider_takes_its_place_by_id() {
+    let (o, data) = with_image_model();
+    let first = sync(&baseline(), &data, &o).unwrap();
+    let mut providers: Vec<&str> = first.models.iter().map(|m| m.provider.as_str()).collect();
+    providers.dedup();
+    assert_eq!(providers[..2], ["anthropic", "cerebras"], "{providers:?}");
+    let second = sync(&first.models, &data, &o).unwrap();
+    assert_eq!(second.models, first.models);
+}
+
+#[test]
+fn an_image_model_that_models_dev_contradicts_is_an_error() {
+    let (mut o, data) = with_image_model();
+    o.add.last_mut().unwrap().input = vec!["text".into()];
+    let err = sync(&baseline(), &data, &o).unwrap_err();
+    assert!(
+        err.contains("cerebras/pic") && err.contains("input"),
+        "{err}"
+    );
+
+    let (o, mut data) = with_image_model();
+    let text: UpProvider = serde_json::from_value(serde_json::json!({
+        "models": {"pic": {"modalities": {"input": ["text", "image"], "output": ["text"]}}}
+    }))
+    .unwrap();
+    data.insert("maker".into(), text);
+    let err = sync(&baseline(), &data, &o).unwrap_err();
+    assert!(err.contains("not image only"), "{err}");
+}
+
+#[test]
+fn an_image_model_models_dev_does_not_list_is_reported() {
+    let (o, mut data) = with_image_model();
+    data.remove("maker");
+    let out = sync(&baseline(), &data, &o).unwrap();
+    assert!(out.report.render().contains("no models.dev entry to check"));
 }

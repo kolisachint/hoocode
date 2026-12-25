@@ -1,0 +1,234 @@
+//! The image backends against a scripted server.
+
+use hoocode_ai_stream::testing::{serve_script, Recorded};
+use hoocode_ai_types::{
+    AssistantMessage, Content, Context, ImageContent, Message, Model, ModelCost, OnPayload,
+    SimpleStreamOptions, StopReason, TextContent, UserContent, UserMessage,
+};
+use serde_json::{json, Value};
+
+const OK: &str = "HTTP/1.1 200 OK";
+const JSON: &str = "application/json";
+
+fn model(api: &str, provider: &str, base_url: String) -> Model {
+    Model {
+        id: "m1".into(),
+        name: "M".into(),
+        api: api.into(),
+        provider: provider.into(),
+        base_url,
+        reasoning: false,
+        thinking_level_map: None,
+        input: vec!["text".into(), "image".into()],
+        cost: ModelCost::default(),
+        context_window: 8192,
+        max_tokens: 8192,
+        headers: None,
+        compat: None,
+    }
+}
+
+fn context(source: Option<&str>) -> Context {
+    let mut blocks = Vec::new();
+    if let Some(data) = source {
+        blocks.push(Content::Image(ImageContent {
+            data: data.into(),
+            media_type: "image/png".into(),
+        }));
+    }
+    blocks.push(Content::Text(TextContent::new("a fox")));
+    Context::new(
+        "system".into(),
+        vec![Message::User(UserMessage {
+            content: UserContent::Blocks(blocks),
+            timestamp: 0,
+        })],
+        Vec::new(),
+    )
+}
+
+/// Options that ask for 16:9, as the `Image` tool's hook does.
+fn options(key: &str) -> SimpleStreamOptions {
+    SimpleStreamOptions {
+        api_key: Some(key.into()),
+        on_payload: Some(OnPayload::sync(|payload: &Value, _: &Model| {
+            let mut payload = payload.clone();
+            payload["aspect_ratio"] = json!("16:9");
+            Some(payload)
+        })),
+        ..Default::default()
+    }
+}
+
+fn run(model: Model, source: Option<&str>, key: &str) -> AssistantMessage {
+    super::stream(model, context(source), options(key))
+        .expect("the request starts")
+        .result_blocking()
+}
+
+fn image(message: &AssistantMessage) -> (&str, &str) {
+    match message.content.first() {
+        Some(Content::Image(image)) => (&image.data, &image.media_type),
+        _ => panic!("no image: {:?}", message.error_message),
+    }
+}
+
+fn has_field(request: &Recorded, name: &str, value: &str) -> bool {
+    request
+        .body
+        .contains(&format!("name=\"{name}\"\r\n\r\n{value}\r\n"))
+}
+
+#[test]
+fn cloudflare_sends_a_form_and_reads_the_image() {
+    let server = serve_script(vec![(OK, JSON, r#"{"result":{"image":"/9j/AA"}}"#)]);
+    let model = model(
+        "cloudflare-workers-ai-images",
+        "cloudflare-workers-ai",
+        server.base_url.clone(),
+    );
+    // "aGVsbG8=" is "hello": the source goes as bytes, not as base64.
+    let message = run(model, Some("aGVsbG8="), "token");
+    assert_eq!(message.stop_reason, StopReason::Stop);
+    assert_eq!(image(&message), ("/9j/AA", "image/jpeg"));
+    let request = &server.requests()[0];
+    assert_eq!(request.path, "/m1");
+    assert_eq!(request.header("authorization"), Some("Bearer token"));
+    assert!(has_field(request, "prompt", "a fox"), "{}", request.body);
+    assert!(has_field(request, "width", "1824"), "{}", request.body);
+    assert!(has_field(request, "height", "1024"), "{}", request.body);
+    assert!(request.body.contains("name=\"input_image_0\""));
+    assert!(request
+        .body
+        .contains("Content-Type: image/png\r\n\r\nhello\r\n"));
+    assert!(!request.body.contains("name=\"model\""));
+}
+
+#[test]
+fn cloudflare_finds_the_one_account_of_the_token() {
+    let server = serve_script(vec![
+        (OK, JSON, r#"{"result":[{"id":"acct1"}]}"#),
+        (OK, JSON, r#"{"result":{"image":"/9j/AA"}}"#),
+        (OK, JSON, r#"{"result":{"image":"/9j/AA"}}"#),
+    ]);
+    let base = format!(
+        "{}/client/v4/accounts/{{CLOUDFLARE_ACCOUNT_ID}}/ai/run",
+        server.base_url
+    );
+    let model = model(
+        "cloudflare-workers-ai-images",
+        "cloudflare-workers-ai",
+        base,
+    );
+    // The env override would skip the lookup.
+    if std::env::var_os("CLOUDFLARE_ACCOUNT_ID").is_some() {
+        return;
+    }
+    run(model.clone(), None, "lookup-token");
+    run(model, None, "lookup-token");
+    let paths: Vec<String> = server.requests().into_iter().map(|r| r.path).collect();
+    assert_eq!(
+        paths,
+        [
+            "/client/v4/accounts",
+            "/client/v4/accounts/acct1/ai/run/m1",
+            "/client/v4/accounts/acct1/ai/run/m1",
+        ]
+    );
+}
+
+#[test]
+fn cloudflare_names_the_account_variable_when_the_token_has_two() {
+    let server = serve_script(vec![(OK, JSON, r#"{"result":[{"id":"a"},{"id":"b"}]}"#)]);
+    let base = format!(
+        "{}/client/v4/accounts/{{CLOUDFLARE_ACCOUNT_ID}}/ai/run",
+        server.base_url
+    );
+    let model = model(
+        "cloudflare-workers-ai-images",
+        "cloudflare-workers-ai",
+        base,
+    );
+    if std::env::var_os("CLOUDFLARE_ACCOUNT_ID").is_some() {
+        return;
+    }
+    let message = run(model, None, "two-accounts");
+    assert_eq!(message.stop_reason, StopReason::Error);
+    let error = message.error_message.unwrap_or_default();
+    assert!(error.contains("CLOUDFLARE_ACCOUNT_ID"), "{error}");
+}
+
+#[test]
+fn cloudflare_refuses_a_global_api_key() {
+    let model = model(
+        "cloudflare-workers-ai-images",
+        "cloudflare-workers-ai",
+        "http://127.0.0.1:0".into(),
+    );
+    let error = super::stream(model, context(None), options("cfk_abc"))
+        .err()
+        .expect("refused");
+    assert!(error.to_string().contains("Global API key"), "{error}");
+}
+
+#[test]
+fn a_refused_request_names_status_code_and_message() {
+    let server = serve_script(vec![(
+        "HTTP/1.1 429 Too Many Requests",
+        JSON,
+        r#"{"success":false,"errors":[{"code":3036,"message":"daily allocation used"}]}"#,
+    )]);
+    let model = model(
+        "cloudflare-workers-ai-images",
+        "cloudflare-workers-ai",
+        server.base_url.clone(),
+    );
+    let message = run(model, None, "token");
+    assert_eq!(message.stop_reason, StopReason::Error);
+    assert_eq!(
+        message.error_message.as_deref(),
+        Some("HTTP 429: 3036 daily allocation used")
+    );
+}
+
+#[test]
+fn agnes_asks_for_base64_and_reads_it() {
+    let reply = r#"{"data":[{"url":"https://x.invalid/a.png","b64_json":"iVBORw0"}]}"#;
+    let server = serve_script(vec![(OK, JSON, reply), (OK, JSON, reply)]);
+    let model = model("agnes-images", "agnes", server.base_url.clone());
+    let message = run(model.clone(), None, "k");
+    assert_eq!(image(&message), ("iVBORw0", "image/png"));
+    run(model, Some("aGVsbG8="), "k");
+    let requests = server.requests();
+    assert_eq!(requests[0].path, "/images/generations");
+    assert_eq!(
+        requests[0].json(),
+        json!({
+            "model": "m1", "prompt": "a fox", "size": "1K", "ratio": "16:9",
+            "return_base64": true, "extra_body": {"response_format": "b64_json"},
+        })
+    );
+    assert_eq!(
+        requests[1].json(),
+        json!({
+            "model": "m1", "prompt": "a fox", "size": "1K", "ratio": "16:9",
+            "extra_body": {
+                "response_format": "b64_json",
+                "image": ["data:image/png;base64,aGVsbG8="],
+            },
+        })
+    );
+}
+
+#[test]
+fn agnes_never_downloads_over_plain_http() {
+    let reply = r#"{"data":[{"url":"http://127.0.0.1:1/a.png"}]}"#;
+    let server = serve_script(vec![(OK, JSON, reply)]);
+    let model = model("agnes-images", "agnes", server.base_url.clone());
+    let message = run(model, None, "k");
+    assert_eq!(
+        message.error_message.as_deref(),
+        Some("the image URL in the reply is not https")
+    );
+    assert_eq!(server.requests().len(), 1);
+}

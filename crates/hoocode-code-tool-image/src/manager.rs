@@ -426,13 +426,15 @@ async fn generate(
     }
 
     let source = match &canonical.source {
-        Some(path) => Some(load_source_off_thread(path.clone()).await?),
+        Some(path) => Some(load_source_off_thread(path.clone(), entry.max_source).await?),
         None => None,
     };
     let ratio = canonical.ratio;
+    // A REST endpoint that follows sizes gets the ratio as a field, not in words.
+    let image_only = model.is_image_only();
     let context = build_context(
         &canonical.prompt,
-        ratio,
+        ratio.filter(|_| !(image_only && entry.sizes)),
         source
             .as_ref()
             .map(|(mime, data)| (mime.as_str(), data.as_str())),
@@ -451,7 +453,7 @@ async fn generate(
     let request = request_options(
         new_session_id(),
         child.clone(),
-        BodyShape::new(entry, ratio),
+        BodyShape::new(entry, image_only, ratio),
     );
     let forward = signal.map(|parent| {
         let child = child.clone();
@@ -497,14 +499,18 @@ async fn await_answer(
 }
 
 /// Reads the source on the tools pool, so the file and the resize do not block an io worker.
-async fn load_source_off_thread(path: PathBuf) -> Result<(String, String), Failure> {
-    hoocode_runtime::run_blocking(move || load_source(&path))
+async fn load_source_off_thread(
+    path: PathBuf,
+    max_side: Option<u32>,
+) -> Result<(String, String), Failure> {
+    hoocode_runtime::run_blocking(move || load_source(&path, max_side))
         .await
         .unwrap_or_else(|_| Err(stopped(false)))
 }
 
-/// Reads the source for the model: the bytes as base64, resized to the defaults when needed.
-fn load_source(path: &Path) -> Result<(String, String), Failure> {
+/// Reads the source for the model: the bytes as base64, resized to the defaults (or to
+/// the model's longest side) when needed.
+fn load_source(path: &Path, max_side: Option<u32>) -> Result<(String, String), Failure> {
     let bytes = std::fs::read(path).map_err(|e| {
         Failure::plain(
             Reason::Error,
@@ -518,13 +524,17 @@ fn load_source(path: &Path) -> Result<(String, String), Failure> {
         )
     })?;
     let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
-    let resized =
-        resize_image(&data, Some(mime), ImageResizeOptions::default()).ok_or_else(|| {
-            Failure::plain(
-                Reason::Error,
-                "the source image could not be prepared for the model.",
-            )
-        })?;
+    let mut options = ImageResizeOptions::default();
+    if let Some(side) = max_side {
+        options.max_width = side;
+        options.max_height = side;
+    }
+    let resized = resize_image(&data, Some(mime), options).ok_or_else(|| {
+        Failure::plain(
+            Reason::Error,
+            "the source image could not be prepared for the model.",
+        )
+    })?;
     Ok((resized.mime_type, resized.data))
 }
 
