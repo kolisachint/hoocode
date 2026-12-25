@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.29] - 2026-12-25
+
 ### Added: image size (2026-12-25)
 - **The `Image` tool takes `size`: `1K` (the default), `2K` or `4K`.** Agnes makes all three; another model refuses 2K and 4K before you are asked. The approval shows the size.
 - **Images up to 64 MB** can be received and edited (was 20 MB), since a 4K PNG can be that large.
