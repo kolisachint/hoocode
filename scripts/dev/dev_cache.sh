@@ -27,7 +27,9 @@
 #                            8 hex>-<Cargo.lock sha256, 16 hex>
 #   publish <outdir>         upload <outdir>/<key>.tar.* to the `dev-cache` prerelease
 #                            (CI; needs gh and GH_TOKEN), keep this host's newest 3
-#                            keys, and set this host's line in the release notes
+#                            keys, and set this host's line in the release notes.
+#                            Uploads go to tmp-* names first, with a time limit and
+#                            retries, then replace the old assets (.sha256 last)
 #   pack <outdir>            write <outdir>/<key>.tar.gz and, when zstd is installed,
 #                            <key>.tar.zst, each with a .sha256, from the target dir.
 #                            The gzip copy serves sessions without zstd
@@ -39,7 +41,8 @@
 #   mtimes                   run the fetch mtime step on the target dir (testing)
 #
 # Env: CARGO_TARGET_DIR (default <repo>/target), HOOCODE_DEVCACHE=0 disables fetch,
-# HOOCODE_DEVCACHE_URL overrides the release download URL (testing).
+# HOOCODE_DEVCACHE_URL overrides the release download URL (testing),
+# HOOCODE_DEVCACHE_UPLOAD_TIMEOUT the seconds one publish upload may take (300).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -477,6 +480,72 @@ cmd_fetch() {
   return 0
 }
 
+# Runs "$@", killing it after $1 seconds (returns 124). macOS has no timeout(1).
+with_timeout() {
+  local limit="$1" pid start=$SECONDS
+  shift
+  "$@" &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    if ((SECONDS - start >= limit)); then
+      kill "$pid" 2>/dev/null || true
+      sleep 1
+      kill -9 "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      echo "dev_cache: timed out after ${limit}s" >&2
+      return 124
+    fi
+    sleep 1
+  done
+  wait "$pid"
+}
+
+# Deletes the assets of release $2 (repo $1) named $3, except asset id $4.
+delete_named() {
+  local repo="$1" rel_id="$2" name="$3" keep="${4:-}" ids id
+  ids="$(with_timeout 60 gh api --paginate "repos/$repo/releases/$rel_id/assets" \
+    --jq ".[] | select(.name == \"$name\") | .id")" || return 1
+  for id in $ids; do
+    [[ "$id" == "$keep" ]] && continue
+    with_timeout 60 gh api -X DELETE "repos/$repo/releases/assets/$id" || return 1
+  done
+}
+
+# Uploads file $3 to release $2 (repo $1) as asset $4 and prints the asset id.
+# Up to 3 attempts; a failed one can leave a partial asset of that name, which
+# is deleted before the next.
+upload_asset() {
+  local repo="$1" rel_id="$2" file="$3" name="$4" try id
+  for try in 1 2 3; do
+    if delete_named "$repo" "$rel_id" "$name" &&
+      id="$(with_timeout "${HOOCODE_DEVCACHE_UPLOAD_TIMEOUT:-300}" \
+        gh api -X POST -H "Content-Type: application/octet-stream" \
+        "https://uploads.github.com/repos/$repo/releases/$rel_id/assets?name=$name" \
+        --input "$file" --jq .id)" && [[ -n "$id" ]]; then
+      printf '%s\n' "$id"
+      return 0
+    fi
+    echo "dev_cache: upload of $name failed (attempt $try of 3)" >&2
+    sleep $((try * 5))
+  done
+  return 1
+}
+
+# Replaces asset $3 of release $2 (repo $1) with the uploaded asset id $4:
+# deletes the old one, then renames. Up to 3 attempts.
+swap_asset() {
+  local repo="$1" rel_id="$2" name="$3" id="$4" try
+  for try in 1 2 3; do
+    if delete_named "$repo" "$rel_id" "$name" "$id" &&
+      with_timeout 60 gh api -X PATCH "repos/$repo/releases/assets/$id" -f name="$name" >/dev/null; then
+      return 0
+    fi
+    echo "dev_cache: replacing $name failed (attempt $try of 3)" >&2
+    sleep $((try * 5))
+  done
+  return 1
+}
+
 # CI only. Uploads <outdir>/<key>.tar.* (from pack) to the `dev-cache`
 # prerelease, replacing assets of the same name; deletes this host's assets
 # beyond the newest 12 (3 keys x zst and gz with their sums); sets this host's
@@ -499,15 +568,34 @@ cmd_publish() {
       -f name="$tag" -f body='Prebuilt dev cache. Not a release.' -F prerelease=true >/dev/null || true
   fi
   rel_id="$(gh api "repos/$repo/releases/tags/$tag" --jq .id)" || die "no $tag release"
+  # Temporary names start with "tmp-", so neither fetch (exact names) nor the
+  # prune below (names starting "dev-cache-<host>-") sees them. First remove
+  # what a killed run of this slot left.
+  local ids prefix="tmp-"
+  ids="$(with_timeout 60 gh api --paginate "repos/$repo/releases/$rel_id/assets" \
+    --jq ".[] | select((.name | startswith(\"${prefix}dev-cache-$host-\")) and (.name | contains(\"-$home-\"))) | .id")" ||
+    die "cannot list the assets"
+  for id in $ids; do
+    with_timeout 60 gh api -X DELETE "repos/$repo/releases/assets/$id" || true
+  done
+  # Upload everything before touching the old assets, so a hung or failed upload
+  # leaves them in place. Archives first, their sums last.
+  local -a files new_ids
   for f in "$outdir/$k".tar.*; do
+    [[ "$f" == *.sha256 ]] || files+=("$f")
+  done
+  for f in "$outdir/$k".tar.*.sha256; do
+    [[ -f "$f" ]] && files+=("$f")
+  done
+  for f in "${files[@]}"; do
     name="$(basename "$f")"
-    for id in $(gh api --paginate "repos/$repo/releases/$rel_id/assets" \
-      --jq ".[] | select(.name == \"$name\") | .id"); do
-      gh api -X DELETE "repos/$repo/releases/assets/$id"
-    done
-    gh api -X POST -H "Content-Type: application/octet-stream" \
-      "https://uploads.github.com/repos/$repo/releases/$rel_id/assets?name=$name" \
-      --input "$f" >/dev/null
+    id="$(upload_asset "$repo" "$rel_id" "$f" "$prefix$name")" || die "cannot upload $name"
+    new_ids+=("$id")
+  done
+  local i
+  for ((i = 0; i < ${#files[@]}; i++)); do
+    name="$(basename "${files[i]}")"
+    swap_asset "$repo" "$rel_id" "$name" "${new_ids[i]}" || die "cannot replace $name"
   done
   gh api --paginate "repos/$repo/releases/$rel_id/assets" \
     --jq ".[] | select((.name | startswith(\"dev-cache-$host-\")) and (.name | contains(\"-$home-\"))) | [.created_at, .id] | @tsv" |

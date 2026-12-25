@@ -4,8 +4,10 @@
 # `cargo nextest run --workspace --no-run` in the background so the first real
 # build in a session is warm.
 #
-# - Returns at once. The build runs detached (setsid + nohup) and logs to
-#   <target>/warmup.log.
+# - Returns at once. The build runs detached (nohup, plus setsid where there is
+#   one) and logs to <target>/warmup.log.
+# - macOS (8 GB machine): only fetches the prebuilt cache (dev_cache.sh fetch).
+#   No workspace build, and no stamp.
 # - Idempotent: a stamp file <target>/.warmup-stamp records the Cargo.lock and
 #   rustc version it was built for. The stamp is trusted for
 #   HOOCODE_WARMUP_MAX_AGE_DAYS (default 3, the same as prune_target.sh), so a
@@ -80,6 +82,11 @@ run_build() {
   # build never sees a half-unpacked target. Always exits 0.
   bash "$REPO/scripts/dev/dev_cache.sh" fetch || true
 
+  if [[ "$(uname -s)" == Darwin ]]; then
+    note "macOS: dev-cache fetch only, no workspace build $(date -u +%FT%TZ)"
+    exit 0
+  fi
+
   if cargo nextest --version >/dev/null 2>&1; then
     nice -n 10 cargo nextest run --workspace --locked --no-run
   else
@@ -133,8 +140,12 @@ main() {
     exit 0
   fi
 
-  setsid nohup bash "${BASH_SOURCE[0]}" --background >>"$LOG" 2>&1 </dev/null &
-  note "started in background (pid $!), log: $LOG"
+  local -a detach=(nohup)
+  command -v setsid >/dev/null 2>&1 && detach=(setsid nohup)
+  "${detach[@]}" bash "${BASH_SOURCE[0]}" --background >>"$LOG" 2>&1 </dev/null &
+  local what="started"
+  [[ "$(uname -s)" == Darwin ]] && what="macOS: dev-cache fetch only (no background build), started"
+  note "$what in background (pid $!), log: $LOG"
   exit 0
 }
 
