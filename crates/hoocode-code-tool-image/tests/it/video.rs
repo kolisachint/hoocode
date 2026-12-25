@@ -14,7 +14,8 @@ use hoocode_ai_types::{
 };
 use hoocode_code_tool_api::{ToolDefinition, ToolError, ToolOrigin};
 use hoocode_code_tool_image::video::{
-    create_video_tool_definition, running_videos, Pending, Timing, VideoBackend, VideoToolOptions,
+    create_video_tool_definition, interrupted_notice, running_videos, Pending, Timing,
+    VideoBackend, VideoToolOptions,
 };
 use serde_json::{json, Value};
 
@@ -58,6 +59,7 @@ struct Fake {
     /// Then "rendering" for ever.
     polls: Mutex<VecDeque<Result<VideoPoll, VideoError>>>,
     download: Option<Vec<u8>>,
+    download_error: Option<VideoError>,
     creates: AtomicUsize,
     poll_count: AtomicUsize,
     requests: Mutex<Vec<VideoRequest>>,
@@ -118,7 +120,10 @@ impl VideoBackend for Backend {
 
     fn download(&self, url: SignedUrl) -> Pending<Vec<u8>> {
         assert_eq!(url.0, SIGNED);
-        ready(Ok(self.0.download.clone().unwrap_or_else(mp4)))
+        match &self.0.download_error {
+            Some(error) => ready(Err(error.clone())),
+            None => ready(Ok(self.0.download.clone().unwrap_or_else(mp4))),
+        }
     }
 }
 
@@ -240,7 +245,10 @@ fn a_source_image_is_an_id_or_a_path_and_drops_the_shape() {
     assert!(err.contains("Leave aspect_ratio out"), "{err}");
     let args = json!({"action": "create", "prompt": "it runs", "source_image": "img-1"});
     let canonical = preflight(&def, &session.ctx, args.clone()).unwrap();
-    assert_eq!(canonical["source_image"], json!(png.to_string_lossy()));
+    assert_eq!(
+        canonical["source_image"],
+        json!(png.canonicalize().unwrap().to_string_lossy())
+    );
     assert!(canonical.get("aspect_ratio").is_none());
     call(&def, &session, "c1", args, None).expect("made");
     let sent = fake.requests.lock().unwrap().remove(0);
@@ -302,7 +310,29 @@ fn a_timeout_keeps_the_job_and_resume_fetches_it_with_one_create() {
 
     // A new definition, as after a restart: only the record on disk is known.
     fake.polls.lock().unwrap().push_back(complete());
-    let result = call(&tool(&fake, LONG), &session, "c2", resume("vid-1"), None).expect("fetched");
+    let file = session.ctx.session_file.as_deref();
+    let notice = interrupted_notice(file).expect("a charged job is waiting");
+    assert!(notice.starts_with("Unfinished video: vid-1."), "{notice}");
+
+    let def = tool(&fake, LONG);
+    let canonical = preflight(&def, &session.ctx, resume("vid-1")).unwrap();
+    let again_call = AgentToolCall {
+        id: "c2".into(),
+        name: "Video".into(),
+        arguments: canonical.clone(),
+        origin: ToolOrigin::BuiltIn,
+    };
+    let text = (def.background_placeholder.as_ref().unwrap())(&again_call, Some(&session.ctx))
+        .expect("placeholder");
+    assert!(
+        text.contains("already paid for; nothing new is charged"),
+        "{text}"
+    );
+    assert!(!text.contains("started"), "{text}");
+    assert_eq!(interrupted_notice(file), None, "it is being waited for");
+    let result =
+        (def.execute)("c2".into(), canonical, None, None, Some(&session.ctx)).expect("fetched");
+    assert_eq!(interrupted_notice(file), None, "saved");
     assert!(text_of(&result).starts_with("vid-1 done."));
     assert_eq!(fake.creates.load(Ordering::SeqCst), 1);
     let again = preflight(&tool(&fake, LONG), &session.ctx, resume("vid-1")).unwrap_err();
@@ -471,4 +501,59 @@ fn a_job_id_that_cannot_be_saved_is_still_polled_and_shown() {
     assert!(err.contains("the job id is job_1"), "{err}");
     assert!(!err.contains("action \"resume\""), "{err}");
     assert!(fake.poll_count.load(Ordering::SeqCst) > 0);
+}
+
+#[test]
+fn a_linked_source_is_named_by_its_real_path_and_a_changed_one_is_not_uploaded() {
+    let session = session();
+    let real = write_png(&images_dir(&session), "img-1.png", 8, 8);
+    let fake = Arc::new(Fake::default());
+    let def = tool(&fake, LONG);
+    #[cfg(unix)]
+    {
+        let link = session.root.path().join("harmless.png");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let args = json!({"action": "create", "prompt": "a", "source_image": "harmless.png"});
+        let canonical = preflight(&def, &session.ctx, args).unwrap();
+        assert_eq!(
+            canonical["source_image"],
+            json!(real.canonicalize().unwrap().to_string_lossy())
+        );
+    }
+    let args = json!({"action": "create", "prompt": "a", "source_image": "img-1"});
+    let canonical = preflight(&def, &session.ctx, args).unwrap();
+    write_png(&images_dir(&session), "img-1.png", 9, 9);
+    let err = error_text((def.execute)(
+        "c1".into(),
+        canonical,
+        None,
+        None,
+        Some(&session.ctx),
+    ));
+    assert!(err.contains("changed after approval"), "{err}");
+    assert_eq!(fake.creates.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_finished_video_that_cannot_be_downloaded_is_not_said_to_be_still_running() {
+    for (transient, says) in [(true, "action \"resume\""), (false, "Magic Hour library")] {
+        let session = session();
+        let fake = Arc::new(Fake {
+            polls: Mutex::new([complete(), complete(), complete()].into()),
+            download_error: Some(VideoError {
+                message: "video download failed: HTTP 000".into(),
+                transient,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let err = error_text(call(&tool(&fake, LONG), &session, "c1", create("a"), None));
+        assert!(
+            err.contains("finished but could not be downloaded"),
+            "{err}"
+        );
+        assert!(!err.contains("continues"), "{err}");
+        assert!(err.contains(says), "{err}");
+        assert_eq!(err.contains("action \"resume\""), transient, "{err}");
+    }
 }

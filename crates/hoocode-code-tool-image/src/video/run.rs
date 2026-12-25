@@ -240,6 +240,8 @@ struct Create {
     resolution: String,
     aspect_ratio: Option<String>,
     source: Option<PathBuf>,
+    /// What `source` held when the user approved.
+    source_hash: Option<String>,
     /// `provider/id`, as approved.
     model: String,
 }
@@ -253,6 +255,7 @@ fn task_of(args: &Value) -> Option<Task> {
             resolution: text_of(args, "resolution")?,
             aspect_ratio: text_of(args, "aspect_ratio"),
             source: text_of(args, "source_image").map(PathBuf::from),
+            source_hash: text_of(args, "source_hash"),
             model: text_of(args, "model")?,
         }))),
         _ => None,
@@ -268,6 +271,7 @@ pub fn placeholder(
     let task = task_of(&call.arguments)?;
     let dir = record::videos_dir(ctx.and_then(|c| c.session_file.as_deref()));
     let model = text_of(&call.arguments, "model")?;
+    let resuming = matches!(task, Task::Resume(_));
     let (claim, title) = match task {
         Task::Create(create) => (
             reserve(&call.id, &dir, None, false),
@@ -285,9 +289,16 @@ pub fn placeholder(
         publish_start(store, &claim.key, &title, &model);
     }
     let id = format_id(claim.id);
+    let path = claim.dir.join(format!("{id}.mp4"));
+    if resuming {
+        return Some(format!(
+            "{id}: fetching a video that is already paid for; nothing new is charged. A message comes to you by itself when it is saved to {}, even after you end your turn. Do not look for the file or wait for it.",
+            path.display()
+        ));
+    }
     Some(format!(
         "{id} started. A video takes a minute or more; the file does not exist yet, so do not look for it or wait for it. A message comes to you by itself when it is ready, even after you end your turn. It will be saved to {}. Never create it again: if the run stops, use action \"resume\" with video \"{id}\". Do other work that is left, or end your turn now.",
-        claim.dir.join(format!("{id}.mp4")).display()
+        path.display()
     ))
 }
 
@@ -439,13 +450,18 @@ async fn run(
     }
 }
 
-fn read_source(path: &Path) -> Result<VideoSource, String> {
+fn read_source(path: &Path, approved: Option<&str>) -> Result<VideoSource, String> {
     let shown = path.display().to_string();
     let media_type = crate::files::check_source_file(path, &shown)?;
     let bytes =
         std::fs::read(path).map_err(|e| format!("the source image could not be read: {e}"))?;
-    if detect_supported_image_mime_type(&bytes) != Some(media_type) {
-        return Err("the source image changed while it was read".into());
+    if approved != Some(super::preflight::content_hash(&bytes).as_str())
+        || detect_supported_image_mime_type(&bytes) != Some(media_type)
+    {
+        return Err(
+            "the source image changed after approval, so it was not uploaded. Nothing was sent. Ask the user to approve the call again"
+                .into(),
+        );
     }
     Ok(VideoSource {
         bytes,
@@ -482,10 +498,12 @@ async fn create_job(
     let source = match create.source.clone() {
         None => None,
         Some(path) => Some(
-            hoocode_runtime::run_blocking(move || read_source(&path))
-                .await
-                .map_err(|_| failed("source not read", "the source image could not be read"))?
-                .map_err(|m| failed("source not read", &m))?,
+            hoocode_runtime::run_blocking(move || {
+                read_source(&path, create.source_hash.as_deref())
+            })
+            .await
+            .map_err(|_| failed("source not read", "the source image could not be read"))?
+            .map_err(|m| failed("source not read", &m))?,
         ),
     };
     if claim.abort.aborted() {
@@ -652,26 +670,57 @@ async fn wait(
         match fetch(url, claim, options).await {
             Ok(bytes) => return save(bytes, job, claim).await,
             Err(None) => {
-                return Err(stopped_waiting(
+                return Err(undelivered(
                     TaskStatus::Cancelled,
                     &job,
                     &id,
                     "the download was cancelled",
+                    true,
                 ))
             }
             Err(Some(error)) => {
                 downloads += 1;
                 if downloads >= DOWNLOAD_TRIES || !error.transient {
-                    return Err(stopped_waiting(
+                    return Err(undelivered(
                         TaskStatus::Failed,
                         &job,
                         &id,
                         &error.message,
+                        error.transient,
                     ));
                 }
                 last_error = error.message;
             }
         }
+    }
+}
+
+/// The video is finished and charged, and its file is not here. `resume` helps only when a
+/// later try can work.
+fn undelivered(status: TaskStatus, job: &Record, id: &str, why: &str, resume: bool) -> Failure {
+    let charged = match &job.cost {
+        Some(cost) => format!("You were charged {cost}."),
+        None => "It was charged.".into(),
+    };
+    let next = match (&job.job_id, job.unsaved, resume) {
+        (job_id, true, _) => format!(
+            "Its job id could not be saved, so it cannot be resumed: the job id is {}. Get it from your Magic Hour library.",
+            job_id.as_deref().unwrap_or("unknown")
+        ),
+        (_, false, true) => format!(
+            "To fetch it, call Video with action \"resume\" and video \"{id}\"."
+        ),
+        (_, false, false) => {
+            "Resume will not help: tell the user to get it from their Magic Hour library.".into()
+        }
+    };
+    Failure {
+        status,
+        note: "finished; not downloaded",
+        text: format!(
+            "stopped: the video is finished but could not be downloaded: {} {charged} {next} Do not create it again.",
+            sentence(why)
+        ),
     }
 }
 
@@ -714,7 +763,7 @@ async fn save(bytes: Vec<u8>, job: Record, claim: &Claim) -> Result<AgentToolRes
 
 fn write_video(bytes: &[u8], mut job: Record, claim: &Claim) -> Result<AgentToolResult, Failure> {
     let id = format_id(claim.id);
-    let stop = |job: &Record, why: &str| stopped_waiting(TaskStatus::Failed, job, &id, why);
+    let stop = |job: &Record, why: &str| undelivered(TaskStatus::Failed, job, &id, why, true);
     // An MP4 starts with a box whose type is `ftyp`.
     if bytes.get(4..8) != Some(b"ftyp".as_slice()) {
         return Err(stop(&job, "the provider's file is not an MP4 video"));

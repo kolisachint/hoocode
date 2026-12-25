@@ -2205,6 +2205,7 @@ dependencies = [
  "hoocode-runtime",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "tokio",
 ]
@@ -2313,6 +2314,7 @@ dependencies = [
  "hoocode-code-task-store",
  "hoocode-code-tool-api",
  "hoocode-code-tool-bash",
+ "hoocode-code-tool-image",
  "hoocode-code-tools",
  "hoocode-code-tools-optin",
  "hoocode-code-tui-keybindings",

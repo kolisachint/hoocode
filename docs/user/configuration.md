@@ -266,7 +266,10 @@ uses Magic Hour and costs money.
   takes its shape.
 - **There is no cancel.** Stopping in hoocode only stops the waiting: the job goes on at Magic
   Hour and stays charged. Ask to resume `vid-1` to fetch it, within the same session. If
-  hoocode never got a job id, look in your Magic Hour library before asking for it again.
+  hoocode never got a job id, look in your Magic Hour library before asking for it again. Opening
+  the session again names any unfinished video; nothing is fetched until you ask.
+- **If a finished video cannot be downloaded** (refused, gone or over 64 MB), get it from your
+  Magic Hour library.
 - **Where files go.** The `videos` folder next to the session file, for example
   `sessions/<name>/videos/vid-1.mp4`, with a small record `vid-1.json`.
 - One video at a time. Not in `--print`, `--mode json` or subagent runs.

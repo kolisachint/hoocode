@@ -319,3 +319,18 @@ fn the_download_has_no_key_and_never_reaches_a_private_address() {
     );
     no_secret(&error.message);
 }
+
+#[test]
+fn a_refused_or_missing_file_is_not_worth_another_try() {
+    for (status, transient) in [
+        ("HTTP/1.1 403 Forbidden", false),
+        ("HTTP/1.1 404 Not Found", false),
+        ("HTTP/1.1 503 Service Unavailable", true),
+    ] {
+        let storage = serve_script(vec![(status, "text/plain", "no")]);
+        let url = SignedUrl(format!("{}/v.mp4?sig=s3cret", storage.base_url));
+        let error = run(async move { download_guarded(&url, LOCAL).await }).unwrap_err();
+        assert_eq!(error.transient, transient, "{status}: {error}");
+        no_secret(&error.message);
+    }
+}

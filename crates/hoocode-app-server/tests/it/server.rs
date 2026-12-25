@@ -3079,3 +3079,30 @@ async fn every_video_asks_after_accept_for_session_and_on_first_request() {
     c.notification("turn/completed").await;
     assert_eq!(runs.load(Ordering::SeqCst), 2);
 }
+
+/// Read-only blocks Video before `auto_allow` or the approval policy can let it run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn read_only_blocks_video_create_and_resume() {
+    let (s, runs) = video_setup("videos");
+    let resume = json!({"action": "resume", "video": "vid-1"});
+    s.faux.set_responses(vec![
+        video_call("vid-a"),
+        reply("could not"),
+        call_with_id("Video", "vid-b", resume),
+        reply("could not"),
+    ]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) = start_thread_with(
+        &mut c,
+        json!({"sandbox": "read-only", "approvalPolicy": "never"}),
+    )
+    .await;
+    for text in ["create", "resume"] {
+        start_turn(&mut c, &thread, text).await;
+        let completed = c.notification("turn/completed").await;
+        assert_eq!(completed["turn"]["status"], json!("completed"));
+        assert!(asked_items(&c.drain_backlog()).is_empty());
+        assert_eq!(runs.load(Ordering::SeqCst), 0, "{text}");
+    }
+}

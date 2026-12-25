@@ -72,7 +72,9 @@ pub fn resumable(dir: &Path) -> Vec<String> {
     ids.sort_unstable();
     ids.dedup();
     ids.into_iter()
-        .filter(|n| Record::read(dir, *n).is_some_and(|r| r.state == State::Created))
+        .filter(|n| {
+            Record::read(dir, *n).is_some_and(|r| r.state == State::Created && r.job_id.is_some())
+        })
         .map(format_id)
         .collect()
 }

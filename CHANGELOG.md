@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Off by default. Every video asks first and shows the estimated credits; there is no "always".
 - **`/scoped-models` has a `v` key** for the video model, and `/settings`, Tools has a **Video** row.
 - **A charged job can be fetched later** with `action: "resume"`; it is never created twice.
+  A session that opens with an unfinished one says so.
 
 ## [1.0.27] - 2026-12-25
 

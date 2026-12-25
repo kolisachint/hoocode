@@ -1053,6 +1053,11 @@ fn prepare_tool_call(
         },
     };
 
+    // A preflight can take a while: a run stopped meanwhile never asks the user.
+    if tool.preflight.is_some() && is_aborted(config) {
+        return immediate_error("Not run: the turn was aborted".into());
+    }
+
     // hoocode permission gate (not in hoocode's loop; its extensions block via hooks).
     if let Some(gate) = &config.permission_gate {
         if let PermissionDecision::Deny { reason } = gate.request(gate_call) {

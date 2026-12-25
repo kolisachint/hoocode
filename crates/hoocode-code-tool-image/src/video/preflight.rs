@@ -8,6 +8,7 @@ use hoocode_ai_models::{video_model, VideoModel};
 use hoocode_ai_types::{Model, VideoRequest};
 use hoocode_code_tool_api::{resolve_read_path, ToolContext};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 
 use super::record::{self, Record, State};
 use super::schema::{BAD_ACTION, BAD_SECONDS, PARAMS};
@@ -22,7 +23,7 @@ const PROMPT_MAX_CHARS: usize = 2000;
 pub const DEFAULT_SECONDS: u32 = 5;
 
 /// How long the approval waits for the estimate before it says the cost is unknown.
-const ESTIMATE_TIMEOUT: Duration = Duration::from_secs(10);
+const ESTIMATE_TIMEOUT: Duration = Duration::from_secs(3);
 
 fn unknown_fix(key: &str) -> String {
     match key.to_ascii_lowercase().as_str() {
@@ -90,7 +91,7 @@ pub fn preflight(
     let mut source = None;
     if !source_raw.is_empty() {
         match resolve_source(source_raw, &images_dir(session), &cwd) {
-            Ok(path) => source = Some(path),
+            Ok(found) => source = Some(found),
             Err(message) => problems.push(message),
         }
     }
@@ -167,8 +168,9 @@ pub fn preflight(
     if let Some(ratio) = &aspect_ratio {
         canonical.insert("aspect_ratio".into(), json!(ratio));
     }
-    if let Some(path) = &source {
+    if let Some((path, hash)) = &source {
         canonical.insert("source_image".into(), json!(path.to_string_lossy()));
+        canonical.insert("source_hash".into(), json!(hash));
     }
     let request = VideoRequest {
         name: "hoocode".into(),
@@ -213,8 +215,18 @@ fn estimate(
     .map(|cost| cost.to_string())
 }
 
+/// The SHA-256 of a source picture, as hex. The run refuses a file that no longer has it.
+pub(super) fn content_hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// `img-N` in the session folder, else a path (relative to `cwd`): a PNG, JPEG or WebP file.
-fn resolve_source(shown: &str, images: &Path, cwd: &Path) -> Result<PathBuf, String> {
+/// Gives the file's real path, so a link cannot make the card name one file and upload
+/// another, and the hash of what it holds now.
+fn resolve_source(shown: &str, images: &Path, cwd: &Path) -> Result<(PathBuf, String), String> {
     let path = id_number(shown)
         .and_then(|n| find_image_file(images, n))
         .unwrap_or_else(|| resolve_read_path(shown, cwd));
@@ -222,7 +234,12 @@ fn resolve_source(shown: &str, images: &Path, cwd: &Path) -> Result<PathBuf, Str
         Ok("image/gif") => Err(format!(
             "source_image \"{shown}\" is a GIF. Video takes a PNG, JPEG or WebP image."
         )),
-        Ok(_) => Ok(path),
+        Ok(_) => std::fs::canonicalize(&path)
+            .and_then(|real| {
+                let bytes = std::fs::read(&real)?;
+                Ok((real, content_hash(&bytes)))
+            })
+            .map_err(|e| format!("source_image \"{shown}\" cannot be read: {e}.")),
         Err(message) if id_number(shown).is_some() => {
             let newest = newest_ids(images, 5);
             Err(if newest.is_empty() {

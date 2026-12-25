@@ -1284,6 +1284,13 @@ impl Mode {
             };
             self.show_status(&format!("Session compacted {times}"));
         }
+        // A charged video a restart left behind: said once per load, never fetched by itself.
+        let session_file = self.session.session_file();
+        if let Some(notice) =
+            hoocode_code_tool_image::video::interrupted_notice(session_file.as_deref())
+        {
+            self.show_record(&notice);
+        }
     }
 
     /// Re-render the in-flight message now, or once the throttle window passes.

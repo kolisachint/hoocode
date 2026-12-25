@@ -33,6 +33,7 @@ hoocode-code-tool-api = { workspace = true }
 hoocode-code-media = { workspace = true }
 hoocode-ai-util = { workspace = true }
 hoocode-code-tool-bash = { workspace = true }
+hoocode-code-tool-image = { workspace = true }
 hoocode-tui-images = { workspace = true }
 hoocode-code-paths = { workspace = true }
 hoocode-code-update = { workspace = true }

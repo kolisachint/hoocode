@@ -1277,7 +1277,7 @@ impl ServerGate {
                     native_hint_for_origin(&call.origin),
                     Some(NativeToolHint::Act | NativeToolHint::Dangerous)
                 );
-                (file_tool || acts || is_image_call(call)).then(|| {
+                (file_tool || acts || is_image_call(call) || is_video_call(call)).then(|| {
                     format!(
                         "Tool \"{}\" is blocked: this thread's sandbox is read-only.",
                         call.name

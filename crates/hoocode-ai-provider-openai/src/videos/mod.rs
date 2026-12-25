@@ -248,10 +248,16 @@ pub async fn download(url: &SignedUrl) -> Result<Vec<u8>, VideoError> {
 async fn download_guarded(url: &SignedUrl, guard: Guard) -> Result<Vec<u8>, VideoError> {
     download::download(&url.0, guard, DOWNLOAD)
         .await
-        .map_err(|message| VideoError {
-            message: redact(&message, ""),
-            // A later poll gives a fresh URL.
-            transient: true,
-            ..VideoError::default()
+        .map_err(|message| {
+            // A refused or missing file, or one past the cap, will not be had by trying again.
+            // Anything else may work: a later poll gives a fresh URL.
+            let permanent = ["HTTP 403", "HTTP 404", "the file is too large"]
+                .iter()
+                .any(|end| message.ends_with(end));
+            VideoError {
+                message: redact(&message, ""),
+                transient: !permanent,
+                ..VideoError::default()
+            }
         })
 }

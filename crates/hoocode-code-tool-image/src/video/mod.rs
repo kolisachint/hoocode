@@ -95,6 +95,23 @@ pub fn running_videos(session_file: Option<&Path>) -> usize {
     run::running_in(&record::videos_dir(session_file))
 }
 
+/// What to tell the user when a session opens with a charged video that nobody is waiting
+/// for: each one with a job id, and how to get it. `None` when there is none. It reads the
+/// records only.
+pub fn interrupted_notice(session_file: Option<&Path>) -> Option<String> {
+    let dir = record::videos_dir(session_file);
+    let ids: Vec<String> = record::resumable(&dir)
+        .into_iter()
+        .filter(|id| record::id_number(id).is_some_and(|n| !run::is_running(&dir, n)))
+        .collect();
+    (!ids.is_empty()).then(|| {
+        format!(
+            "Unfinished video: {}. It is already paid for; ask for it to be resumed.",
+            ids.join(", ")
+        )
+    })
+}
+
 /// The `Video` tool definition.
 pub fn create_video_tool_definition(options: VideoToolOptions) -> ToolDefinition {
     if let Some(store) = options.rows {
