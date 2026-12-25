@@ -33,6 +33,14 @@ hoocode asks Cloudflare which account the token belongs to. If the token lists m
 one account, or cannot list them, set `CLOUDFLARE_ACCOUNT_ID`. Cloudflare's free tier has
 a daily limit; past it an image fails with a quota error.
 
+## Video providers
+
+For the `Video` tool only (see [configuration](configuration.md#videos)).
+
+| Shown in `/login` as | Key | Variable |
+|---|---|---|
+| Magic Hour | An API key from Magic Hour | `MAGIC_HOUR_API_KEY` |
+
 ## Google logins just work
 
 Both Google providers ship the public installed-app OAuth client their upstream

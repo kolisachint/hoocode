@@ -244,6 +244,33 @@ is no header, logo or frame; dialogs open as panes in the prompt's place.
   `.hoocode/hoo-config.json` or `.hoocode/settings.json`) always asks, in every mode and
   even with `skip_permissions`.
 
+## Videos
+
+The `Video` tool makes a short video from a description, or animates a picture you name. It
+uses Magic Hour and costs money.
+
+1. Get an API key from Magic Hour and set `MAGIC_HOUR_API_KEY`, or enter it with `/login`.
+2. Open `/settings`, then **Tools**, and turn **Video** on. If no video model is set, a picker
+   asks for one. (The same switch is `"enableVideo": true` in `settings.json`; the model is the
+   `scopedModels` entry with `"video": "only"`, tagged with `v` in `/scoped-models`.)
+3. Ask for a video.
+
+- **Cost.** Each video asks first and shows its length, resolution, model and Magic Hour's
+  estimate of the credits (or says the cost is unknown). There is no "always". Adding `Video`
+  to a mode's `auto_allow` in `hoo-config.json` stops the question, so videos are then made
+  and charged without asking. Plan mode, and any mode that denies Write or Edit, blocks it.
+- **Free plan.** Videos made on Magic Hour's Free plan are watermarked and are for
+  non-commercial use only. The Free plan allows at most 10 seconds.
+- **What is made.** 5 seconds by default, 10 at most, 480p, no sound. Text-to-video is 16:9.
+  Animating a picture (PNG, JPEG or WebP) **uploads that file** to Magic Hour, and the video
+  takes its shape.
+- **There is no cancel.** Stopping in hoocode only stops the waiting: the job goes on at Magic
+  Hour and stays charged. Ask to resume `vid-1` to fetch it, within the same session. If
+  hoocode never got a job id, look in your Magic Hour library before asking for it again.
+- **Where files go.** The `videos` folder next to the session file, for example
+  `sessions/<name>/videos/vid-1.mp4`, with a small record `vid-1.json`.
+- One video at a time. Not in `--print`, `--mode json` or subagent runs.
+
 ## Images
 
 The `Image` tool lets the model create a picture, or edit one you name, in the
