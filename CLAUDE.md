@@ -8,6 +8,7 @@ reference, pin, shim or parity checks remain; don't ask about TS parity.
   `scripts/dev/prune_target.sh --apply --if-over 15` without asking. It keeps current
   builds and deletes stale units (older than 3 days, old `cortex*` names) and an
   oversized incremental cache. Never `cargo clean` unless the user asks.
+  Outside Claude Code (no SessionStart hook), also run `scripts/dev/ensure_toolchain.sh` and `scripts/dev/warm_up.sh`.
 - Build, CI, tests, release and naming rules: the Engineering part of `docs/design/README.md`.
 - Done = `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo nextest run -p <touched crates>`. CI runs the full workspace. Component goldens run in nextest (`UPDATE_GOLDENS=1` accepts them). Screen goldens (about 10 key screens, `scripts/tui/goldens.py`) are a pre-release check, not per change.
 
