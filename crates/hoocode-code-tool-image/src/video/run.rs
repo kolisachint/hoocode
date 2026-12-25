@@ -527,6 +527,7 @@ async fn create_job(
         job_id: None,
         cost: None,
         file: None,
+        undeliverable: false,
         unsaved: false,
     };
     // Nothing is sent unless the record is on disk.
@@ -611,6 +612,15 @@ async fn wait(
     let mut pause = timing.first_poll;
     let mut downloads = 0;
     let mut last_error = String::new();
+    // Once the provider said the job is complete, it no longer "continues".
+    let mut complete = false;
+    let stop_text = |complete: bool, status: TaskStatus, job: &Record, why: &str| {
+        if complete {
+            undelivered(status, job, &id, why, true)
+        } else {
+            stopped_waiting(status, job, &id, why)
+        }
+    };
     loop {
         let stop = tokio::select! {
             biased;
@@ -618,23 +628,27 @@ async fn wait(
             _ = tokio::time::sleep(pause) => None,
         };
         if let Some(status) = stop {
-            return Err(stopped_waiting(status, &job, &id, "the wait was cancelled"));
+            return Err(stop_text(complete, status, &job, "the wait was cancelled"));
         }
         if Instant::now() >= deadline {
-            let mut why = format!(
-                "the video did not finish in {} seconds",
-                timing.wait.as_secs()
-            );
+            let mut why = if complete {
+                "the download did not work in time".to_string()
+            } else {
+                format!(
+                    "the video did not finish in {} seconds",
+                    timing.wait.as_secs()
+                )
+            };
             if !last_error.is_empty() {
                 why.push_str(&format!(" (last error: {last_error})"));
             }
-            return Err(stopped_waiting(TaskStatus::Failed, &job, &id, &why));
+            return Err(stop_text(complete, TaskStatus::Failed, &job, &why));
         }
         pause = (pause + timing.first_poll / 2).min(timing.max_poll);
         let poll = tokio::select! {
             biased;
             _ = claim.abort.cancelled() => {
-                return Err(stopped_waiting(TaskStatus::Cancelled, &job, &id, "the wait was cancelled"));
+                return Err(stop_text(complete, TaskStatus::Cancelled, &job, "the wait was cancelled"));
             }
             poll = tokio::time::timeout_at(deadline, options.backend.poll(model.clone(), job_id.clone())) => poll,
         };
@@ -645,10 +659,10 @@ async fn wait(
                 continue;
             }
             Ok(Err(error)) => {
-                return Err(stopped_waiting(
+                return Err(stop_text(
+                    complete,
                     TaskStatus::Failed,
                     &job,
-                    &id,
                     &error.message,
                 ))
             }
@@ -667,6 +681,7 @@ async fn wait(
                 return Err(ended(job, claim, "the provider canceled the job", ""))
             }
         };
+        complete = true;
         match fetch(url, claim, options).await {
             Ok(bytes) => return save(bytes, job, claim).await,
             Err(None) => {
@@ -680,6 +695,10 @@ async fn wait(
             }
             Err(Some(error)) => {
                 downloads += 1;
+                if !error.transient {
+                    job.undeliverable = true;
+                    let _ = job.update(&claim.dir, claim.id);
+                }
                 if downloads >= DOWNLOAD_TRIES || !error.transient {
                     return Err(undelivered(
                         TaskStatus::Failed,
@@ -755,7 +774,13 @@ async fn fetch(
 /// Checks and saves the file, then makes the result.
 async fn save(bytes: Vec<u8>, job: Record, claim: &Claim) -> Result<AgentToolResult, Failure> {
     let (claim, id) = (claim.clone(), format_id(claim.id));
-    let fallback = stopped_waiting(TaskStatus::Failed, &job, &id, "the file could not be saved");
+    let fallback = undelivered(
+        TaskStatus::Failed,
+        &job,
+        &id,
+        "the file could not be saved",
+        true,
+    );
     hoocode_runtime::run_blocking(move || write_video(&bytes, job, &claim))
         .await
         .unwrap_or_else(|_| Err(fallback))

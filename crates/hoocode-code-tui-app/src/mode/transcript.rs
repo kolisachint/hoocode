@@ -1285,11 +1285,16 @@ impl Mode {
             self.show_status(&format!("Session compacted {times}"));
         }
         // A charged video a restart left behind: said once per load, never fetched by itself.
+        // A follow view cannot ask for it (and re-renders often): it shows after takeover.
         let session_file = self.session.session_file();
         if let Some(notice) =
             hoocode_code_tool_image::video::interrupted_notice(session_file.as_deref())
+                .filter(|_| !self.is_following())
         {
+            // A line of its own: the next record must not replace it.
+            self.transcript.last_status.reset();
             self.show_record(&notice);
+            self.transcript.last_status.reset();
         }
     }
 

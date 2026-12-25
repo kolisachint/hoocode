@@ -44,6 +44,10 @@ pub struct Record {
     pub cost: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    /// The finished file was refused, gone or too large: a session no longer offers it.
+    /// An explicit resume may still try.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub undeliverable: bool,
     /// The job id could not be written after the create, so only this run knows it.
     #[serde(skip)]
     pub unsaved: bool,
@@ -73,7 +77,9 @@ pub fn resumable(dir: &Path) -> Vec<String> {
     ids.dedup();
     ids.into_iter()
         .filter(|n| {
-            Record::read(dir, *n).is_some_and(|r| r.state == State::Created && r.job_id.is_some())
+            Record::read(dir, *n).is_some_and(|r| {
+                r.state == State::Created && r.job_id.is_some() && !r.undeliverable
+            })
         })
         .map(format_id)
         .collect()

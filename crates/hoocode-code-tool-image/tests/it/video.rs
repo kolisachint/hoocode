@@ -555,5 +555,31 @@ fn a_finished_video_that_cannot_be_downloaded_is_not_said_to_be_still_running() 
         assert!(!err.contains("continues"), "{err}");
         assert!(err.contains(says), "{err}");
         assert_eq!(err.contains("action \"resume\""), transient, "{err}");
+        // A permanent failure is not offered again, but can still be asked for.
+        let file = session.ctx.session_file.as_deref();
+        assert_eq!(interrupted_notice(file).is_some(), transient);
+        assert!(preflight(&tool(&fake, LONG), &session.ctx, resume("vid-1")).is_ok());
     }
+}
+
+#[test]
+fn a_deadline_after_the_job_completed_does_not_say_it_continues() {
+    let session = session();
+    let fake = Arc::new(Fake {
+        polls: Mutex::new([complete()].into()),
+        download_error: Some(VideoError {
+            message: "video download failed: HTTP 503".into(),
+            transient: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    // The download fails, then the polls say "rendering" until the deadline.
+    let def = tool(&fake, Duration::from_millis(40));
+    let err = error_text(call(&def, &session, "c1", create("a"), None));
+    assert!(
+        err.contains("finished but could not be downloaded"),
+        "{err}"
+    );
+    assert!(!err.contains("continues"), "{err}");
 }
