@@ -35,6 +35,12 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: short
+  # The repo's Actions cache is over GitHub's 10 GB limit, so clippy, test,
+  # test-macos and doc write it only outside pull requests (their PR stats may
+  # count the refused writes as write errors). Cache write errors are logged by
+  # the sccache server at debug level: SCCACHE_ERROR_LOG alone records nothing.
+  SCCACHE_ERROR_LOG: /tmp/sccache_error.log
+  SCCACHE_LOG: "warn,sccache::server=debug"
 
 jobs:
   changes:
@@ -112,6 +118,8 @@ jobs:
       SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: sccache
       SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+      # Pull requests only read the cache (see `env` at the top).
+      SCCACHE_GHA_RW_MODE: ${{ github.event_name == 'pull_request' && 'READ_ONLY' || 'READ_WRITE' }}
     steps:
       - uses: actions/checkout@v7
       - uses: mozilla-actions/sccache-action@v0.0.11
@@ -125,6 +133,9 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: sccache --show-stats
         if: always()
+      - name: sccache errors
+        if: always()
+        run: scripts/ci/sccache_errors.sh
 
   test:
     needs: changes
@@ -136,6 +147,8 @@ jobs:
       SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: sccache
       SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+      # Pull requests only read the cache (see `env` at the top).
+      SCCACHE_GHA_RW_MODE: ${{ github.event_name == 'pull_request' && 'READ_ONLY' || 'READ_WRITE' }}
     steps:
       - uses: actions/checkout@v7
       - uses: mozilla-actions/sccache-action@v0.0.11
@@ -152,6 +165,9 @@ jobs:
       - run: cargo nextest run -P ci --locked --workspace --no-fail-fast
       - run: sccache --show-stats
         if: always()
+      - name: sccache errors
+        if: always()
+        run: scripts/ci/sccache_errors.sh
 
   test-macos:
     # The full suite already runs on Linux (`test`); macOS runs only the
@@ -168,6 +184,8 @@ jobs:
       SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: sccache
       SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+      # Pull requests only read the cache (see `env` at the top).
+      SCCACHE_GHA_RW_MODE: ${{ github.event_name == 'pull_request' && 'READ_ONLY' || 'READ_WRITE' }}
     steps:
       - uses: actions/checkout@v7
       - uses: mozilla-actions/sccache-action@v0.0.11
@@ -191,6 +209,9 @@ jobs:
           -p hoocode-runtime
       - run: sccache --show-stats
         if: always()
+      - name: sccache errors
+        if: always()
+        run: scripts/ci/sccache_errors.sh
 
   doc:
     needs: changes
@@ -200,6 +221,8 @@ jobs:
       SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: sccache
       SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+      # Pull requests only read the cache (see `env` at the top).
+      SCCACHE_GHA_RW_MODE: ${{ github.event_name == 'pull_request' && 'READ_ONLY' || 'READ_WRITE' }}
     steps:
       - uses: actions/checkout@v7
       - uses: mozilla-actions/sccache-action@v0.0.11
@@ -213,6 +236,9 @@ jobs:
       - run: cargo doc --locked --workspace --no-deps
       - run: sccache --show-stats
         if: always()
+      - name: sccache errors
+        if: always()
+        run: scripts/ci/sccache_errors.sh
 
   test-layout:
     # Guard for build-speed D3: integration tests live in crates/*/tests/it/
@@ -337,16 +363,28 @@ jobs:
     # The one required check. Skipped jobs (a docs-only PR skips the compile
     # jobs) pass; any other result than success or skipped fails this, which
     # includes cancelled and "abandoned" (a job that never got a runner, seen
-    # on macos-latest 2026-12-03).
+    # on macos-latest 2026-12-03). One exception, on the nightly schedule only:
+    # an abandoned test-macos that the API confirms had no runner and no steps.
+    # If the API cannot be read, it stays red.
     needs: [changes, fmt, clippy, test, test-macos, doc, test-layout, guards, firewall]
     if: always()
     runs-on: ubuntu-latest
     env:
       NEEDS: ${{ toJSON(needs) }}
+      EVENT: ${{ github.event_name }}
+      JOBS_URL: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Every gate passed or was skipped
         run: |
           bad=$(jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key' <<< "$NEEDS")
+          if [ "$EVENT" = schedule ] && [ "$bad" = test-macos ] &&
+            [ "$(jq -r '."test-macos".result' <<< "$NEEDS")" = abandoned ] &&
+            gh api "$JOBS_URL" | jq -e '[.jobs[] | select(.name == "test-macos")]
+              | length == 1 and (.[0] | (.runner_name // "") == "" and (.steps | length) == 0)' >/dev/null; then
+            echo "::warning::test-macos got no runner; not failing the nightly run for it."
+            exit 0
+          fi
           if [ -n "$bad" ]; then
             echo "gates not green: $bad"
             exit 1
