@@ -136,7 +136,10 @@ pub fn classify(message: &str) -> Reason {
         ],
     ) {
         Reason::Policy
-    } else if lower.starts_with("image download failed") {
+    } else if lower.starts_with("image download failed")
+        || lower.starts_with("video download failed")
+        || lower.starts_with("image upload failed")
+    {
         // The URL refused us, not the provider: its status says nothing about the login.
         Reason::Error
     } else if mentions(

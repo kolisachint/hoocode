@@ -2203,6 +2203,7 @@ dependencies = [
  "hoocode-code-task-store",
  "hoocode-code-tool-api",
  "hoocode-runtime",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

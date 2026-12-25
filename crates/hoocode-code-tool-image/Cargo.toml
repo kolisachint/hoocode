@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "The Image tool for the hoocode coding agent: creates and edits images in the background through a chat model's hosted image tool or a REST image model"
+description = "The Image and Video tools for the hoocode coding agent: makes images and short videos in the background"
 readme = "README.md"
 
 [package.metadata.hoocode]
@@ -26,6 +26,7 @@ hoocode-code-media = { workspace = true }
 hoocode-code-task-store = { workspace = true }
 hoocode-code-tool-api = { workspace = true }
 hoocode-runtime = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 

@@ -1,4 +1,5 @@
-//! The `Image` tool (see the crate README and `docs/design/agent.md`).
+//! The `Image` and `Video` tools (see the crate README and `docs/design/agent.md`). The
+//! `Video` tool is in [`video`]; it shares the files and error classes here.
 //!
 //! A call goes: schema validation (`prepare_arguments` first, so friendly errors win), then
 //! [`preflight`](preflight::preflight) (every check, canonical arguments), then the permission
@@ -19,6 +20,7 @@ mod manager;
 mod preflight;
 mod request;
 mod schema;
+pub mod video;
 
 /// The model-facing name.
 pub const IMAGE_TOOL: &str = "Image";

@@ -51,6 +51,8 @@ pub enum TaskSource {
     Detached,
     /// An image the `Image` tool makes in the background (running, done, failed or cancelled).
     Image,
+    /// A video the `Video` tool waits for (running, done, failed or cancelled).
+    Video,
 }
 
 /// An action a row offers the panel (Enter or `x` on the row). The producer
@@ -251,6 +253,8 @@ pub enum TaskKind {
     Detached,
     /// An image the `Image` tool is making: its prompt, its model, its state.
     Image,
+    /// A `Video` tool run.
+    Video,
 }
 
 impl Task {
@@ -274,6 +278,7 @@ impl Task {
             Some(TaskSource::Shell) => TaskKind::Shell,
             Some(TaskSource::Detached) => TaskKind::Detached,
             Some(TaskSource::Image) => TaskKind::Image,
+            Some(TaskSource::Video) => TaskKind::Video,
             None => TaskKind::Plan,
         }
     }
