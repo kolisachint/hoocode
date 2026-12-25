@@ -1626,6 +1626,7 @@ dependencies = [
 name = "hoocode-ai-provider-openai"
 version = "1.0.26"
 dependencies = [
+ "base64 0.23.1",
  "futures-util",
  "hoocode-ai-env",
  "hoocode-ai-models",
@@ -1633,6 +1634,7 @@ dependencies = [
  "hoocode-ai-stream",
  "hoocode-ai-types",
  "hoocode-ai-util",
+ "hoocode-runtime",
  "reqwest 0.12.28",
  "serde_json",
  "tokio",
@@ -2288,6 +2290,7 @@ dependencies = [
  "hoocode-agent-compaction",
  "hoocode-agent-core",
  "hoocode-agent-types",
+ "hoocode-ai-env",
  "hoocode-ai-models",
  "hoocode-ai-oauth",
  "hoocode-ai-provider-faux",

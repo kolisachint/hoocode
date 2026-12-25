@@ -1,6 +1,7 @@
 //! The chat models verified to generate images (`data/image-models.json`).
 //!
-//! Provider catalogs list these as text only, so nothing upstream can tell us. Every row, and
+//! A chat model with a hosted image tool is listed as text only, so nothing upstream can tell
+//! us; an image-only model is in the catalog under an `IMAGE_ONLY_APIS` api. Every row, and
 //! every `true` in it, comes from a live check (`scripts/live/check_image_models.py`): a model or
 //! a feature that was not checked is not offered.
 
@@ -23,6 +24,9 @@ pub struct ImageModel {
     pub force_tool: bool,
     /// The file type it returns: `png` or `jpeg`.
     pub format: String,
+    /// The longest side of a source image it takes; a larger one is scaled down first.
+    #[serde(default)]
+    pub max_source: Option<u32>,
     /// The day of the last live check (`YYYY-MM-DD`).
     pub verified: String,
 }

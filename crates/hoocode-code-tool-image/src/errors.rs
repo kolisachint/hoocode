@@ -136,6 +136,9 @@ pub fn classify(message: &str) -> Reason {
         ],
     ) {
         Reason::Policy
+    } else if lower.starts_with("image download failed") {
+        // The URL refused us, not the provider: its status says nothing about the login.
+        Reason::Error
     } else if mentions(
         &lower,
         &[
@@ -282,6 +285,18 @@ mod tests {
         );
         assert_eq!(classify("403 Forbidden"), Reason::Login);
         assert_eq!(classify("401 invalid_api_key"), Reason::Login);
+    }
+
+    #[test]
+    fn a_refused_download_is_not_a_refused_login() {
+        for message in [
+            "image download failed: HTTP 403",
+            "image download failed: HTTP 401",
+        ] {
+            let failure = from_provider("agnes", message);
+            assert_eq!(failure.reason, Reason::Error, "{message}");
+            assert!(!failure.body.contains("/login"), "{}", failure.body);
+        }
     }
 
     #[test]

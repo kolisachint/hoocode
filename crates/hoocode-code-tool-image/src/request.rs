@@ -21,16 +21,26 @@ pub const RUN_TIMEOUT: Duration = Duration::from_secs(240);
 
 /// What the body hook needs from the verified model and the call.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BodyShape {
-    /// The hosted tool's `size`. Only for a model that follows sizes, and only with a ratio.
-    pub size: Option<&'static str>,
-    /// `tool_choice` names the tool (else `auto`).
-    pub force_tool: bool,
+pub enum BodyShape {
+    /// A chat model's hosted `image_generation` tool.
+    Hosted {
+        /// The tool's `size`. Only for a model that follows sizes, and only with a ratio.
+        size: Option<&'static str>,
+        /// `tool_choice` names the tool (else `auto`).
+        force_tool: bool,
+    },
+    /// A REST image endpoint (an image-only model): the provider takes the ratio itself.
+    Rest { aspect_ratio: Option<&'static str> },
 }
 
 impl BodyShape {
-    pub fn new(model: &ImageModel, ratio: Option<AspectRatio>) -> Self {
-        Self {
+    pub fn new(model: &ImageModel, image_only: bool, ratio: Option<AspectRatio>) -> Self {
+        if image_only {
+            return Self::Rest {
+                aspect_ratio: ratio.map(AspectRatio::label),
+            };
+        }
+        Self::Hosted {
             size: if model.sizes {
                 ratio.map(AspectRatio::size)
             } else {
@@ -81,19 +91,29 @@ pub fn build_context(
     )
 }
 
-/// Rewrites a request body for the hosted tool: `tools` is the one image tool (with its `size`
+/// Rewrites a request body. For a REST endpoint it adds `aspect_ratio`. For the hosted
+/// tool: `tools` is the one image tool (with its `size`
 /// when the shape has one), `tool_choice` names it or is `auto`, and `parallel_tool_calls` goes.
 /// The rest of the body is left as it is.
 pub fn shape_body(mut body: Value, shape: &BodyShape) -> Value {
     let Some(object) = body.as_object_mut() else {
         return body;
     };
+    let (size, force_tool) = match *shape {
+        BodyShape::Hosted { size, force_tool } => (size, force_tool),
+        BodyShape::Rest { aspect_ratio } => {
+            if let Some(ratio) = aspect_ratio {
+                object.insert("aspect_ratio".into(), json!(ratio));
+            }
+            return body;
+        }
+    };
     let mut tool = json!({"type": "image_generation"});
-    if let Some(size) = shape.size {
+    if let Some(size) = size {
         tool["size"] = json!(size);
     }
     object.insert("tools".into(), json!([tool]));
-    let choice = if shape.force_tool {
+    let choice = if force_tool {
         json!({"type": "image_generation"})
     } else {
         json!("auto")
@@ -156,7 +176,7 @@ mod tests {
 
     #[test]
     fn sizes_and_forced_tool_follow_the_model_flags() {
-        let shape = BodyShape {
+        let shape = BodyShape::Hosted {
             size: Some("1024x1536"),
             force_tool: true,
         };
@@ -173,7 +193,7 @@ mod tests {
 
     #[test]
     fn a_model_without_sizes_or_forcing_gets_no_size_and_auto() {
-        let shape = BodyShape {
+        let shape = BodyShape::Hosted {
             size: None,
             force_tool: false,
         };
@@ -191,20 +211,40 @@ mod tests {
             sizes: true,
             force_tool: true,
             format: "png".into(),
+            max_source: None,
             verified: "2026-12-23".into(),
         };
+        let hosted = |size| BodyShape::Hosted {
+            size,
+            force_tool: true,
+        };
+        let tall = Some(AspectRatio::Tall23);
         assert_eq!(
-            BodyShape::new(&model, Some(AspectRatio::Tall23)).size,
-            Some("1024x1536")
+            BodyShape::new(&model, false, tall),
+            hosted(Some("1024x1536"))
         );
-        assert_eq!(BodyShape::new(&model, None).size, None);
+        assert_eq!(BodyShape::new(&model, false, None), hosted(None));
         let no_sizes = ImageModel {
             sizes: false,
-            ..model
+            ..model.clone()
+        };
+        assert_eq!(BodyShape::new(&no_sizes, false, tall), hosted(None));
+        assert_eq!(
+            BodyShape::new(&model, true, tall),
+            BodyShape::Rest {
+                aspect_ratio: Some("2:3")
+            }
+        );
+    }
+
+    #[test]
+    fn a_rest_body_only_gains_the_ratio() {
+        let shape = BodyShape::Rest {
+            aspect_ratio: Some("16:9"),
         };
         assert_eq!(
-            BodyShape::new(&no_sizes, Some(AspectRatio::Tall23)).size,
-            None
+            shape_body(json!({"prompt": "a fox"}), &shape),
+            json!({"prompt": "a fox", "aspect_ratio": "16:9"})
         );
     }
 

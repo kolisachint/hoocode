@@ -464,7 +464,17 @@ pub struct Model {
     pub compat: Option<serde_json::Value>,
 }
 
+/// The APIs of models that only generate images: a REST image endpoint, not a chat. A
+/// new image provider adds its API here.
+pub const IMAGE_ONLY_APIS: &[&str] = &["cloudflare-workers-ai-images", "agnes-images"];
+
 impl Model {
+    /// Whether the model only generates images (see [`IMAGE_ONLY_APIS`]). Such a model is
+    /// never a chat model; the `Image` tool uses it.
+    pub fn is_image_only(&self) -> bool {
+        IMAGE_ONLY_APIS.contains(&self.api.as_str())
+    }
+
     /// The `compat` object read as one of the compat structs
     /// ([`OpenAICompletionsCompat`], [`OpenAIResponsesCompat`],
     /// [`AnthropicMessagesCompat`]); every field unset when absent or malformed.

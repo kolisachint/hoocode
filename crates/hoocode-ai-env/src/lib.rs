@@ -45,9 +45,18 @@ pub fn get_api_key_env_vars(provider: &str) -> Option<&'static [&'static str]> {
         "xiaomi-token-plan-ams" => Some(&["XIAOMI_TOKEN_PLAN_AMS_API_KEY"]),
         "xiaomi-token-plan-sgp" => Some(&["XIAOMI_TOKEN_PLAN_SGP_API_KEY"]),
         "nvidia" => Some(&["NVIDIA_API_KEY"]),
+        "cloudflare-workers-ai" => Some(&["CLOUDFLARE_API_KEY"]),
+        "agnes" => Some(&["AGNES_API_KEY"]),
 
         _ => None,
     }
+}
+
+/// Why `key` cannot be used for `provider`, when its shape says so.
+pub fn api_key_problem(provider: &str, key: &str) -> Option<&'static str> {
+    (provider == "cloudflare-workers-ai" && key.starts_with("cfk_")).then_some(
+        "This is a Cloudflare Global API key (cfk_). Use an API token with Workers AI permission.",
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -266,8 +275,10 @@ mod tests {
             ("xiaomi-token-plan-ams", &["XIAOMI_TOKEN_PLAN_AMS_API_KEY"]),
             ("xiaomi-token-plan-sgp", &["XIAOMI_TOKEN_PLAN_SGP_API_KEY"]),
             ("nvidia", &["NVIDIA_API_KEY"]),
+            ("cloudflare-workers-ai", &["CLOUDFLARE_API_KEY"]),
+            ("agnes", &["AGNES_API_KEY"]),
         ];
-        assert_eq!(table.len(), 30);
+        assert_eq!(table.len(), 32);
         for (provider, vars) in table {
             let expected = (!vars.is_empty()).then_some(*vars);
             assert_eq!(get_api_key_env_vars(provider), expected, "{provider}");

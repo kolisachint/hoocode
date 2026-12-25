@@ -440,3 +440,74 @@ fn enable_image_is_off_by_default_and_round_trips() {
     manager.set_enable_image(true);
     assert!(dirs.manager().enable_image());
 }
+
+#[test]
+fn overrides_survive_a_reload_and_an_unrelated_save() {
+    let dirs = Dirs::new();
+    dirs.write_global(json!({"scopedModels": [{"model": "a/saved"}]}));
+    let mut manager = dirs.manager();
+    manager.apply_overrides(
+        json!({"scopedModels": [{"model": "b/flag", "effort": "high"}]})
+            .as_object()
+            .unwrap(),
+    );
+    let run = vec![ScopedModel {
+        effort: Some("high".into()),
+        ..entry("b/flag")
+    }];
+    assert_eq!(manager.scoped_models().unwrap(), run);
+    manager.reload();
+    assert_eq!(manager.scoped_models().unwrap(), run);
+    manager.set_theme("dark");
+    assert_eq!(manager.scoped_models().unwrap(), run);
+    // The overrides are never written, and the saved list stays as it was.
+    assert_eq!(
+        dirs.read_global(),
+        json!({"scopedModels": [{"model": "a/saved"}], "theme": "dark"})
+    );
+    assert_eq!(
+        manager.global_settings()["scopedModels"],
+        json!([{"model": "a/saved"}])
+    );
+}
+
+#[test]
+fn reload_picks_up_an_external_image_tag_change() {
+    let dirs = Dirs::new();
+    dirs.write_global(json!({"scopedModels": [{"model": "a/x", "image": "only"}]}));
+    let mut manager = dirs.manager();
+    assert_eq!(
+        manager.scoped_models().unwrap(),
+        vec![image_entry("a/x", ImageUse::Only)]
+    );
+    dirs.write_global(json!({"scopedModels": [{"model": "a/y", "image": "also"}]}));
+    manager.reload();
+    assert_eq!(
+        manager.scoped_models().unwrap(),
+        vec![image_entry("a/y", ImageUse::Also)]
+    );
+}
+
+#[test]
+fn reload_keeps_changes_that_are_not_saved_yet() {
+    let dirs = Dirs::new();
+    std::fs::write(dirs.global_path(), "{ invalid").unwrap();
+    let mut manager = dirs.manager();
+    // The file did not load, so the change is held in memory only.
+    manager.set_theme("dark");
+    manager.reload();
+    assert_eq!(manager.theme().as_deref(), Some("dark"));
+    write_json(
+        &dirs.global_path(),
+        &json!({"theme": "light", "defaultModel": "m"}),
+    );
+    manager.reload();
+    assert_eq!(manager.theme().as_deref(), Some("dark"));
+    assert_eq!(manager.default_model().as_deref(), Some("m"));
+    // The next save writes the held change over the file's value.
+    manager.set_default_model("n");
+    assert_eq!(
+        dirs.read_global(),
+        json!({"theme": "dark", "defaultModel": "n"})
+    );
+}

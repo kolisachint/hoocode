@@ -161,7 +161,7 @@ fn searching_image_puts_every_verified_model_of_the_catalog_first() {
     // The window shows the first rows: every verified row it can show comes first.
     let first = rows
         .iter()
-        .take_while(|r| r.contains("text + image"))
+        .take_while(|r| r.contains("text + image") || r.contains("image only"))
         .count();
     assert!(first >= verified.min(rows.len()), "{rows:?}");
 }
@@ -440,4 +440,81 @@ fn scoped_models_search_image_100() {
     press(&mut selector, &["/", "i", "m", "a", "g", "e"]);
     let rendered = render_golden(&mut selector, 100);
     assert_golden!("scoped_models_search_image_100", rendered);
+}
+
+/// The hint row: the line with the save key's hint.
+fn hint_row(shown: &str) -> &str {
+    shown
+        .lines()
+        .find(|l| l.contains("save to settings"))
+        .expect("the hint row")
+}
+
+/// On a verified row the image key shows in the hint row at 80 columns, without `f1`,
+/// in the category's place. On an unverified row it does not.
+#[test]
+fn the_image_hint_shows_without_f1_on_a_verified_row() {
+    let _g = lock();
+    let mut selector = ScopedModelsSelectorComponent::new(models(), None);
+    // Row 0 is luna, verified.
+    let shown = strip(&selector.render(80));
+    let row = hint_row(&shown);
+    assert!(row.contains("i image model"), "{row}");
+    assert!(!row.contains("category"), "{row}");
+    // Row 1 is gpt-5, not verified.
+    press(&mut selector, &["j"]);
+    let shown = strip(&selector.render(80));
+    let row = hint_row(&shown);
+    assert!(row.contains("c category"), "{row}");
+    assert!(!row.contains("image model"), "{shown}");
+}
+
+/// A tagged row keeps the image hint even when its model is not verified.
+#[test]
+fn the_image_hint_shows_on_a_tagged_row() {
+    let _g = lock();
+    let mut selector = ScopedModelsSelectorComponent::new(
+        models(),
+        Some(vec![saved("openai/gpt-5", Some(ImageUse::Also))]),
+    );
+    let shown = strip(&selector.render(80));
+    assert!(hint_row(&shown).contains("i image model"), "{shown}");
+}
+
+/// A verified image-only model is never on for chat: it takes the tag as `only`, and the
+/// toggle, enable and save keys leave it out of the chat list.
+#[test]
+fn an_image_only_model_is_never_a_chat_model() {
+    let _g = lock();
+    const AGNES: &str = "agnes/agnes-image-2.5-flash";
+    let mut picture = model("agnes", "agnes-image-2.5-flash");
+    picture.api = "agnes-images".into();
+    let all = vec![picture, model("openai", "gpt-5")];
+    let mut selector = ScopedModelsSelectorComponent::new(all.clone(), None);
+    let shown = text(&mut selector);
+    assert!(shown.contains("all 1 on"), "{shown}");
+    assert!(shown.contains("image only"), "{shown}");
+    press(&mut selector, &["\r"]);
+    assert!(text(&mut selector).contains("not a chat model"));
+    assert_eq!(save(&mut selector), Vec::new());
+
+    press(&mut selector, &["i"]);
+    assert!(text(&mut selector).contains("image model only"));
+    assert_eq!(
+        save(&mut selector),
+        vec![saved(AGNES, Some(ImageUse::Only))]
+    );
+
+    // With a chat list, clearing and enabling all move only the chat model.
+    let entries = vec![
+        saved("openai/gpt-5", None),
+        saved(AGNES, Some(ImageUse::Only)),
+    ];
+    let mut selector = ScopedModelsSelectorComponent::new(all, Some(entries.clone()));
+    press(&mut selector, &["x", "a"]);
+    assert!(text(&mut selector).contains("1 of 1 on") || text(&mut selector).contains("all 1 on"));
+    assert_eq!(
+        save(&mut selector),
+        vec![saved(AGNES, Some(ImageUse::Only))]
+    );
 }

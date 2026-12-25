@@ -116,16 +116,17 @@ impl Mode {
     /// built from the live session.
     pub(super) fn show_settings_selector(&mut self) {
         let session = self.session.clone();
-        // The `Image` row names its model: the tag is read as the tool reads it (see
-        // `toggle_image_tool`), not from the scope in memory.
-        let image_model = SettingsManager::create_default(self.session.cwd())
-            .scoped_models()
-            .unwrap_or_default()
-            .into_iter()
-            .find(|e| e.image.is_some())
-            .map(|e| e.model);
+        // Read what is on disk now, so the pane, `/scoped-models` and the Image tool agree.
+        self.session.settings().reload();
         let config = {
             let settings = self.session.settings();
+            // The `Image` row names its model from the reloaded settings.
+            let image_model = settings
+                .scoped_models()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|e| e.image.is_some())
+                .map(|e| e.model);
             let disabled: HashSet<String> = settings.disabled_tools().into_iter().collect();
             let all_tools = self.session.get_all_tools();
             // Union so tools disabled at startup (absent from the live
@@ -507,7 +508,7 @@ impl Mode {
         let saved = SettingsManager::create_default(self.session.cwd())
             .scoped_models()
             .unwrap_or_default();
-        let available = self.session.get_available_models();
+        let available = self.session.get_available_models_with_images();
         let picked = pick_image_model(&saved, &available);
         if picked.is_ok() {
             self.set_image_tool(true);
@@ -575,7 +576,7 @@ impl Mode {
                 .strip_suffix(CREATE_ONLY)
                 .unwrap_or(&choice)
                 .to_string();
-            let available = self.session.get_available_models();
+            let available = self.session.get_available_models_with_images();
             let model = available
                 .iter()
                 .find(|m| format!("{}/{}", m.provider, m.id) == reference)
@@ -644,7 +645,10 @@ mod tests {
 
     #[test]
     fn provider_list_names_the_verified_providers_in_catalog_order() {
-        assert_eq!(provider_list(), "openai-codex or opencode-go");
+        assert_eq!(
+            provider_list(),
+            "openai-codex, opencode-go, cloudflare-workers-ai or agnes"
+        );
     }
 
     /// The user file and the repo file under two temp dirs, loaded as the app

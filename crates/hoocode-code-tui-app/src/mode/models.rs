@@ -325,7 +325,9 @@ impl Mode {
     /// `showModelsSelector`: the scoped models model cycling steps through,
     /// with their effort and category, loaded from `scopedModels`.
     pub(super) fn show_models_selector(&mut self) {
-        let all = self.session.get_available_models();
+        // The picker reads what is on disk now, as the Image tool does.
+        self.session.settings().reload();
+        let all = self.session.get_available_models_with_images();
         if all.is_empty() {
             self.show_status("No models available");
             return;
@@ -344,13 +346,17 @@ impl Mode {
     /// to the session. Refused while `--models` is set: that run's scope is the
     /// flag, and writing it would put the flag list on disk.
     fn persist_scoped_models(&mut self, picked: Vec<ScopedModel>) {
+        self.session.settings().reload();
         if hoocode_code_subagents::instance::scoped_models_override_active() {
             self.show_error(MODELS_FLAG_NO_SAVE);
             return;
         }
+        // An image-only model is a saved tag, so it counts as available here; it
+        // is never in the chat scope.
+        let with_images = self.session.get_available_models_with_images();
         let available = self.session.get_available_models();
         let saved = self.session.settings().scoped_models().unwrap_or_default();
-        let entries = entries_to_save(picked, &saved, &available);
+        let entries = entries_to_save(picked, &saved, &with_images);
         if let Err(error) = SettingsManager::validate_scoped_models(&entries) {
             self.show_error(&format!("Model selection not saved: {error}"));
             return;
@@ -367,9 +373,11 @@ impl Mode {
     /// Makes `model` the image model (`scopedModels`, project or global as the
     /// chat scope is saved) and applies the saved scope to the session.
     pub(super) fn tag_image_model(&mut self, model: &Model) -> Result<(), String> {
+        self.session.settings().reload();
         if hoocode_code_subagents::instance::scoped_models_override_active() {
             return Err(MODELS_FLAG_NO_SAVE.into());
         }
+        // The chat models: an image-only model is never in the chat scope.
         let available = self.session.get_available_models();
         let saved = self.session.settings().scoped_models().unwrap_or_default();
         let model_ref = format!("{}/{}", model.provider, model.id);

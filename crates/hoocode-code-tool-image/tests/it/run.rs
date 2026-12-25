@@ -578,3 +578,54 @@ fn a_call_without_checked_arguments_fails_without_a_slot() {
     assert!(error.starts_with("Image failed:"), "{error}");
     assert_eq!(calls.count(), 0);
 }
+
+/// An image-only model (a REST endpoint): the ratio is a body field, not words, and a large
+/// source is scaled to what the model takes.
+#[test]
+fn an_image_only_model_gets_the_ratio_as_a_field_and_a_small_source() {
+    let s = session();
+    write_png(&images_dir(&s), "img-1.png", 1024, 512);
+    let mut flux = model(
+        "cloudflare-workers-ai",
+        "@cf/black-forest-labs/flux-2-klein-4b",
+    );
+    flux.api = "cloudflare-workers-ai-images".into();
+    let picked = picker();
+    picked.set(Ok(flux));
+    let (def, calls) = definition(&picked, Reply::Image(png_bytes(18, 32)));
+    let bg = start(
+        &def,
+        &s.ctx,
+        "call-1",
+        json!({"action": "edit", "prompt": "make it dusk", "source_image": "img-1", "aspect_ratio": "9:16"}),
+    )
+    .expect("preflight");
+    run(&def, &s.ctx, "call-1", &bg.canonical, None).expect("ok");
+
+    let call = calls.last();
+    let shaped = hoocode_runtime::block_on_entry(OnPayload::apply(
+        call.options.on_payload.as_ref(),
+        json!({"prompt": "make it dusk"}),
+        &call.model,
+    ));
+    assert_eq!(
+        shaped,
+        json!({"prompt": "make it dusk", "aspect_ratio": "9:16"})
+    );
+    let Message::User(user) = call.context.messages.last().unwrap() else {
+        panic!("a user message");
+    };
+    let UserContent::Blocks(blocks) = &user.content else {
+        panic!("an edit sends blocks");
+    };
+    let (Content::Image(image), Content::Text(text)) = (&blocks[0], &blocks[1]) else {
+        panic!("the image, then the text");
+    };
+    assert_eq!(text.text, "make it dusk");
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(&image.data)
+        .unwrap();
+    let side = |at: usize| u32::from_be_bytes(decoded[at..at + 4].try_into().unwrap());
+    assert!(decoded.starts_with(b"\x89PNG"), "still a PNG");
+    assert_eq!((side(16), side(20)), (511, 256));
+}

@@ -1150,6 +1150,16 @@ impl AgentSession {
             .collect()
     }
 
+    /// [`Self::get_available_models`] and the image-only models too.
+    pub fn get_available_models_with_images(&self) -> Vec<Model> {
+        self.inner
+            .model_registry
+            .get_available_with_images(self.inner.auth.as_ref())
+            .into_iter()
+            .cloned()
+            .collect()
+    }
+
     /// `usesAnthropicSubscriptionAuth` (model-controller.ts): whether `model`
     /// bills through Anthropic subscription auth (extra usage), unless
     /// `warnings.anthropicExtraUsage` is off.

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: image-only providers (2026-12-25)
+- **Cloudflare Workers AI (`flux-2-klein-4b`) and Agnes AI (`agnes-image-2.5-flash`)** make and edit images for the `Image` tool. Sign in with `/login` → API key (`CLOUDFLARE_API_KEY`, `AGNES_API_KEY`), then tag the model with `i` in `/scoped-models`. They are never chat models.
+- **The `Image` tool asks for a better prompt:** one detailed description, exact wording in quotes, counts stated, and a `Read` of the result when the content matters.
+
+### Fixed: image model tag (2026-12-25)
+- **The `i` image key shows in `/scoped-models`' hint row** on a verified or tagged row, without `f1`. The settings row's detail says to press it there.
+- **`/scoped-models`, `/settings` and tagging read the saved settings now,** as the Image tool does. A `/reload` keeps `--models` for the run.
+- **`--models` keeps the saved image model** (as `only`, or `also` when the flag names it).
+
 ## [1.0.26] - 2026-12-23
 
 ### Changed: Image is in the Tools list (2026-12-23)

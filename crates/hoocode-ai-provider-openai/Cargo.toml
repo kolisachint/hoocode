@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "OpenAI provider for hoocode AI"
+description = "OpenAI-compatible and REST image providers for hoocode AI"
 readme = "README.md"
 
 [package.metadata.hoocode]
@@ -23,10 +23,12 @@ hoocode-ai-types = { workspace = true }
 hoocode-ai-sse = { workspace = true }
 hoocode-ai-stream = { workspace = true }
 hoocode-ai-util = { workspace = true }
+base64 = { workspace = true }
 serde_json = { workspace = true }
 futures-util = { workspace = true }
 reqwest = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
+hoocode-runtime = { workspace = true }
 hoocode-ai-stream = { workspace = true, features = ["testing"] }

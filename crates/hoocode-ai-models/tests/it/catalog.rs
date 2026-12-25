@@ -56,7 +56,7 @@ fn catalog_is_generated_and_complete() {
         );
     }
     // hoocode's provider order (sorted by id, as the catalog file has it).
-    assert_eq!(&providers[..3], ["anthropic", "cerebras", "deepseek"]);
+    assert_eq!(&providers[..3], ["agnes", "anthropic", "cerebras"]);
     assert_eq!(providers.last(), Some(&"zai"));
 }
 

@@ -22,7 +22,9 @@
 //! and writes changes back to. The forty `on*Change` callbacks are one
 //! [`SettingsChange`] enum through one callback.
 
-use hoocode_code_tui_keybindings::{key_display_text, key_hint_text, key_pair_hint, SPACE_KEY};
+use hoocode_code_tui_keybindings::{
+    key_display_text, key_hint_text, key_pair_hint, key_text, SPACE_KEY,
+};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -680,7 +682,10 @@ const IMAGE_TOOL: &str = "Image";
 /// none is set yet, then the project-pinned note (`pinned`, with its lead space).
 fn image_row_detail(image_model: Option<&str>, pinned: &str) -> String {
     let model = match image_model {
-        Some(model) => format!("Model: {model}. Change it in /scoped-models."),
+        Some(model) => format!(
+            "Model: {model}. Change it in /scoped-models: select a model and press {}.",
+            key_text("app.models.image")
+        ),
         None => "No image model yet: turning this on asks for one.".to_string(),
     };
     format!("Let the model create and edit images. Each image asks first.\n{model}{pinned}")

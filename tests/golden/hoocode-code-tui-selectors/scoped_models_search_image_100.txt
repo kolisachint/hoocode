@@ -3,7 +3,7 @@
    ● grok-4.7  opencode-go · on · text + image
    ● image-lite  acme · on
  image
- enter on / off · c category · s save to settings · esc close · f1 more
+ enter on / off · i image model · s save to settings · esc close · f1 more
 --- styles ---
 r0 c0 fg=#e5e5e7 bg=#303043
 r0 c1-15 fg=#14141c bg=#5cc8bb bold
@@ -37,11 +37,11 @@ r4 c0-99 fg=#e5e5e7 bg=#393949
 r5 c0-5 fg=#e5e5e7 bg=#303043
 r5 c6-17 fg=#a7a7a7 bg=#303043
 r5 c18 fg=#e5e5e7 bg=#303043
-r5 c19-30 fg=#a7a7a7 bg=#303043
-r5 c31 fg=#e5e5e7 bg=#303043
-r5 c32-51 fg=#a7a7a7 bg=#303043
-r5 c52-54 fg=#e5e5e7 bg=#303043
-r5 c55-63 fg=#a7a7a7 bg=#303043
-r5 c64-65 fg=#e5e5e7 bg=#303043
-r5 c66-70 fg=#a7a7a7 bg=#303043
-r5 c71-99 fg=#e5e5e7 bg=#303043
+r5 c19-33 fg=#a7a7a7 bg=#303043
+r5 c34 fg=#e5e5e7 bg=#303043
+r5 c35-54 fg=#a7a7a7 bg=#303043
+r5 c55-57 fg=#e5e5e7 bg=#303043
+r5 c58-66 fg=#a7a7a7 bg=#303043
+r5 c67-68 fg=#e5e5e7 bg=#303043
+r5 c69-73 fg=#a7a7a7 bg=#303043
+r5 c74-99 fg=#e5e5e7 bg=#303043

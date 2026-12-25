@@ -28,7 +28,7 @@ use hoocode_code_models::{
 };
 use hoocode_code_resources::DefaultResourceLoaderOptions;
 use hoocode_code_session::SessionManager;
-use hoocode_code_settings::{ImageUse, ScopedModel as ScopedEntry, Settings, SettingsManager};
+use hoocode_code_settings::{ImageUse, ScopedModel as ScopedEntry, SettingsManager};
 use hoocode_code_tool_api::ToolDefinition;
 use hoocode_code_tool_image::{
     create_image_tool_definition, ImageStreamFn, ImageToolOptions, ResolveImageModel,
@@ -162,11 +162,14 @@ fn model_options(
 ) -> ModelOptions {
     let mut options = ModelOptions::default();
     if let Some(cli_model) = args.model.as_deref() {
-        let resolved = resolve_cli_model(
-            args.provider.as_deref(),
-            Some(cli_model),
-            registry.get_all(),
-        );
+        // An image-only model is never a chat model.
+        let chat: Vec<Model> = registry
+            .get_all()
+            .iter()
+            .filter(|m| !m.is_image_only())
+            .cloned()
+            .collect();
+        let resolved = resolve_cli_model(args.provider.as_deref(), Some(cli_model), &chat);
         if let Some(warning) = resolved.warning {
             diagnostics.push((DiagnosticKind::Warning, warning));
         }
@@ -239,17 +242,11 @@ fn cli_scope_entry(pattern: &str) -> ScopedEntry {
 }
 
 /// `--models` replaces `scopedModels` for this run only (decision 13). It is
-/// layered in memory with `apply_overrides`, so `global_settings()` and the
-/// settings file are unchanged. The subagents read their settings from disk
-/// and do not see this layer.
+/// layered in memory, so `global_settings()` and the settings file are unchanged, and
+/// the saved image tag is kept (see [`SettingsManager::apply_models_flag`]). The
+/// subagents read their settings from disk and do not see this layer.
 fn apply_models_flag(settings: &mut SettingsManager, patterns: &[String]) {
-    let entries = cli_scope_entries(patterns);
-    let mut overrides = Settings::new();
-    overrides.insert(
-        "scopedModels".into(),
-        serde_json::to_value(&entries).expect("scoped models serialize"),
-    );
-    settings.apply_overrides(&overrides);
+    settings.apply_models_flag(cli_scope_entries(patterns));
 }
 
 /// The run's scope (`scopedModels`, or the `--models` override) resolved
@@ -1357,7 +1354,7 @@ fn image_tool(
         let settings = SettingsManager::create_default(&model_cwd);
         let entries = settings.scoped_models().unwrap_or_default();
         let available: Vec<Model> = resolve_registry
-            .get_available(resolve_auth.as_ref())
+            .get_available_with_images(resolve_auth.as_ref())
             .into_iter()
             .cloned()
             .collect();
@@ -3004,6 +3001,7 @@ pub fn run_interactive_mode(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hoocode_code_settings::Settings;
 
     #[test]
     fn a_subagent_child_keeps_the_base_guidelines_and_a_user_body_is_unchanged() {
@@ -3500,6 +3498,119 @@ mod tests {
             std::fs::read_to_string(agent_dir.join("settings.json")).unwrap(),
             file_before
         );
+    }
+
+    #[test]
+    fn models_flag_keeps_the_saved_image_tag() {
+        let dir = tempfile::tempdir().unwrap();
+        let agent_dir = dir.path().join("agent");
+        std::fs::create_dir_all(&agent_dir).unwrap();
+        std::fs::write(
+            agent_dir.join("settings.json"),
+            serde_json::json!({"scopedModels": [
+                {"model": "mock/mock-model", "category": "capable"},
+                {"model": "mock/mock-mini", "image": "only"}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let open = || SettingsManager::create(dir.path().join("project"), &agent_dir);
+        let tags = |settings: &SettingsManager| -> Vec<(String, Option<ImageUse>)> {
+            settings
+                .scoped_models()
+                .unwrap()
+                .into_iter()
+                .map(|e| (e.model, e.image))
+                .collect()
+        };
+
+        // A flag that does not name the image model keeps its tag as an `only` entry.
+        let mut settings = open();
+        apply_models_flag(&mut settings, &["mock/mock-model".to_string()]);
+        assert_eq!(
+            tags(&settings),
+            [
+                ("mock/mock-model".to_string(), None),
+                ("mock/mock-mini".to_string(), Some(ImageUse::Only)),
+            ]
+        );
+        // Only the flag's model is in the chat scope.
+        let chat: Vec<String> = settings
+            .scoped_models()
+            .unwrap()
+            .into_iter()
+            .filter(is_chat_entry)
+            .map(|e| e.model)
+            .collect();
+        assert_eq!(chat, ["mock/mock-model"]);
+
+        // A reload takes the tag from the file again.
+        std::fs::write(
+            agent_dir.join("settings.json"),
+            serde_json::json!({"scopedModels": [
+                {"model": "mock/mock-other", "image": "only"}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        settings.reload();
+        assert_eq!(
+            tags(&settings),
+            [
+                ("mock/mock-model".to_string(), None),
+                ("mock/mock-other".to_string(), Some(ImageUse::Only)),
+            ]
+        );
+        std::fs::write(
+            agent_dir.join("settings.json"),
+            serde_json::json!({"scopedModels": [
+                {"model": "mock/mock-model", "category": "capable"},
+                {"model": "mock/mock-mini", "image": "only"}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+
+        // A flag that names the image model makes it `also`, with the flag's effort.
+        let mut settings = open();
+        apply_models_flag(&mut settings, &["mock/mock-mini:high".to_string()]);
+        let run = settings.scoped_models().unwrap();
+        assert_eq!(run.len(), 1);
+        assert_eq!(run[0].image, Some(ImageUse::Also));
+        assert_eq!(run[0].effort.as_deref(), Some("high"));
+
+        // The saved file is unchanged.
+        let saved = open();
+        assert_eq!(
+            tags(&saved)[1],
+            ("mock/mock-mini".to_string(), Some(ImageUse::Only))
+        );
+    }
+
+    #[test]
+    fn model_flag_never_picks_an_image_only_model() {
+        let registry = ModelRegistry::in_memory();
+        let settings = SettingsManager::in_memory(Settings::new());
+        for flag in [
+            "agnes/agnes-image-2.5-flash",
+            "cloudflare-workers-ai/@cf/black-forest-labs/flux-2-klein-4b",
+        ] {
+            let args = Args {
+                model: Some(flag.into()),
+                ..Default::default()
+            };
+            let mut diagnostics = Diagnostics::default();
+            let options = model_options(
+                &args,
+                Vec::new(),
+                false,
+                &registry,
+                &settings,
+                &mut diagnostics,
+            );
+            assert_eq!(options.model, None, "{flag}");
+            assert!(!diagnostics.is_empty(), "{flag}");
+        }
     }
 
     #[test]

@@ -7,6 +7,7 @@
 //! Client retries follow the `openai` SDK (see
 //! `hoocode_ai_util::send_with_sdk_retries`).
 
+pub mod images;
 pub mod request;
 
 use std::collections::HashMap;

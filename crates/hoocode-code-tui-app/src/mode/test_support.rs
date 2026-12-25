@@ -77,6 +77,15 @@ pub(super) fn follow_mode(manager: SessionManager) -> Mode {
     mode
 }
 
+/// A `Mode` over an idle session with `auth` for its models.
+pub(super) fn mode_with_auth(auth: Arc<dyn hoocode_code_models::AuthLookup + Send + Sync>) -> Mode {
+    let agent = Arc::new(hoocode_agent_core::Agent::with_options(
+        hoocode_agent_core::AgentOptions::default(),
+    ));
+    let session_manager = SessionManager::in_memory("/work");
+    mode_over(agent, auth, session_manager, std::env::temp_dir())
+}
+
 /// Auth for the faux model only: every provider has a key.
 pub(super) struct FauxAuth;
 

@@ -95,6 +95,28 @@ impl Modified {
     }
 }
 
+/// Writes the fields changed this session (`modified`) from `snapshot` into
+/// `target`, leaving every other field of `target` as it is.
+fn apply_modified(target: &mut Settings, snapshot: &Settings, modified: &Modified) {
+    for field in &modified.fields {
+        let value = snapshot.get(field);
+        match (modified.nested_keys(field), value) {
+            (Some(keys), Some(Value::Object(in_memory))) => {
+                let mut nested = target
+                    .get(field)
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                for key in keys {
+                    set_or_remove(&mut nested, key, in_memory.get(key).cloned());
+                }
+                target.insert(field.clone(), Value::Object(nested));
+            }
+            _ => set_or_remove(target, field, value.cloned()),
+        }
+    }
+}
+
 fn set_or_remove(map: &mut Settings, key: &str, value: Option<Value>) {
     match value {
         Some(value) => {
@@ -203,6 +225,11 @@ pub struct SettingsManager {
     storage: Arc<dyn SettingsStorage>,
     global: Settings,
     project: Settings,
+    /// Layered over the merged view by [`SettingsManager::apply_overrides`]; kept
+    /// across reloads and saves, and never written.
+    overrides: Settings,
+    /// The `--models` list of this run (see [`SettingsManager::apply_models_flag`]).
+    models_flag: Option<Vec<ScopedModel>>,
     settings: Settings,
     modified: Modified,
     modified_project: Modified,
@@ -248,6 +275,8 @@ impl SettingsManager {
             storage,
             global,
             project,
+            overrides: Settings::new(),
+            models_flag: None,
             settings,
             modified: Modified::default(),
             modified_project: Modified::default(),
@@ -287,10 +316,13 @@ impl SettingsManager {
     }
 
     /// `reload`: re-read both scopes. A scope that fails to parse keeps its
-    /// previous values and records the error.
+    /// previous values and records the error. Changes not yet saved (a save
+    /// that failed, or a scope that did not load) are kept on top of the file
+    /// read, so a later save still writes them. The overrides stay.
     pub fn reload(&mut self) {
         match load_from_storage(self.storage.as_ref(), SettingsScope::Global) {
-            Ok(settings) => {
+            Ok(mut settings) => {
+                apply_modified(&mut settings, &self.global, &self.modified);
                 self.global = settings;
                 self.global_load_failed = false;
             }
@@ -299,10 +331,9 @@ impl SettingsManager {
                 self.record_error(SettingsScope::Global, error);
             }
         }
-        self.modified.clear();
-        self.modified_project.clear();
         match load_from_storage(self.storage.as_ref(), SettingsScope::Project) {
-            Ok(settings) => {
+            Ok(mut settings) => {
+                apply_modified(&mut settings, &self.project, &self.modified_project);
                 self.project = settings;
                 self.project_load_failed = false;
             }
@@ -311,15 +342,50 @@ impl SettingsManager {
                 self.record_error(SettingsScope::Project, error);
             }
         }
-        self.settings = deep_merge_settings(&self.global, &self.project);
+        self.merge_view();
         self.check_scoped_model_entries();
         self.check_thinking_display();
     }
 
-    /// `applyOverrides`: layer `overrides` on the merged view (until the
-    /// next save rebuilds it).
+    /// `applyOverrides`: layer `overrides` on the merged view. They stay on top
+    /// through reloads and saves, for the rest of this process. They are never
+    /// written, and `global_settings()` and `project_settings()` do not include them.
     pub fn apply_overrides(&mut self, overrides: &Settings) {
-        self.settings = deep_merge_settings(&self.settings, overrides);
+        self.overrides = deep_merge_settings(&self.overrides, overrides);
+        self.merge_view();
+    }
+
+    /// Layers a `--models` list over `scopedModels` for this process, keeping the saved
+    /// image tag: the list's entry for that model becomes `also`, else the saved entry is
+    /// added as `only`. The tag is taken from the files again on every reload.
+    pub fn apply_models_flag(&mut self, entries: Vec<ScopedModel>) {
+        self.models_flag = Some(entries);
+        self.merge_view();
+    }
+
+    /// The merged view: global, then project, then the overrides, then `--models`.
+    fn merge_view(&mut self) {
+        self.settings = deep_merge_settings(
+            &deep_merge_settings(&self.global, &self.project),
+            &self.overrides,
+        );
+        let Some(flag) = &self.models_flag else {
+            return;
+        };
+        let mut entries = flag.clone();
+        let saved = self.scoped_models().unwrap_or_default();
+        if let Some(image) = saved.into_iter().find(|e| e.image.is_some()) {
+            match entries.iter_mut().find(|e| e.model == image.model) {
+                Some(entry) => entry.image = Some(ImageUse::Also),
+                None => entries.push(ScopedModel {
+                    category: None,
+                    image: Some(ImageUse::Only),
+                    ..image
+                }),
+            }
+        }
+        let value = serde_json::to_value(&entries).expect("scoped models serialize");
+        self.settings.insert("scopedModels".into(), value);
     }
 
     /// `flush`: writes are synchronous, so there is nothing pending.
@@ -341,34 +407,17 @@ impl SettingsManager {
         modified: &Modified,
     ) -> Result<(), Error> {
         storage.with_lock(scope, &mut |current| {
-            let file = match current {
+            let mut merged = match current {
                 Some(content) if !content.is_empty() => parse_settings(content)?,
                 _ => Settings::new(),
             };
-            let mut merged = file.clone();
-            for field in &modified.fields {
-                let value = snapshot.get(field);
-                match (modified.nested_keys(field), value) {
-                    (Some(keys), Some(Value::Object(in_memory))) => {
-                        let mut nested = file
-                            .get(field)
-                            .and_then(Value::as_object)
-                            .cloned()
-                            .unwrap_or_default();
-                        for key in keys {
-                            set_or_remove(&mut nested, key, in_memory.get(key).cloned());
-                        }
-                        merged.insert(field.clone(), Value::Object(nested));
-                    }
-                    _ => set_or_remove(&mut merged, field, value.cloned()),
-                }
-            }
+            apply_modified(&mut merged, snapshot, modified);
             Ok(Some(serde_json::to_string_pretty(&Value::Object(merged))?))
         })
     }
 
     fn save(&mut self) {
-        self.settings = deep_merge_settings(&self.global, &self.project);
+        self.merge_view();
         if self.global_load_failed {
             return;
         }
@@ -385,7 +434,7 @@ impl SettingsManager {
 
     fn save_project_settings(&mut self, settings: Settings) {
         self.project = settings;
-        self.settings = deep_merge_settings(&self.global, &self.project);
+        self.merge_view();
         if self.project_load_failed {
             return;
         }
