@@ -1,7 +1,12 @@
 //! The background run: the saved file, the ids, every failure class, the request, and the cap.
 
+use std::time::Duration;
+
 use base64::Engine as _;
-use hoocode_ai_types::{AbortSignal, Content, Message, OnPayload, Transport, UserContent};
+use hoocode_ai_types::{
+    AbortSignal, Content, Context, Message, Model, OnPayload, SimpleStreamOptions, Transport,
+    UserContent,
+};
 use hoocode_code_tool_image::running_images;
 use serde_json::json;
 
@@ -39,8 +44,14 @@ fn a_png_is_saved_and_the_text_names_the_file_size_and_model() {
             path.display()
         )
     );
+    let mut details = result.details.clone();
+    let seconds = details.as_object_mut().unwrap().remove("seconds");
+    assert!(
+        seconds.is_some_and(|s| s.is_number()),
+        "the time is recorded"
+    );
     assert_eq!(
-        result.details,
+        details,
         json!({
             "imageId": "img-1",
             "path": path.to_string_lossy(),
@@ -256,7 +267,7 @@ fn an_abort_of_the_run_cancels_it_and_frees_the_slot() {
     drop(hoocode_runtime::spawn_thread(
         "image-test-cancel",
         move || {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(100));
             canceller.abort();
         },
     ));
@@ -690,4 +701,82 @@ fn a_size_reaches_the_request_and_is_absent_when_not_asked() {
         run(&def, &s.ctx, "call-1", &bg.canonical, None).expect("ok");
         assert_eq!(shaped(&calls.last(), json!({"prompt": "a fox"})), expected);
     }
+}
+
+fn fail_on_quota(health: &std::sync::Arc<FakeHealth>) {
+    let s = session();
+    let failing = definition_with(
+        &picker(),
+        Reply::Error("429 daily images used".into()),
+        health.clone(),
+    );
+    let bg = start(&failing, &s.ctx, "call-1", create("a fox")).expect("preflight");
+    run(&failing, &s.ctx, "call-1", &bg.canonical, None).expect_err("the quota is used");
+}
+
+#[test]
+fn after_a_quota_failure_the_next_call_is_refused_before_the_user_is_asked() {
+    let health = FakeHealth::new(Duration::from_secs(45));
+    fail_on_quota(&health);
+    let s = session();
+    let def = definition_with(&picker(), Reply::Image(png_bytes(8, 8)), health.clone());
+    let refused = preflight(&def, &s.ctx, create("a fox")).expect_err("refused");
+    assert!(
+        refused.starts_with("opencode-go just refused an image: quota or rate limit reached. Provider message: \"429 daily images used\". Nothing was sent. Tell the user. Do not try again for 4"),
+        "{refused}"
+    );
+    // Another provider is not held back.
+    let other = definition_with(&agnes(), Reply::Text(String::new()), health);
+    assert!(preflight(&other, &s.ctx, create("a fox")).is_ok());
+}
+
+#[test]
+fn a_quota_limit_ends_after_its_time() {
+    let health = FakeHealth::new(Duration::ZERO);
+    fail_on_quota(&health);
+    let s = session();
+    let def = definition_with(&picker(), Reply::Text(String::new()), health);
+    assert!(preflight(&def, &s.ctx, create("a fox")).is_ok());
+}
+
+#[test]
+fn an_image_that_works_clears_the_limit_and_other_failures_set_none() {
+    let health = FakeHealth::new(Duration::from_secs(45));
+    let s = session();
+    let def = definition_with(&picker(), Reply::Image(png_bytes(8, 8)), health.clone());
+    // Approved before the limit was known, so it still runs.
+    let approved = start(&def, &s.ctx, "call-1", create("a fox")).expect("preflight");
+    fail_on_quota(&health);
+    assert!(preflight(&def, &s.ctx, create("two")).is_err());
+    run(&def, &s.ctx, "call-1", &approved.canonical, None).expect("ok");
+    assert!(preflight(&def, &s.ctx, create("two")).is_ok());
+
+    let broken = definition_with(&picker(), Reply::Error("500 boom".into()), health);
+    let bg = start(&broken, &s.ctx, "call-2", create("three")).expect("preflight");
+    run(&broken, &s.ctx, "call-2", &bg.canonical, None).expect_err("fails");
+    assert!(preflight(&broken, &s.ctx, create("four")).is_ok());
+}
+
+#[test]
+fn the_usage_a_provider_reports_is_in_the_details() {
+    let s = session();
+    let inner = fake_stream(Reply::Image(png_bytes(8, 8))).0;
+    let reporting: hoocode_code_tool_image::ImageStreamFn = std::sync::Arc::new(
+        move |model: Model, context: Context, options: SimpleStreamOptions| {
+            let mut answer = inner(model, context, options)
+                .expect("it starts")
+                .result_blocking();
+            answer.usage.output = 1200;
+            answer.usage.total_tokens = 1200;
+            let stream = hoocode_ai_stream::create_assistant_message_event_stream();
+            stream.end(Some(answer));
+            Ok(stream)
+        },
+    );
+    let def =
+        hoocode_code_tool_image::create_image_tool_definition(options(&picker(), reporting, None));
+    let bg = start(&def, &s.ctx, "call-1", create("a fox")).expect("preflight");
+    let result = run(&def, &s.ctx, "call-1", &bg.canonical, None).expect("ok");
+    assert_eq!(result.details["usage"]["output"], json!(1200));
+    assert_eq!(result.details["usage"]["totalTokens"], json!(1200));
 }

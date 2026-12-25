@@ -12,13 +12,13 @@ use std::future::Future;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use hoocode_agent_types::{AgentToolCall, AgentToolResult};
 use hoocode_ai_models::{image_model, image_models, ImageModel};
 use hoocode_ai_stream::AssistantMessageEventStream;
-use hoocode_ai_types::{AbortSignal, AssistantMessage, Content, Model, StopReason};
+use hoocode_ai_types::{AbortSignal, AssistantMessage, Content, Model, StopReason, Usage};
 use hoocode_code_media::clipboard_image::extension_for_image_mime_type;
 use hoocode_code_media::{detect_supported_image_mime_type, resize_image, ImageResizeOptions};
 use hoocode_code_task_store::{
@@ -331,6 +331,12 @@ pub fn execute(
         options.rows,
     );
     let (id, key, rows) = (format_id(claim.id), claim.key.clone(), options.rows);
+    let health = options.health.clone();
+    let provider = canonical
+        .model
+        .split_once('/')
+        .map_or(canonical.model.as_str(), |(provider, _)| provider)
+        .to_owned();
     let outcome = run_blocking(async move {
         let _release = Release {
             dir: claim.dir.clone(),
@@ -340,10 +346,14 @@ pub fn execute(
     });
     match outcome {
         Some(Ok(result)) => {
+            health.worked(&provider);
             settle(rows, &key, TaskStatus::Done, None);
             Ok(result)
         }
         Some(Err(failure)) => {
+            if failure.reason == Reason::Quota {
+                health.limited(&provider, &failure.provider_message);
+            }
             settle(
                 rows,
                 &key,
@@ -464,6 +474,7 @@ async fn generate(
             child.abort();
         })
     });
+    let started = Instant::now();
     let answer = match (options.stream)(model.clone(), context, request) {
         Err(error) => Err(from_provider(&model.provider, &error.to_string())),
         Ok(stream) => await_answer(stream, child, RUN_TIMEOUT).await,
@@ -471,8 +482,15 @@ async fn generate(
     if let Some(task) = forward {
         task.abort();
     }
+    let seconds = started.elapsed().as_secs_f64();
     let message = answer?;
-    save_answer(&message, &model, canonical, source_size, claim).await
+    let mut result = save_answer(&message, &model, canonical, source_size, claim).await?;
+    result.details["seconds"] = json!((seconds * 10.0).round() / 10.0);
+    // Only what the provider reported: the REST image endpoints leave it empty.
+    if message.usage != Usage::default() {
+        result.details["usage"] = json!(message.usage);
+    }
+    Ok(result)
 }
 
 /// Waits for the answer of one stream. It ends on the run timeout (which aborts `child`, so

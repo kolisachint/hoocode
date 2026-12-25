@@ -19,6 +19,9 @@ folder and the model gets its path, never the pixels.
 - Preflight reports every problem in one message. Unknown keys are refused with a fix.
 - A saved image never overwrites a file. If the reserved name is taken by the time the image is
   back, it is saved under the next free id, and the result names that id and path.
+- After a quota or rate-limit failure, preflight refuses that provider until the limit's time is
+  over or an image works. The session keeps the record (`ImageHealth`), apart from chat health.
+- The result's `details` hold the seconds the provider took and the usage it reported, if any.
 - At most two images run per session. A run that ends (result, error, panic) frees its slot.
 - An error ends with `Not retried.`; a provider's 401, 403 or 429 is read as a whole number, not
   inside a longer request id. A policy refusal is checked before a login refusal.

@@ -15,7 +15,7 @@ use crate::schema::{
     ratio_list, unknown_keys, Action, AspectRatio, Resolution, BAD_ACTION, BAD_ASPECT_RATIO,
     BAD_SIZE,
 };
-use crate::{ImageToolOptions, MAX_RUNNING};
+use crate::{ImageLimit, ImageToolOptions, MAX_RUNNING};
 
 /// The longest prompt the image model is sent.
 pub const PROMPT_MAX_CHARS: usize = 8000;
@@ -171,6 +171,9 @@ pub fn preflight(
                         ));
                     }
                 }
+                if let Some(limit) = options.health.limit(&model.provider) {
+                    problems.push(limit_text(&model.provider, &limit));
+                }
                 Some((key, entry))
             }
         },
@@ -216,6 +219,19 @@ pub fn preflight(
     let model_key = picked.map(|(key, _)| key).unwrap_or_default();
     canonical.insert("model".into(), json!(model_key));
     Ok(Value::Object(canonical))
+}
+
+/// The refusal while a provider's image limit is in force. Nothing was asked or sent.
+fn limit_text(provider: &str, limit: &ImageLimit) -> String {
+    let said = if limit.message.is_empty() {
+        String::new()
+    } else {
+        format!(" Provider message: \"{}\".", limit.message)
+    };
+    format!(
+        "{provider} just refused an image: quota or rate limit reached.{said} Nothing was sent. Tell the user. Do not try again for {} s.",
+        limit.retry_in.as_secs().max(1)
+    )
 }
 
 /// The string at `key`; a missing or non-string value is empty.

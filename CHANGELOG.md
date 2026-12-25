@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The `Image` tool takes `size`: `1K` (the default), `2K` or `4K`.** Agnes makes all three; another model refuses 2K and 4K before you are asked. The approval shows the size.
 - **Images up to 64 MB** can be received and edited (was 20 MB), since a 4K PNG can be that large.
 
+### Changed: image quota errors (2026-12-25)
+- **After an image hits a quota or rate limit, the next `Image` call to that provider is refused for 45 seconds,** before you are asked, with the provider's message. An image that works ends it; chat and subagents are not affected.
+
 ### Fixed: an image edit keeps its shape (2026-12-25)
 - **An `Image` edit with no `aspect_ratio` uses the ratio closest to the source.** Agnes made a square of a wide picture. The approval shows the ratio, and a result that lost the source's shape says so.
 

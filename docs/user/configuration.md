@@ -307,7 +307,8 @@ What to know before you use it:
   names it, and sandbox `read-only` blocks it.
 - **It uses the provider's quota.** A failed image may still count. A failure says why
   (quota, login, policy, and so on) and is not retried, and hoocode does not try
-  another model.
+  another model. After a quota or rate-limit failure, new images from that provider are
+  refused for 45 seconds without asking you; chat is not affected.
 - **Editing uploads your image** to the provider of the chosen model. Create sends
   only the prompt.
 - **A source image** can be up to 64 MB. It is scaled down before it is sent (2000 px on
