@@ -242,7 +242,7 @@ uuid = { version = "1", features = ["v4", "v7"] }
 vt100 = "0.18"
 walkdir = "2"
 webpki-roots = "1"
-windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+windows-sys = { version = "0.101", features = ["Win32_System_Console"] }
 
 # WASM extension host (the only crate that links wasmtime; see docs/design/plugins.md).
 wasmtime = { version = "=48.0.9", default-features = false, features = ["std", "runtime", "cranelift", "component-model", "async", "parallel-compilation"] }
