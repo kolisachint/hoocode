@@ -40,7 +40,7 @@ fn a_png_is_saved_and_the_text_names_the_file_size_and_model() {
     assert_eq!(
         text_of(&result),
         format!(
-            "img-1 done. Saved to {} (18\u{d7}32, opencode-go/gpt-6-luna). Tell the user the path. Read it only if you must check the picture.",
+            "img-1 done. Saved to {} (18\u{d7}32, opencode-go/gpt-6-luna). Read it once to check it against the request, then tell the user the path and anything that is wrong. If you cannot view images, say it was not checked. Do not make another unless the user asks.",
             path.display()
         )
     );
@@ -94,7 +94,7 @@ fn a_name_taken_after_the_placeholder_gets_the_next_free_id_and_nothing_is_lost(
     assert_eq!(
         text_of(&result),
         format!(
-            "img-2 done. Saved to {} (18\u{d7}32, opencode-go/gpt-6-luna). Tell the user the path. Read it only if you must check the picture. img-1 was taken, so the image is img-2.",
+            "img-2 done. Saved to {} (18\u{d7}32, opencode-go/gpt-6-luna). Read it once to check it against the request, then tell the user the path and anything that is wrong. If you cannot view images, say it was not checked. Do not make another unless the user asks. img-1 was taken, so the image is img-2.",
             saved.display()
         )
     );

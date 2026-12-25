@@ -663,7 +663,7 @@ fn write_answer(
 
     let label = format_id(saved);
     let mut text = format!(
-        "{label} done. Saved to {} ({width}\u{d7}{height}, {}). Tell the user the path. Read it only if you must check the picture.",
+        "{label} done. Saved to {} ({width}\u{d7}{height}, {}). Read it once to check it against the request, then tell the user the path and anything that is wrong. If you cannot view images, say it was not checked. Do not make another unless the user asks.",
         path.display(),
         canonical.model
     );

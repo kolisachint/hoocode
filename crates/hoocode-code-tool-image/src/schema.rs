@@ -27,7 +27,7 @@ pub const BAD_ASPECT_RATIO: &str = "__bad_aspect_ratio";
 pub const BAD_SIZE: &str = "__bad_size";
 
 /// The tool's `description`.
-pub const DESCRIPTION: &str = "Create a new image, or edit an existing one. Always saves a new file; the source is never changed. Runs in the background: you get a message with the file path when it is done, so do not wait or poll. One image per request unless the user asks for more. To look at an image, use Read; do so when the exact text or content matters. Keep the user's subject and intent; do not add details that change them. The provider may refuse real, named people: tell the user before you call.";
+pub const DESCRIPTION: &str = "Create a new image, or edit an existing one. Always saves a new file; the source is never changed. Runs in the background: you get a message with the file path when it is done, so do not wait or poll. One image per request unless the user asks for more. When it is done, look at it once with Read before you report it. Keep the user's subject and intent; do not add details that change them. The provider may refuse real, named people: tell the user before you call.";
 
 /// `prompt_snippet`: one line for the system prompt's tool list.
 pub const PROMPT_SNIPPET: &str = "Create or edit an image in the background; it is saved to a file";

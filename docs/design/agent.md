@@ -81,7 +81,7 @@ Flow of one call:
    temp folder without a session file). Its real type sets the extension. The result text gives the id,
    the path, the real size and the model, and says so when the picture is more than 10% off the
    asked ratio, or, for an edit that asked for none, off the source's shape. The loop pushes it as a background result, like a finished
-   `Agent` or shell job. The model gets the path, never the pixels; it uses `Read` to look.
+   `Agent` or shell job. The model gets the path, never the pixels; the message tells it to look once with `Read` before it reports.
 
 Why there is no `ImageOutput` tool: the file is the output, and `Read` already shows an image. A second
 tool would add a call and a place to show the pixels twice.
@@ -407,6 +407,7 @@ rpc (`--mode rpc`):
 | 2026-12-25 | An image-only model is marked by its `api` (`IMAGE_ONLY_APIS` in `hoocode-ai-types`). It is in the catalog and `/scoped-models`, and never a chat model. |
 | 2026-12-25 | The Cloudflare account id is not stored: `CLOUDFLARE_ACCOUNT_ID`, else the one account the token lists. A Global API key (`cfk_`) is refused. |
 | 2026-12-25 | The `Image` tool's text asks the chat model for one rich prompt: exact wording in quotes, counts stated, what should be there, and `Read` when the content matters. Decided with the user. |
+| 2026-12-25 | The chat model looks at each finished image once with `Read`, says what is wrong, and does not make another unless asked. Replaces "`Read` when the content matters": pictures were reported unseen. It costs the tokens of one image. Decided with the user. |
 | 2026-12-23 | `Image` is a row of the Tools list in `/settings`, with its schema cost, and its value is `enableImage`. `/scoped-models` (the `i` tag) is the one home for its model. The Image row shows the tagged model. Decided with the user. |
 
 ## Open
