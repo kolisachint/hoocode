@@ -51,13 +51,18 @@ fn hi() -> Context {
 #[test]
 fn all_known_providers_are_in_the_catalog() {
     let providers = hoocode_ai_models::get_providers();
-    assert_eq!(providers.len(), 32, "{providers:?}");
+    assert_eq!(providers.len(), 33, "{providers:?}");
 }
 
 #[test]
 fn every_catalog_api_is_registered_or_pending_a_task() {
     for model in one_model_per_provider_api() {
         let registered = get_api_provider(&model.api).is_some();
+        // A video is a job, not a stream: `hoocode_ai_registry::videos` serves it.
+        if model.is_video_only() {
+            assert!(!registered, "{} must not stream", model.api);
+            continue;
+        }
         let pending = PENDING_APIS.iter().any(|(api, _)| *api == model.api);
         assert!(
             registered != pending,
