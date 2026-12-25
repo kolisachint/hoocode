@@ -1132,6 +1132,9 @@ fn describe_image(input: &Value) -> String {
             _ => format!("Shape   {shape}"),
         });
     }
+    if let Some(size) = field("size") {
+        lines.push(format!("Size    {size}"));
+    }
     lines.join("\n")
 }
 

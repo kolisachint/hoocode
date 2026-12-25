@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 
 use hoocode_code_media::{detect_supported_image_mime_type, FILE_TYPE_SNIFF_BYTES};
 
-/// The largest source image a call may name.
-pub const MAX_SOURCE_BYTES: u64 = 20 * 1024 * 1024;
+/// The largest source image an `Image` call may name: any image the tool can save (a 4K PNG is
+/// tens of MB) can be edited again. It is scaled down before it is sent.
+pub const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// The folder the session's images are saved to: `<session file without extension>/images`
 /// (as the Shell job logs use `jobs`). Without a session file, a per-process folder in the
@@ -104,10 +105,10 @@ pub fn find_image_file(dir: &Path, n: u32) -> Option<PathBuf> {
         .map(|entry| entry.path())
 }
 
-/// Checks a source file: it exists, is a regular file, is at most [`MAX_SOURCE_BYTES`], and
+/// Checks a source file: it exists, is a regular file, is at most `max` bytes, and
 /// is a PNG, JPEG, GIF or WebP by its first bytes. `shown` is the text the caller wrote, for
 /// the messages. Returns the MIME type.
-pub fn check_source_file(path: &Path, shown: &str) -> Result<&'static str, String> {
+pub fn check_source_file(path: &Path, shown: &str, max: u64) -> Result<&'static str, String> {
     let meta = std::fs::metadata(path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             format!("source_image \"{shown}\" does not exist. Use a file path or an id like img-1.")
@@ -120,10 +121,11 @@ pub fn check_source_file(path: &Path, shown: &str) -> Result<&'static str, Strin
             "source_image \"{shown}\" is not a file. Give the path of an image file."
         ));
     }
-    if meta.len() > MAX_SOURCE_BYTES {
+    if meta.len() > max {
         return Err(format!(
-            "source_image \"{shown}\" is {:.1} MB. The limit is 20 MB.",
-            meta.len() as f64 / (1024.0 * 1024.0)
+            "source_image \"{shown}\" is {:.1} MB. The limit is {} MB.",
+            meta.len() as f64 / (1024.0 * 1024.0),
+            max / (1024 * 1024)
         ));
     }
     let mut head = Vec::new();

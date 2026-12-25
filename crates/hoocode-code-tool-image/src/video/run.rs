@@ -452,7 +452,8 @@ async fn run(
 
 fn read_source(path: &Path, approved: Option<&str>) -> Result<VideoSource, String> {
     let shown = path.display().to_string();
-    let media_type = crate::files::check_source_file(path, &shown)?;
+    let media_type =
+        crate::files::check_source_file(path, &shown, super::preflight::MAX_SOURCE_BYTES)?;
     let bytes =
         std::fs::read(path).map_err(|e| format!("the source image could not be read: {e}"))?;
     if approved != Some(super::preflight::content_hash(&bytes).as_str())

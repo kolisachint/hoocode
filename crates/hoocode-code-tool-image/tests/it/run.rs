@@ -673,3 +673,21 @@ fn a_source_far_from_every_ratio_is_not_reshaped_in_silence() {
         "{text}"
     );
 }
+
+#[test]
+fn a_size_reaches_the_request_and_is_absent_when_not_asked() {
+    for (size, expected) in [
+        (None, json!({"prompt": "a fox"})),
+        (Some("4k"), json!({"prompt": "a fox", "size": "4K"})),
+    ] {
+        let s = session();
+        let (def, calls) = definition(&agnes(), Reply::Image(png_bytes(8, 8)));
+        let mut args = create("a fox");
+        if let Some(size) = size {
+            args["size"] = json!(size);
+        }
+        let bg = start(&def, &s.ctx, "call-1", args).expect("preflight");
+        run(&def, &s.ctx, "call-1", &bg.canonical, None).expect("ok");
+        assert_eq!(shaped(&calls.last(), json!({"prompt": "a fox"})), expected);
+    }
+}

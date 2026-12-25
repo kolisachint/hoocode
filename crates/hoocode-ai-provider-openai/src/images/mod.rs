@@ -1,8 +1,8 @@
 //! REST image endpoints: the image-only APIs (`hoocode_ai_types::IMAGE_ONLY_APIS`).
 //!
 //! One request, one image, no retries. The request body starts as
-//! `{"model", "prompt", "image"?, "aspect_ratio"?}` (`image` is a data URL, the ratio
-//! like `16:9`), goes through `onPayload`, and each backend turns it into its own wire
+//! `{"model", "prompt", "image"?, "aspect_ratio"?, "size"?}` (`image` is a data URL, the
+//! ratio like `16:9`, the size `1K`, `2K` or `4K`), goes through `onPayload`, and each backend turns it into its own wire
 //! form. A field the backend does not know is sent as it is. The answer is one
 //! [`Content::Image`].
 //!
@@ -33,12 +33,15 @@ type BoxError = Box<dyn std::error::Error + Send + Sync>;
 /// The request timeout when the caller sets none.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(240);
 
-/// The most bytes of a reply read: a 20 MB image in base64, and room around it.
-const REPLY_MAX: usize = 32 * 1024 * 1024;
+/// The largest image taken: a 4K PNG (about 17 megapixels) is at most some 50 MB.
+const IMAGE_MAX: usize = 64 * 1024 * 1024;
+
+/// The most bytes of a reply read: the largest image in base64, and room around it.
+const REPLY_MAX: usize = IMAGE_MAX / 3 * 4 + 1024 * 1024;
 
 /// The bounds of a result URL's download.
 const DOWNLOAD: Limits = Limits {
-    max: 20 * 1024 * 1024,
+    max: IMAGE_MAX,
     timeout: DEFAULT_TIMEOUT,
     failed: "image download failed",
 };

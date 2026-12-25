@@ -455,7 +455,7 @@ async fn generate(
     let request = request_options(
         new_session_id(),
         child.clone(),
-        BodyShape::new(entry, image_only, ratio),
+        BodyShape::new(entry, image_only, ratio, canonical.size),
     );
     let forward = signal.map(|parent| {
         let child = child.clone();
@@ -740,6 +740,7 @@ mod tests {
             source: Some("/p/a.png".into()),
             ratio,
             ratio_from_source,
+            size: None,
             model: "p/m".into(),
         };
         let wide = Some((1312, 736));

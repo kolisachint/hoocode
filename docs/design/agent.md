@@ -55,16 +55,17 @@ task panel's Agents tab (`TaskSource::Image`, `RowAction::Abort`).
 
 Flow of one call:
 
-1. Schema validation. `prepare_arguments` runs first, so a wrong `action` or `aspect_ratio` gets
-   the friendly text from preflight, not a validator message.
+1. Schema validation. `prepare_arguments` runs first, so a wrong `action`, `aspect_ratio` or
+   `size` gets the friendly text from preflight, not a validator message.
 2. Preflight (`ToolDefinition::preflight`, `PreflightFn` in `hoocode-agent-types`). It runs after
    validation and before the gate. It checks every parameter and collects all problems, each with
    its fix; `Err` refuses the call and nobody is asked. It resolves the model now and returns the
    canonical arguments: `action`, `prompt`, `model` (`provider/id`), `source_image` (absolute, edit
    only) and `aspect_ratio` when given. An edit with no `aspect_ratio` gets the one closest to its
    source (log scale, EXIF orientation applied) on a model with `sizes: true`, with
-   `aspect_ratio_from: "source"`, shown as `(closest to the source)`. The gate shows these, the placeholder sees them and execute
-   runs them, so what the user approves is what runs. `preflight` is a generic hook: any tool may
+   `aspect_ratio_from: "source"`, shown as `(closest to the source)`. `size`
+   (`1K`, `2K`, `4K`) is there when given; one the model does not make is refused. The gate shows
+   these, the placeholder sees them and execute runs them, so what the user approves is what runs. `preflight` is a generic hook: any tool may
    check and complete its call this way.
 3. Gate. One rule: Image always asks, even with `skip_permissions`, unless the mode's `auto_allow`
    names it. Always lasts for this session and this mode, in memory, and is never written to
@@ -94,7 +95,10 @@ text says so and tells the model not to guess; a refusal tells it not to reword 
 
 Verified models: `crates/hoocode-ai-models/data/image-models.json`. A row, or a `true` flag, is added
 only after `scripts/live/check_image_models.py --spend` passes for it (see `docs/design/README.md`).
-`edit` says the model takes a source image. `sizes` says it takes the aspect ratio as a size. The
+`edit` says the model takes a source image. `sizes` says it takes the aspect ratio as a size.
+`resolutions` lists the values of `size` it makes (only `1K` when absent). An image may be up to
+64 MB, as a reply, a download or a source; a source is scaled to 2000 px and 4.5 MB of base64 (or
+the row's `maxSource`) before it is sent, so an edit of a 4K image starts from a smaller copy. The
 task panel row shows `image`, the prompt, the model's short name, the run clock while it runs, and
 then `done`, the failure reason, or `cancelled`. `x` twice stops a running one.
 
@@ -350,6 +354,7 @@ rpc (`--mode rpc`):
 
 | Date | Decision |
 |---|---|
+| 2026-12-25 | `Image` takes an optional `size` (`1K`, `2K`, `4K`; default 1K). What a model makes is `resolutions` in `image-models.json`, the one place; only Agnes has more than 1K. Another size is refused before the user is asked, never lowered in silence. The image caps went from 20 MB to 64 MB, since a 4K PNG can pass 20 MB; `Video` sources stay at 20 MB, as they are uploaded unscaled |
 | 2026-12-25 | An `Image` edit with no `aspect_ratio` takes the ratio closest to its source, picked in preflight so the approval shows it. Agnes made a 1024x1024 of a 1312x736 source. Only models with `sizes: true` get it: a hosted chat model sees the source, and a ratio in words would reshape a 4:3 picture it might keep. Every edit that loses the source's shape says so, whatever the model |
 | 2026-12-25 | Video is its own built-in tool, not a mode of `Image`: a job costs money, so it has a job id, a record on disk and `resume` |
 | 2026-12-25 | Every video create asks. No "always" is offered or kept, `skip_permissions` is ignored, and app-server `never` blocks it. A mode's `auto_allow` still allows it: the user sets that on purpose. `resume` does not ask |

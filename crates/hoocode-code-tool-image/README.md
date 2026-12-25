@@ -8,7 +8,8 @@ a chat model with a hosted `image_generation` tool, or an image-only model behin
 folder and the model gets its path, never the pixels.
 
 - `action` is `create` or `edit`; `aspect_ratio` is one of `1:1`, `3:2`, `2:3`, `16:9`, `9:16`.
-  The schema lists both as an enum. Accepted spellings (`Create`, `16x9`) are rewritten to the
+  `size` is `1K` (the default), `2K` or `4K`; a model takes the ones in its catalog row
+  (`resolutions`), and preflight refuses the rest by name. The schema lists all three as an enum. Accepted spellings (`Create`, `16x9`) are rewritten to the
   canonical value before validation; a value that cannot be accepted is refused by preflight with
   a friendly message, never by the validator.
 - An edit with no `aspect_ratio` gets the ratio closest to its source, on a model that takes the

@@ -294,6 +294,8 @@ background. It is **off** until you turn it on.
    path, or an id like `img-1`). `aspect_ratio` (`1:1`, `3:2`, `2:3`, `16:9`,
    `9:16`) is optional. An edit without one keeps the shape of the source, or the closest of
    the five; the result says so when the shape changed.
+   `size` (`1K`, `2K`, `4K`) is optional too: ask for a wallpaper, a print or "in 4K". Without
+   it you get 1K. Only the Agnes model makes 2K and 4K; the others refuse them.
 
 What to know before you use it:
 
@@ -308,6 +310,8 @@ What to know before you use it:
   another model.
 - **Editing uploads your image** to the provider of the chosen model. Create sends
   only the prompt.
+- **A source image** can be up to 64 MB. It is scaled down before it is sent (2000 px on
+  the longest side), so an edit of a 4K image starts from a smaller copy.
 - **Where files go.** Each image is a new file, never a change to the source. It is
   saved in the `images` folder next to the session file, for example
   `sessions/<name>/images/img-1.png`. Without a session file (`--no-session`) it goes

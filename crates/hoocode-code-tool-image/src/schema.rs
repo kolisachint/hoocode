@@ -1,8 +1,8 @@
 //! The `Image` schema, the argument preparation that runs before validation, and the
-//! two value sets (`action`, `aspect_ratio`).
+//! value sets (`action`, `aspect_ratio`, `size`).
 //!
-//! The schema lists the values of `action` and `aspect_ratio` as an `enum`, so the model sees
-//! them. A value that is not one of them is not left for validation to reject (its text would
+//! The schema lists the values of `action`, `aspect_ratio` and `size` as an `enum`, so the model
+//! sees them. A value that is not one of them is not left for validation to reject (its text would
 //! not say what to do): [`prepare_arguments`] moves it to a private key, and preflight refuses
 //! the call with the friendly text. Unknown keys are not rejected by the schema either
 //! (no `additionalProperties: false`), so preflight can name them.
@@ -10,7 +10,7 @@
 use serde_json::{json, Map, Value};
 
 /// The parameters the tool knows. Any other key is refused by preflight.
-pub const PARAMS: [&str; 4] = ["action", "prompt", "source_image", "aspect_ratio"];
+pub const PARAMS: [&str; 5] = ["action", "prompt", "source_image", "aspect_ratio", "size"];
 
 /// The prefix of the private keys. A model never sends them: [`prepare_arguments`] drops any
 /// such key it is sent, and preflight never lists them as unknown parameters.
@@ -22,6 +22,9 @@ pub const BAD_ACTION: &str = "__bad_action";
 
 /// Carries an `aspect_ratio` that is not one of the five. The real key is removed.
 pub const BAD_ASPECT_RATIO: &str = "__bad_aspect_ratio";
+
+/// Carries a `size` that is not one of the three. The real key is removed.
+pub const BAD_SIZE: &str = "__bad_size";
 
 /// The tool's `description`.
 pub const DESCRIPTION: &str = "Create a new image, or edit an existing one. Always saves a new file; the source is never changed. Runs in the background: you get a message with the file path when it is done, so do not wait or poll. One image per request unless the user asks for more. To look at an image, use Read; do so when the exact text or content matters. Keep the user's subject and intent; do not add details that change them. The provider may refuse real, named people: tell the user before you call.";
@@ -145,6 +148,36 @@ impl AspectRatio {
     }
 }
 
+/// The three resolutions the tool takes. A model takes those its catalog row lists
+/// (`ImageModel::resolutions`); without one the provider makes 1K.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resolution {
+    One,
+    Two,
+    Four,
+}
+
+impl Resolution {
+    pub const ALL: [Resolution; 3] = [Resolution::One, Resolution::Two, Resolution::Four];
+
+    /// As the catalog and the providers write it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Resolution::One => "1K",
+            Resolution::Two => "2K",
+            Resolution::Four => "4K",
+        }
+    }
+
+    /// `2K`, `2k` and `2 K` are 2K. Nothing looser.
+    pub fn parse(raw: &str) -> Option<Self> {
+        let number = raw.trim().strip_suffix(['k', 'K'])?.trim_end();
+        Resolution::ALL
+            .into_iter()
+            .find(|size| size.label().strip_suffix('K') == Some(number))
+    }
+}
+
 /// The accepted shapes, for messages: `1:1, 3:2, 2:3, 16:9 or 9:16`.
 pub fn ratio_list() -> String {
     let labels: Vec<&str> = AspectRatio::ALL.iter().map(|r| r.label()).collect();
@@ -175,6 +208,11 @@ pub fn parameters_schema() -> Value {
                 "type": "string",
                 "enum": ["1:1", "3:2", "2:3", "16:9", "9:16"],
                 "description": "Shape of the image. Leave out unless the user cares: 9:16 phone, 16:9 wide screen, 1:1 icon. An edit without it keeps the source's shape where it can."
+            },
+            "size": {
+                "type": "string",
+                "enum": ["1K", "2K", "4K"],
+                "description": "Resolution. Leave out (1K) unless the user wants a wallpaper, a print or high resolution. Not every model has 2K or 4K."
             }
         }
     })
@@ -184,10 +222,11 @@ pub fn parameters_schema() -> Value {
 /// values and the friendly text of preflight wins.
 ///
 /// - Private keys the model sent are dropped; only this function sets them.
-/// - `action` and `aspect_ratio` accept the spellings [`Action::parse`] and
-///   [`AspectRatio::parse`] take, and are written in their canonical form.
-/// - A value that is not accepted moves to [`BAD_ACTION`] or [`BAD_ASPECT_RATIO`]. The real
-///   `aspect_ratio` key is removed; `action` gets the stand-in `create` (it is required).
+/// - `action`, `aspect_ratio` and `size` accept the spellings [`Action::parse`],
+///   [`AspectRatio::parse`] and [`Resolution::parse`] take, and are written in their canonical
+///   form.
+/// - A value that is not accepted moves to [`BAD_ACTION`], [`BAD_ASPECT_RATIO`] or [`BAD_SIZE`].
+///   The real `aspect_ratio` or `size` key is removed; `action` gets the stand-in `create` (it is required).
 ///   Preflight reads the private key and always refuses the call.
 /// - A missing or null `action` or `prompt` is `""` (preflight reports it); a null optional is
 ///   dropped; any other value becomes its JSON text.
@@ -221,23 +260,31 @@ pub fn prepare_arguments(args: Value) -> Value {
         }
     }
 
-    match map.remove("aspect_ratio") {
-        None | Some(Value::Null) => {}
-        Some(value) => {
-            let raw = text_of_value(Some(value));
-            if !raw.trim().is_empty() {
-                match AspectRatio::parse(&raw) {
-                    Some(ratio) => {
-                        map.insert("aspect_ratio".into(), json!(ratio.label()));
-                    }
-                    None => {
-                        map.insert(BAD_ASPECT_RATIO.into(), json!(raw));
-                    }
-                }
-            }
-        }
-    }
+    prepare_choice(&mut map, "aspect_ratio", BAD_ASPECT_RATIO, |raw| {
+        AspectRatio::parse(raw).map(AspectRatio::label)
+    });
+    prepare_choice(&mut map, "size", BAD_SIZE, |raw| {
+        Resolution::parse(raw).map(Resolution::label)
+    });
     Value::Object(map)
+}
+
+/// Writes the optional `key` in the canonical form `parse` gives. An empty value is dropped; one
+/// `parse` refuses moves to `bad_key`.
+fn prepare_choice(
+    map: &mut Map<String, Value>,
+    key: &str,
+    bad_key: &str,
+    parse: impl Fn(&str) -> Option<&'static str>,
+) {
+    let raw = text_of_value(map.remove(key));
+    if raw.trim().is_empty() {
+        return;
+    }
+    match parse(&raw) {
+        Some(label) => map.insert(key.into(), json!(label)),
+        None => map.insert(bad_key.into(), json!(raw)),
+    };
 }
 
 /// An argument's text: a string as it is, a missing or null one as `""`, anything else as its
@@ -352,11 +399,36 @@ mod tests {
         let prepared = prepare_arguments(json!({
             "action": "create",
             "source_image": null,
-            "size": "big",
+            "size": null,
+            "colour": "red",
         }));
         assert_eq!(prepared["prompt"], json!(""));
         assert!(prepared.get("source_image").is_none());
-        assert_eq!(prepared["size"], json!("big"), "unknown keys stay as sent");
+        assert!(prepared.get("size").is_none());
+        assert_eq!(
+            prepared["colour"],
+            json!("red"),
+            "unknown keys stay as sent"
+        );
+    }
+
+    #[test]
+    fn size_accepts_its_spellings_and_moves_the_rest() {
+        assert_eq!(Resolution::parse("2k"), Some(Resolution::Two));
+        assert_eq!(Resolution::parse(" 4 K "), Some(Resolution::Four));
+        assert_eq!(Resolution::parse("1K"), Some(Resolution::One));
+        for refused in ["", "K", "2", "8K", "2048", "1024x1024", "2KK", "big"] {
+            assert_eq!(Resolution::parse(refused), None, "{refused}");
+        }
+        let prepared = prepare_arguments(json!({"action": "create", "size": "2k"}));
+        assert_eq!(prepared["size"], json!("2K"));
+        assert!(prepared.get(BAD_SIZE).is_none());
+        let refused = prepare_arguments(json!({"action": "create", "size": 2048}));
+        assert!(refused.get("size").is_none());
+        assert_eq!(refused[BAD_SIZE], json!("2048"));
+        let empty = prepare_arguments(json!({"action": "create", "size": " "}));
+        assert!(empty.get("size").is_none());
+        assert!(empty.get(BAD_SIZE).is_none());
     }
 
     #[test]

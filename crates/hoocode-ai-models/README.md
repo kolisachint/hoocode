@@ -30,7 +30,8 @@ data is only reported.
 the verified list: each row is a catalog model (`provider` and `id` in `models.json`) that a live check saw return
 an image: a chat model (API `openai-responses` or `openai-codex-responses`) through the hosted
 `image_generation` tool, or an image-only model through its REST endpoint. `maxSource` is the
-longest side of a source image the model takes. Before this change it listed OpenRouter image models; those
+longest side of a source image the model takes. `resolutions` lists the sizes it makes (`1K`,
+`2K`, `4K`; only `1K` when absent). Before this change it listed OpenRouter image models; those
 rows are gone.
 
 A row changes only after a live check. Run `scripts/live/check_image_models.py` by hand (it

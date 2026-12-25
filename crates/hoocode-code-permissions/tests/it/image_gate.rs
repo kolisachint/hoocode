@@ -306,10 +306,11 @@ fn create_detail_lists_the_call_fields() {
         "prompt": "a red fox\n\nin snow",
         "model": "openai/gpt-image-1",
         "aspect_ratio": "16:9",
+        "size": "4K",
     });
     assert_eq!(
         describe_tool("Image", &input),
-        "Image create\nPrompt  a red fox in snow\nModel   openai/gpt-image-1\nShape   16:9"
+        "Image create\nPrompt  a red fox in snow\nModel   openai/gpt-image-1\nShape   16:9\nSize    4K"
     );
 }
 

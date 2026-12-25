@@ -33,14 +33,15 @@ pub(super) async fn generate(
     }
 }
 
-/// The wire body. The reply format goes in `extra_body`, never at the top level; a
+/// The wire body. `size` is 1K unless the payload asks for more. The reply format goes in `extra_body`, never at the top level; a
 /// new image also needs `return_base64`.
 fn body(mut payload: Map<String, Value>) -> Value {
     let source = take_text(&mut payload, "image");
     if let Some(ratio) = take_text(&mut payload, "aspect_ratio") {
         payload.insert("ratio".into(), ratio.into());
     }
-    payload.insert("size".into(), "1K".into());
+    let size = take_text(&mut payload, "size").unwrap_or_else(|| "1K".into());
+    payload.insert("size".into(), size.into());
     let mut extra = json!({"response_format": "b64_json"});
     match source {
         Some(source) => extra["image"] = json!([source]),
