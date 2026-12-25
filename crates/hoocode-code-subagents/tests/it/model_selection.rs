@@ -44,6 +44,7 @@ fn entry(
         category,
         alias: alias.map(String::from),
         image: None,
+        video: None,
     }
 }
 

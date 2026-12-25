@@ -6,7 +6,7 @@
 
 use crate::{AuthLookup, ModelRegistry};
 use hoocode_ai_types::{Model, ThinkingLevel};
-use hoocode_code_settings::{ImageUse, ModelCategoryName, ScopedModel as ScopedEntry};
+use hoocode_code_settings::{ModelCategoryName, ScopedModel as ScopedEntry};
 use std::cmp::Ordering;
 
 /// `defaultModelPerProvider`, in the TS object's key order (findInitialModel walks it).
@@ -386,7 +386,7 @@ pub struct ResolvedScoped {
 /// warnings of [`resolve_model_scope`] are not returned here).
 pub fn resolve_scoped_models(entries: &[ScopedEntry], available: &[Model]) -> Vec<ResolvedScoped> {
     let mut resolved = Vec::new();
-    for entry in entries.iter().filter(|e| e.image != Some(ImageUse::Only)) {
+    for entry in entries.iter().filter(|e| e.is_chat()) {
         let scope = resolve_model_scope(std::slice::from_ref(&entry.model), available);
         let entry_effort = entry.effort.as_deref().and_then(parse_thinking_level);
         for scoped in scope.models {
@@ -436,6 +436,47 @@ pub fn pick_image_model(entries: &[ScopedEntry], available: &[Model]) -> Result<
     if hoocode_ai_models::image_model(provider, id).is_none() {
         return Err(format!(
             "{} is not verified for images. Pick a verified model in /settings (Tools, Image) or /scoped-models.",
+            entry.model
+        ));
+    }
+    Ok(model.clone())
+}
+
+/// The model the `Video` tool generates with: the entry with `video` set. It must be signed
+/// in (`available` is auth-filtered) and verified for video
+/// (`hoocode_ai_models::video_model`). Each `Err` is the text the user reads.
+pub fn pick_video_model(entries: &[ScopedEntry], available: &[Model]) -> Result<Model, String> {
+    let Some(entry) = entries.iter().find(|e| e.video.is_some()) else {
+        return Err(
+            "No video model is set. The user can pick one in /settings (Tools, Video) or /scoped-models."
+                .into(),
+        );
+    };
+    let (provider, id) = entry.model.split_once('/').unwrap_or(("", &entry.model));
+    if provider.is_empty() {
+        return Err(format!(
+            "The video model \"{}\" needs a provider, like magic-hour/ltx-2.5.",
+            entry.model
+        ));
+    }
+    let Some(model) = available
+        .iter()
+        .find(|m| m.provider == provider && m.id == id)
+    else {
+        if available.iter().any(|m| m.provider == provider) {
+            return Err(format!(
+                "The video model {} is not in the model list. Pick another in /scoped-models.",
+                entry.model
+            ));
+        }
+        return Err(format!(
+            "No login for {provider}, which the video model {} needs. Use /login for {provider}, or pick another video model in /scoped-models.",
+            entry.model
+        ));
+    };
+    if hoocode_ai_models::video_model(provider, id).is_none() {
+        return Err(format!(
+            "{} is not verified for video. Pick a verified model in /settings (Tools, Video) or /scoped-models.",
             entry.model
         ));
     }

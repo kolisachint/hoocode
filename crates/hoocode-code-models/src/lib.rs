@@ -21,7 +21,8 @@ pub use config_value::{
     resolve_config_value_or_err, resolve_headers_or_err,
 };
 pub use resolver::{
-    clamp_effort, match_scoped_model, pick_by_category, pick_image_model, resolve_scoped_models,
+    clamp_effort, match_scoped_model, pick_by_category, pick_image_model, pick_video_model,
+    resolve_scoped_models,
 };
 pub use resolver::{
     default_model_fallbacks, default_model_for_provider, find_exact_model_reference_match,

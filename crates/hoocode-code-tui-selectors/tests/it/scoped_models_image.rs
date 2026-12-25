@@ -43,6 +43,7 @@ fn saved(model: &str, image: Option<ImageUse>) -> ScopedModel {
         category: None,
         alias: None,
         image,
+        video: None,
     }
 }
 

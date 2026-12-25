@@ -36,6 +36,7 @@ fn fixture() -> (Vec<Model>, Vec<ScopedModel>) {
             category: Some(ModelCategoryName::Cheap),
             alias: Some("haiku".into()),
             image: None,
+            video: None,
         },
         ScopedModel {
             model: "openai/gpt-5-mini".into(),
@@ -43,6 +44,7 @@ fn fixture() -> (Vec<Model>, Vec<ScopedModel>) {
             category: Some(ModelCategoryName::Standard),
             alias: None,
             image: None,
+            video: None,
         },
     ];
     (models, scoped)
@@ -133,6 +135,7 @@ fn image_fixture() -> (Vec<Model>, Vec<ScopedModel>) {
             category: None,
             alias: None,
             image: None,
+            video: None,
         },
         ScopedModel {
             model: "openai-codex/gpt-6-luna".into(),
@@ -140,6 +143,7 @@ fn image_fixture() -> (Vec<Model>, Vec<ScopedModel>) {
             category: None,
             alias: None,
             image: Some(ImageUse::Only),
+            video: None,
         },
     ];
     (models, scoped)

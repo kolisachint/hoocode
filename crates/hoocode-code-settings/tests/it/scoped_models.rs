@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use hoocode_code_settings::{
     Error, FileSettingsStorage, ImageUse, ModelCategoryName, ScopedModel, SettingsManager,
-    SettingsScope,
+    SettingsScope, VideoUse,
 };
 use serde_json::{json, Value};
 
@@ -72,6 +72,7 @@ fn entry(model: &str) -> ScopedModel {
         category: None,
         alias: None,
         image: None,
+        video: None,
     }
 }
 
@@ -105,6 +106,7 @@ fn scoped_model_serializes_camel_case_and_skips_none() {
         category: Some(ModelCategoryName::Capable),
         alias: Some("opus".into()),
         image: None,
+        video: None,
     };
     assert_eq!(
         serde_json::to_value(&full).unwrap(),
@@ -141,6 +143,7 @@ fn set_scoped_models_round_trips_through_disk() {
             category: Some(ModelCategoryName::Cheap),
             alias: Some("haiku".into()),
             image: None,
+            video: None,
         },
         entry("openai/gpt-5"),
     ];
@@ -175,7 +178,8 @@ fn project_scoped_models_replace_global_and_do_not_merge() {
             effort: None,
             category: Some(ModelCategoryName::Capable),
             alias: None,
-            image: None
+            image: None,
+            video: None,
         }]
     );
 }
@@ -345,6 +349,7 @@ fn an_unparseable_scoped_model_entry_is_skipped_and_reported() {
 fn image_entry(model: &str, image: ImageUse) -> ScopedModel {
     ScopedModel {
         image: Some(image),
+        video: None,
         ..entry(model)
     }
 }
@@ -509,5 +514,81 @@ fn reload_keeps_changes_that_are_not_saved_yet() {
     assert_eq!(
         dirs.read_global(),
         json!({"theme": "dark", "defaultModel": "n"})
+    );
+}
+
+fn video_entry(model: &str) -> ScopedModel {
+    ScopedModel {
+        video: Some(VideoUse::Only),
+        ..entry(model)
+    }
+}
+
+#[test]
+fn the_video_tag_round_trips_and_is_validated() {
+    let dirs = Dirs::new();
+    let list = vec![
+        entry("a/x"),
+        image_entry("a/y", ImageUse::Only),
+        video_entry("a/z"),
+    ];
+    assert_eq!(SettingsManager::validate_scoped_models(&list), Ok(()));
+    let mut manager = dirs.manager();
+    manager.set_scoped_models(&list);
+    assert_eq!(
+        dirs.read_global()["scopedModels"][2],
+        json!({"model": "a/z", "video": "only"})
+    );
+    assert_eq!(dirs.manager().scoped_models().unwrap(), list);
+    assert!(!list[2].is_chat());
+
+    for (bad, says) in [
+        (vec![video_entry("a/x"), video_entry("a/y")], "only one"),
+        (vec![video_entry("a/x*")], "glob"),
+        (
+            vec![ScopedModel {
+                category: Some(ModelCategoryName::Fast),
+                ..video_entry("a/x")
+            }],
+            "category",
+        ),
+        (
+            vec![ScopedModel {
+                image: Some(ImageUse::Only),
+                ..video_entry("a/x")
+            }],
+            "both",
+        ),
+        (
+            vec![ScopedModel {
+                alias: Some("video".into()),
+                ..entry("a/x")
+            }],
+            "reserved",
+        ),
+    ] {
+        let err = SettingsManager::validate_scoped_models(&bad).unwrap_err();
+        assert!(err.contains(says), "{err}");
+    }
+}
+
+#[test]
+fn enable_video_is_off_by_default_and_round_trips() {
+    let dirs = Dirs::new();
+    let mut manager = dirs.manager();
+    assert!(!manager.enable_video());
+    manager.set_enable_video(true);
+    assert!(dirs.manager().enable_video());
+}
+
+#[test]
+fn a_models_flag_keeps_the_saved_video_model() {
+    let dirs = Dirs::new();
+    dirs.write_global(json!({"scopedModels": [{"model": "a/z", "video": "only"}]}));
+    let mut manager = dirs.manager();
+    manager.apply_models_flag(vec![entry("a/x")]);
+    assert_eq!(
+        manager.scoped_models().unwrap(),
+        vec![entry("a/x"), video_entry("a/z")]
     );
 }

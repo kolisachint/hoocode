@@ -212,10 +212,10 @@ fn model_options(
     options
 }
 
-/// Whether a `scopedModels` entry is part of the chat scope. An `image: only` entry is not: it is
-/// the image model alone, so a list of only those means no scope (all models).
+/// Whether a `scopedModels` entry is part of the chat scope. An `image: only` or `video` entry
+/// is not: it is the media model alone, so a list of only those means no scope (all models).
 fn is_chat_entry(entry: &ScopedEntry) -> bool {
-    entry.image != Some(ImageUse::Only)
+    entry.is_chat()
 }
 
 /// The `--models` patterns as the run's scope entries, in flag order.
@@ -238,6 +238,7 @@ fn cli_scope_entry(pattern: &str) -> ScopedEntry {
         category: None,
         alias: None,
         image: None,
+        video: None,
     }
 }
 
@@ -3594,6 +3595,7 @@ mod tests {
         for flag in [
             "agnes/agnes-image-2.5-flash",
             "cloudflare-workers-ai/@cf/black-forest-labs/flux-2-klein-4b",
+            "magic-hour/ltx-2.5",
         ] {
             let args = Args {
                 model: Some(flag.into()),
@@ -4306,6 +4308,7 @@ mod image_tool_tests {
             category: None,
             alias: None,
             image,
+            video: None,
         }
     }
 

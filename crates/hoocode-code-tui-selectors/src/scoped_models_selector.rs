@@ -592,6 +592,7 @@ impl ScopedModelsSelectorComponent {
                 category: extras.category,
                 alias: extras.alias,
                 image: extras.image,
+                video: None,
             }
         };
         let ids: Vec<String> = match &state.enabled {
@@ -610,6 +611,7 @@ impl ScopedModelsSelectorComponent {
                 // An `only` entry is not part of the tiers, so it never keeps a category.
                 entries.push(ScopedModel {
                     image: Some(ImageUse::Only),
+                    video: None,
                     category: None,
                     ..entry(id)
                 });
@@ -632,6 +634,7 @@ impl ScopedModelsSelectorComponent {
                 .filter(|e| e.image.is_some())
                 .map(|e| ScopedModel {
                     image: Some(ImageUse::Only),
+                    video: None,
                     category: None,
                     ..e
                 })

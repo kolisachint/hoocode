@@ -40,6 +40,7 @@ fn concrete_scoped_entries(entries: &[ScopedModel], available: &[Model]) -> Vec<
         // An `only` entry is no chat scope, so it is named as a plain entry here.
         let plain = ScopedModel {
             image: None,
+            video: None,
             ..entry.clone()
         };
         for resolved in resolve_scoped_models(std::slice::from_ref(&plain), available) {
@@ -59,6 +60,7 @@ fn concrete_scoped_entries(entries: &[ScopedModel], available: &[Model]) -> Vec<
                     category: resolved.category,
                     alias: alias_here,
                     image: entry.image,
+                    video: None,
                 }),
             }
         }
@@ -86,6 +88,7 @@ fn unavailable_entries(saved: &[ScopedModel], available: &[Model]) -> Vec<Scoped
             // An `only` entry of a model that is available is the picker's to save.
             let plain = ScopedModel {
                 image: None,
+                video: None,
                 ..(*entry).clone()
             };
             resolve_scoped_models(std::slice::from_ref(&plain), available).is_empty()
@@ -111,6 +114,7 @@ fn entries_to_save(
         } else if entry.image != Some(ImageUse::Only) {
             all.push(ScopedModel {
                 image: None,
+                video: None,
                 ..entry
             });
         }
@@ -168,6 +172,7 @@ fn with_image_model(
             category: None,
             alias: None,
             image: Some(image),
+            video: None,
         });
     }
     out
@@ -444,6 +449,7 @@ mod scoped_save_tests {
             category: None,
             alias: None,
             image: None,
+            video: None,
         }
     }
 
@@ -485,6 +491,7 @@ mod scoped_save_tests {
                 category: Some(ModelCategoryName::Fast),
                 alias: Some("mid".into()),
                 image: None,
+                video: None,
             },
         ];
         let concrete = concrete_scoped_entries(&list, &available());
@@ -497,6 +504,7 @@ mod scoped_save_tests {
     fn tagged(model: &str, image: ImageUse) -> ScopedModel {
         ScopedModel {
             image: Some(image),
+            video: None,
             ..entry(model)
         }
     }
@@ -654,6 +662,7 @@ mod tests {
                 category: Some(ModelCategoryName::Fast),
                 alias: Some("quick".into()),
                 image: None,
+                video: None,
             },
             ScopedModel {
                 model: "acme/big".into(),
@@ -661,6 +670,7 @@ mod tests {
                 category: Some(ModelCategoryName::Capable),
                 alias: None,
                 image: None,
+                video: None,
             },
         ];
 

@@ -42,7 +42,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use hoocode_code_agent_session::format::{format_duration_secs, format_tokens};
-use hoocode_code_settings::{ImageUse, SettingsManager};
+use hoocode_code_settings::SettingsManager;
 use hoocode_code_task_store::{
     task_store, RowAction, Task, TaskAgent, TaskKind, TaskStatus, TaskStore,
 };
@@ -1398,14 +1398,14 @@ fn saved_scoped_aliases() -> &'static Vec<(String, Option<String>)> {
     })
 }
 
-/// The `(pattern, alias)` pairs of the scoped models. An `image: only` entry is
-/// used for images alone (no chat or subagent run takes it), so it is skipped.
+/// The `(pattern, alias)` pairs of the scoped models. An `image: only` or `video` entry is
+/// used for media alone (no chat or subagent run takes it), so it is skipped.
 fn scoped_alias_pairs(
     entries: Vec<hoocode_code_settings::ScopedModel>,
 ) -> Vec<(String, Option<String>)> {
     entries
         .into_iter()
-        .filter(|entry| entry.image != Some(ImageUse::Only))
+        .filter(|entry| entry.is_chat())
         .map(|entry| (entry.model, entry.alias))
         .collect()
 }
@@ -1521,7 +1521,7 @@ fn describe_run(
 #[cfg(test)]
 mod row_model_tests {
     use super::*;
-    use hoocode_code_settings::ScopedModel;
+    use hoocode_code_settings::{ImageUse, ScopedModel};
     use hoocode_code_task_store::{
         CreateTaskOptions, TaskAgentKind, TaskAgentPatch, TaskPatch, TaskSource,
     };
@@ -1934,6 +1934,7 @@ mod row_model_tests {
             category: None,
             alias: Some(alias.into()),
             image,
+            video: None,
         };
         let pairs = scoped_alias_pairs(vec![
             entry("mock/gen-image", "imagegen", Some(ImageUse::Only)),

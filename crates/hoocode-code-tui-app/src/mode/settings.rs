@@ -231,12 +231,12 @@ impl Mode {
                     measure_prompt_surface(&session.system_prompt(), &tools.0)
                 })),
                 supports_images: get_capabilities().images.is_some(),
-                // An `only` entry is no chat scope: a list of those alone is all models.
+                // A media-only entry is no chat scope: a list of those alone is all models.
                 scoped_models_summary: match settings
                     .scoped_models()
                     .unwrap_or_default()
                     .iter()
-                    .filter(|e| e.image != Some(ImageUse::Only))
+                    .filter(|e| e.is_chat())
                     .count()
                 {
                     0 => "all models".into(),
