@@ -466,13 +466,14 @@ impl LoadedThread {
                     };
                     self.complete_item(ThreadItem::AgentMessage { id, text });
                 }
-                if matches!(message.stop_reason, StopReason::Error) {
-                    let error = message
+                // Only the last message counts: one after an error means that a retry got through.
+                let error = matches!(message.stop_reason, StopReason::Error).then(|| {
+                    message
                         .error_message
                         .clone()
-                        .unwrap_or_else(|| "model error".into());
-                    self.with_turn(|t| t.error = Some(error));
-                }
+                        .unwrap_or_else(|| "model error".into())
+                });
+                self.with_turn(|t| t.error = error);
             }
             AgentEvent::ToolExecutionStart {
                 tool_call_id,
