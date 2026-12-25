@@ -11,11 +11,13 @@
 
 mod agnes;
 mod cloudflare;
+mod download;
 #[cfg(test)]
 mod tests;
 
 use std::time::Duration;
 
+use futures_util::StreamExt;
 use hoocode_ai_stream::{
     create_assistant_message_event_stream, spawn_producer, AssistantMessageEventStream,
 };
@@ -29,6 +31,9 @@ type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// The request timeout when the caller sets none.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(240);
+
+/// The most bytes of a reply read: a 20 MB image in base64, and room around it.
+const REPLY_MAX: usize = 32 * 1024 * 1024;
 
 /// The most characters of an error body kept in the message.
 const ERROR_BODY_MAX: usize = 300;
@@ -73,7 +78,7 @@ impl Call<'_> {
             .authorized(request)
             .send()
             .await
-            .map_err(|e| transport_error(&e))?;
+            .map_err(transport_error)?;
         let status = response.status().as_u16();
         OnResponse::notify(
             self.options.on_response.as_ref(),
@@ -81,7 +86,8 @@ impl Call<'_> {
             self.model,
         )
         .await;
-        let body = response.text().await.map_err(|e| transport_error(&e))?;
+        let body = read_capped(response, REPLY_MAX).await?;
+        let body = String::from_utf8_lossy(&body);
         if !(200..300).contains(&status) {
             return Err(http_error(status, &body));
         }
@@ -89,9 +95,24 @@ impl Call<'_> {
     }
 }
 
-fn transport_error(error: &reqwest::Error) -> String {
-    let error = error.to_string();
+/// Without the URL: it can hold the account id, and this text reaches the transcript.
+fn transport_error(error: reqwest::Error) -> String {
+    let error = error.without_url();
     format!("connection to the image provider failed: {error}")
+}
+
+/// The body, read in chunks and refused past `max` bytes.
+async fn read_capped(response: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    let mut chunks = response.bytes_stream();
+    while let Some(chunk) = chunks.next().await {
+        let chunk = chunk.map_err(transport_error)?;
+        if bytes.len() + chunk.len() > max {
+            return Err("the image provider's reply is too large".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 /// `HTTP <status>: <code> <message>`, from the Cloudflare (`errors[0]`) or the
@@ -235,7 +256,7 @@ async fn generate(
     let timeout = options
         .timeout_ms
         .map_or(DEFAULT_TIMEOUT, Duration::from_millis);
-    let client = reqwest::Client::builder()
+    let client = hoocode_ai_util::tls::http_client_builder()
         .timeout(timeout)
         .build()
         .map_err(|e| format!("http client: {e}"))?;

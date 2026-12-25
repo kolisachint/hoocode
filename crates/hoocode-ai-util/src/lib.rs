@@ -5,6 +5,7 @@
 
 mod copilot_headers;
 mod diagnostics;
+pub mod net;
 mod param_fallback;
 mod partial_json;
 mod retry_delay;

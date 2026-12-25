@@ -7,6 +7,8 @@ use hoocode_ai_types::{
 };
 use serde_json::{json, Value};
 
+use super::download::{download, Guard};
+
 const OK: &str = "HTTP/1.1 200 OK";
 const JSON: &str = "application/json";
 
@@ -228,7 +230,113 @@ fn agnes_never_downloads_over_plain_http() {
     let message = run(model, None, "k");
     assert_eq!(
         message.error_message.as_deref(),
-        Some("the image URL in the reply is not https")
+        Some("image download failed: the URL is not https")
+    );
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn a_refused_account_list_says_to_set_the_variable() {
+    let server = serve_script(vec![(
+        "HTTP/1.1 403 Forbidden",
+        JSON,
+        r#"{"errors":[{"code":10000,"message":"Authentication error"}]}"#,
+    )]);
+    let base = format!(
+        "{}/client/v4/accounts/{{CLOUDFLARE_ACCOUNT_ID}}/ai/run",
+        server.base_url
+    );
+    let model = model(
+        "cloudflare-workers-ai-images",
+        "cloudflare-workers-ai",
+        base,
+    );
+    if std::env::var_os("CLOUDFLARE_ACCOUNT_ID").is_some() {
+        return;
+    }
+    let error = run(model, None, "scoped").error_message.unwrap_or_default();
+    assert_eq!(
+        error,
+        "set CLOUDFLARE_ACCOUNT_ID: this token is not allowed to list accounts"
+    );
+}
+
+#[test]
+fn a_transport_error_does_not_name_the_url() {
+    let model = model(
+        "cloudflare-workers-ai-images",
+        "cloudflare-workers-ai",
+        "http://127.0.0.1:1/accounts/secret-account/ai/run".into(),
+    );
+    let error = run(model, None, "token").error_message.unwrap_or_default();
+    assert!(
+        error.starts_with("connection to the image provider failed"),
+        "{error}"
+    );
+    assert!(!error.contains("secret-account"), "{error}");
+}
+
+#[test]
+fn a_reply_past_the_cap_is_refused() {
+    let server = serve_script(vec![(OK, JSON, "0123456789"), (OK, JSON, "0123456789")]);
+    let url = server.base_url.clone();
+    hoocode_runtime::block_on_entry(async move {
+        let client = hoocode_ai_util::tls::http_client_builder().build().unwrap();
+        let fits = client.get(&url).send().await.unwrap();
+        assert_eq!(super::read_capped(fits, 10).await.unwrap().len(), 10);
+        let over = client.get(&url).send().await.unwrap();
+        let error = super::read_capped(over, 9).await.unwrap_err();
+        assert!(error.contains("too large"), "{error}");
+    });
+}
+
+/// `--ca-cert` and friends work only through the shared client builder.
+#[test]
+fn every_client_comes_from_the_shared_builder() {
+    for source in [
+        include_str!("mod.rs"),
+        include_str!("download.rs"),
+        include_str!("agnes.rs"),
+        include_str!("cloudflare.rs"),
+    ] {
+        assert!(!source.contains("reqwest::Client::builder"));
+        assert!(!source.contains("reqwest::Client::new"));
+    }
+}
+
+#[test]
+fn a_download_never_reaches_a_private_address() {
+    hoocode_runtime::block_on_entry(async {
+        for url in [
+            "https://127.0.0.1/a.png",
+            "https://localhost/a.png",
+            "https://10.0.0.1/a.png",
+            "https://169.254.169.254/latest",
+            "https://[::1]/a.png",
+            "https://[fd00::1]/a.png",
+        ] {
+            let error = download(url, Guard::PUBLIC).await.unwrap_err();
+            assert!(error.contains("address"), "{url}: {error}");
+        }
+    });
+}
+
+#[test]
+fn a_redirect_is_checked_like_the_first_url() {
+    let server = serve_script(vec![(
+        "HTTP/1.1 302 Found\r\nlocation: http://10.0.0.1/a.png",
+        JSON,
+        "",
+    )]);
+    let url = server.base_url.clone();
+    let local = Guard {
+        https_only: false,
+        allow_loopback: true,
+    };
+    let error = hoocode_runtime::block_on_entry(download(&url, local)).unwrap_err();
+    assert_eq!(
+        error,
+        "image download failed: the URL points to a private address"
     );
     assert_eq!(server.requests().len(), 1);
 }

@@ -142,7 +142,14 @@ async fn discovered_account(call: &Call<'_>) -> Result<String, String> {
         return Ok(found.clone());
     }
     let request = call.client.get(format!("{root}/accounts"));
-    let reply = call.send(request).await?;
+    // A scoped token may be refused the list: that is not a failed login.
+    let reply = call.send(request).await.map_err(|error| {
+        if error.starts_with("HTTP 403") {
+            format!("set {ACCOUNT_VAR}: this token is not allowed to list accounts")
+        } else {
+            error
+        }
+    })?;
     let account = only_account(&reply)?;
     cache
         .lock()

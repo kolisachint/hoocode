@@ -30,4 +30,5 @@ reqwest = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
+hoocode-runtime = { workspace = true }
 hoocode-ai-stream = { workspace = true, features = ["testing"] }

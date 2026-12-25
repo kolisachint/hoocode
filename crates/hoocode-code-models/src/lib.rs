@@ -13,7 +13,7 @@ pub mod resolver;
 use hoocode_ai_types::{Model, ModelCost};
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub use config_value::{
@@ -299,6 +299,8 @@ pub struct ModelRegistry {
     models: Vec<Model>,
     model_modifier: Option<ModelModifier>,
     provider_request_configs: HashMap<String, ProviderRequestConfig>,
+    /// Providers whose models.json entry sets its own `baseUrl`.
+    redirected: HashSet<String>,
     model_request_headers: HashMap<String, HashMap<String, String>>,
     load_error: Option<String>,
     models_json_path: Option<PathBuf>,
@@ -324,6 +326,7 @@ impl ModelRegistry {
             models: Vec::new(),
             model_modifier: None,
             provider_request_configs: HashMap::new(),
+            redirected: HashSet::new(),
             model_request_headers: HashMap::new(),
             load_error: None,
             models_json_path: path,
@@ -333,6 +336,7 @@ impl ModelRegistry {
     /// Reload from disk.
     pub fn refresh(&mut self) {
         self.provider_request_configs.clear();
+        self.redirected.clear();
         self.model_request_headers.clear();
         self.load_error = None;
         self.load_models();
@@ -390,9 +394,17 @@ impl ModelRegistry {
     pub fn has_configured_auth(&self, model: &Model, auth: &dyn AuthLookup) -> bool {
         auth.has_auth(&model.provider)
             || self
-                .provider_request_configs
-                .get(&model.provider)
+                .request_config(model)
                 .is_some_and(|c| c.api_key.is_some())
+    }
+
+    /// The models.json request config of `model`'s provider. An image-only model keeps
+    /// its own URL, so it takes no key or headers meant for another `baseUrl`.
+    fn request_config(&self, model: &Model) -> Option<&ProviderRequestConfig> {
+        if model.is_image_only() && self.redirected.contains(&model.provider) {
+            return None;
+        }
+        self.provider_request_configs.get(&model.provider)
     }
 
     fn load_models(&mut self) {
@@ -430,6 +442,9 @@ impl ModelRegistry {
 
         let mut custom = CustomModels::default();
         for (name, pc) in &config.providers {
+            if pc.base_url.is_some() {
+                self.redirected.insert(name.clone());
+            }
             if pc.base_url.is_some() || pc.compat.is_some() {
                 custom.overrides.insert(
                     name.clone(),
@@ -543,7 +558,7 @@ impl ModelRegistry {
         model: &Model,
         auth: &dyn AuthLookup,
     ) -> Result<RequestAuth, String> {
-        let pc = self.provider_request_configs.get(&model.provider);
+        let pc = self.request_config(model);
         let api_key = match auth.api_key(&model.provider) {
             Some(k) => Some(k),
             None => match pc.and_then(|c| c.api_key.as_deref()) {
@@ -589,8 +604,10 @@ impl ModelRegistry {
 
 /// `validateConfig()`.
 fn validate_config(config: &ModelsConfig) -> Result<(), String> {
-    let built_in: std::collections::HashSet<&str> =
-        hoocode_ai_models::get_providers().into_iter().collect();
+    let built_in: std::collections::HashSet<&str> = hoocode_ai_models::get_providers()
+        .into_iter()
+        .filter(|p| built_in_defaults(p).is_some())
+        .collect();
     let mut names: Vec<_> = config.providers.keys().collect();
     names.sort();
     for name in names {
@@ -647,10 +664,12 @@ fn validate_config(config: &ModelsConfig) -> Result<(), String> {
     Ok(())
 }
 
-/// Built-in (api, baseUrl) defaults for a provider, from its first model.
+/// Built-in (api, baseUrl) defaults for a provider, from its first chat model. A
+/// provider with image models only has none, so a custom chat model there says its own.
 fn built_in_defaults(provider: &str) -> Option<(String, String)> {
     hoocode_ai_models::get_models(provider)
-        .first()
+        .iter()
+        .find(|m| !m.is_image_only())
         .map(|m| (m.api.clone(), m.base_url.clone()))
 }
 
@@ -664,7 +683,9 @@ fn load_built_in_models(
     for provider in hoocode_ai_models::get_providers() {
         for m in hoocode_ai_models::get_models(provider) {
             let mut model = m.clone();
-            if let Some(o) = overrides.get(provider) {
+            // A provider-wide override is for its chat models: an image endpoint keeps
+            // its own URL.
+            if let Some(o) = overrides.get(provider).filter(|_| !model.is_image_only()) {
                 if let Some(url) = &o.base_url {
                     model.base_url = url.clone();
                 }

@@ -459,8 +459,8 @@ pub fn sync(
 }
 
 /// Each `image_models` entry against models.dev: its output must be `image` only
-/// and its input the entry's. A contradiction is an error; a model models.dev does
-/// not list is reported.
+/// and its input the entry's. A contradiction is an error; a model or modalities
+/// models.dev does not list are reported.
 fn check_image_models(
     models: &[CatalogModel],
     upstream: &Upstream,
@@ -484,7 +484,13 @@ fn check_image_models(
                 .as_ref()
                 .and_then(|like| listed(&like.provider, &like.id))
         });
-        let Some(up) = found else {
+        let modalities = found.and_then(|up| up.modalities.as_ref());
+        let output = modalities.and_then(|m| m.output.as_ref());
+        // Missing data is no contradiction: say it, and check what there is.
+        let input = found
+            .filter(|_| modalities.is_some_and(|m| !m.input.is_empty()))
+            .map(input_of);
+        if output.is_none() || input.is_none() {
             if let Some(rep) = report
                 .providers
                 .iter_mut()
@@ -495,16 +501,13 @@ fn check_image_models(
                     check.id
                 ));
             }
-            continue;
-        };
-        let output = up.modalities.as_ref().and_then(|m| m.output.as_ref());
-        if output.is_none_or(|out| out.len() != 1 || out[0] != "image") {
+        }
+        if let Some(out) = output.filter(|out| out.len() != 1 || out[0] != "image") {
             return Err(format!(
-                "image model {name}: models.dev says its output is {output:?}, not image only"
+                "image model {name}: models.dev says its output is {out:?}, not image only"
             ));
         }
-        let input = input_of(up);
-        if input != entry.input {
+        if let Some(input) = input.filter(|input| *input != entry.input) {
             return Err(format!(
                 "image model {name}: models.dev says its input is {input:?}, the catalog says {:?}",
                 entry.input

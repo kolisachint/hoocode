@@ -405,7 +405,8 @@ impl Mode {
         had_model: bool,
     ) {
         let label = action_label(&provider.name, provider.auth_type);
-        let available = self.session.get_available_models();
+        // With the image-only models, so a provider that has only those is named as such.
+        let available = self.session.get_available_models_with_images();
         let (selected, error) = match post_login_model(had_model, &provider.id, &label, &available)
         {
             PostLoginModel::Keep => (None, None),
@@ -437,5 +438,38 @@ impl Mode {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::super::test_support::mode_with_auth;
+    use super::*;
+
+    struct AgnesOnly;
+
+    impl hoocode_code_models::AuthLookup for AgnesOnly {
+        fn api_key(&self, provider: &str) -> Option<String> {
+            (provider == "agnes").then(|| "k".to_string())
+        }
+    }
+
+    #[test]
+    fn a_login_with_image_models_only_shows_where_to_tag_one() {
+        let mut mode = mode_with_auth(Arc::new(AgnesOnly));
+        let provider = AuthSelectorProvider {
+            id: "agnes".into(),
+            name: "Agnes AI".into(),
+            auth_type: AuthType::ApiKey,
+        };
+        mode.complete_provider_authentication(&provider, false);
+        let mut lines = Vec::new();
+        for child in mode.transcript.chat.borrow().children().iter() {
+            lines.extend(child.borrow_mut().render(100));
+        }
+        let shown = hoocode_tui_util::strip_vt_control_characters(&lines.join("\n"));
+        assert!(shown.contains("/scoped-models"), "{shown}");
     }
 }

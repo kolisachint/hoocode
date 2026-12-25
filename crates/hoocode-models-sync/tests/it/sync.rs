@@ -488,3 +488,19 @@ fn an_image_model_models_dev_does_not_list_is_reported() {
     let out = sync(&baseline(), &data, &o).unwrap();
     assert!(out.report.render().contains("no models.dev entry to check"));
 }
+
+#[test]
+fn missing_modalities_are_reported_not_failed() {
+    for listing in [
+        serde_json::json!({}),
+        serde_json::json!({"modalities": {}}),
+        serde_json::json!({"modalities": {"input": ["text", "image"]}}),
+    ] {
+        let (o, mut data) = with_image_model();
+        let maker: UpProvider =
+            serde_json::from_value(serde_json::json!({"models": {"pic": listing}})).unwrap();
+        data.insert("maker".into(), maker);
+        let out = sync(&baseline(), &data, &o).expect("no contradiction");
+        assert!(out.report.render().contains("no models.dev entry to check"));
+    }
+}

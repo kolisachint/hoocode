@@ -23,7 +23,8 @@ fields models.dev cannot tell us: `api`, `baseUrl`, `headers`, `compat`,
 Image-only models (`Model::is_image_only`, REST endpoints) are not on models.dev under their
 provider, so they are `add` entries in `overrides.json`. Its `image_models` key names the ones
 the sync checks: models.dev's modalities for the entry (or for the `like` entry of another
-provider) must be image-only output and the same input, else the sync fails.
+provider) must be image-only output and the same input. A contradiction fails the sync; missing
+data is only reported.
 
 `image-models.json` is not generated, and it is not a copy of any provider's catalog. It is
 the verified list: each row is a catalog model (`provider` and `id` in `models.json`) that a live check saw return

@@ -228,6 +228,8 @@ pub struct SettingsManager {
     /// Layered over the merged view by [`SettingsManager::apply_overrides`]; kept
     /// across reloads and saves, and never written.
     overrides: Settings,
+    /// The `--models` list of this run (see [`SettingsManager::apply_models_flag`]).
+    models_flag: Option<Vec<ScopedModel>>,
     settings: Settings,
     modified: Modified,
     modified_project: Modified,
@@ -274,6 +276,7 @@ impl SettingsManager {
             global,
             project,
             overrides: Settings::new(),
+            models_flag: None,
             settings,
             modified: Modified::default(),
             modified_project: Modified::default(),
@@ -352,12 +355,37 @@ impl SettingsManager {
         self.merge_view();
     }
 
-    /// The merged view: global, then project, then the overrides.
+    /// Layers a `--models` list over `scopedModels` for this process, keeping the saved
+    /// image tag: the list's entry for that model becomes `also`, else the saved entry is
+    /// added as `only`. The tag is taken from the files again on every reload.
+    pub fn apply_models_flag(&mut self, entries: Vec<ScopedModel>) {
+        self.models_flag = Some(entries);
+        self.merge_view();
+    }
+
+    /// The merged view: global, then project, then the overrides, then `--models`.
     fn merge_view(&mut self) {
         self.settings = deep_merge_settings(
             &deep_merge_settings(&self.global, &self.project),
             &self.overrides,
         );
+        let Some(flag) = &self.models_flag else {
+            return;
+        };
+        let mut entries = flag.clone();
+        let saved = self.scoped_models().unwrap_or_default();
+        if let Some(image) = saved.into_iter().find(|e| e.image.is_some()) {
+            match entries.iter_mut().find(|e| e.model == image.model) {
+                Some(entry) => entry.image = Some(ImageUse::Also),
+                None => entries.push(ScopedModel {
+                    category: None,
+                    image: Some(ImageUse::Only),
+                    ..image
+                }),
+            }
+        }
+        let value = serde_json::to_value(&entries).expect("scoped models serialize");
+        self.settings.insert("scopedModels".into(), value);
     }
 
     /// `flush`: writes are synchronous, so there is nothing pending.

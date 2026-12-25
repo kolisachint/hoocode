@@ -2,7 +2,10 @@
 //! never a chat scope (the list of `only` entries alone is all models).
 
 use hoocode_ai_types::{Model, ModelCost};
-use hoocode_code_models::{pick_image_model, resolve_scoped_models, AuthLookup, ModelRegistry};
+use hoocode_code_models::{
+    pick_image_model, resolve_scoped_models, AuthLookup, ModelRegistry, ModelSource,
+    RegistryWithAuth,
+};
 use hoocode_code_settings::{ImageUse, ScopedModel};
 
 fn model(provider: &str, id: &str) -> Model {
@@ -149,6 +152,61 @@ fn an_image_only_model_is_for_the_image_tool_and_not_for_chat() {
         let entries = [tagged(reference, ImageUse::Only)];
         let picked = pick_image_model(&entries, &all).unwrap();
         assert!(picked.is_image_only());
+    }
+}
+
+/// A models.json provider of the same name is the user's own endpoint: it neither moves
+/// the image model nor lends it a key, and its chat model is a chat model.
+#[test]
+fn a_custom_provider_and_the_image_model_leave_each_other_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("models.json");
+    std::fs::write(
+        &path,
+        r#"{"providers": {"agnes": {"baseUrl": "https://proxy.test/v1", "apiKey": "proxy-key",
+            "api": "openai-completions", "models": [{"id": "chat"}]}}}"#,
+    )
+    .unwrap();
+    let registry = ModelRegistry::create(&path);
+    assert_eq!(registry.error(), None);
+    let picture = registry.find("agnes", "agnes-image-2.5-flash").unwrap();
+    assert_eq!(picture.base_url, "https://apihub.agnes-ai.com/v1");
+    let chat = registry.find("agnes", "chat").unwrap();
+    assert_eq!(chat.api, "openai-completions");
+    assert!(!registry.has_configured_auth(picture, &NoKeys));
+    let auth = registry.get_api_key_and_headers(picture, &NoKeys).unwrap();
+    assert_eq!(auth.api_key, None);
+    assert!(registry.has_configured_auth(chat, &NoKeys));
+
+    // Without its own `api`, a custom chat model does not take the image one.
+    std::fs::write(
+        &path,
+        r#"{"providers": {"agnes": {"baseUrl": "https://proxy.test/v1", "apiKey": "k",
+            "models": [{"id": "chat"}]}}}"#,
+    )
+    .unwrap();
+    let error = ModelRegistry::create(&path).error().map(str::to_string);
+    assert!(error.is_some_and(|e| e.contains("no \"api\" specified")));
+}
+
+/// A saved default naming an image-only model is not used for chat.
+#[test]
+fn the_chat_model_source_does_not_find_an_image_only_model() {
+    let registry = ModelRegistry::in_memory();
+    let source = RegistryWithAuth {
+        registry: &registry,
+        auth: &Keys,
+    };
+    assert!(source
+        .find_model("agnes", "agnes-image-2.5-flash")
+        .is_none());
+}
+
+struct NoKeys;
+
+impl AuthLookup for NoKeys {
+    fn api_key(&self, _: &str) -> Option<String> {
+        None
     }
 }
 

@@ -748,7 +748,10 @@ impl ModelSource for RegistryWithAuth<'_> {
             .collect()
     }
     fn find_model(&self, provider: &str, model_id: &str) -> Option<Model> {
-        self.registry.find(provider, model_id).cloned()
+        self.registry
+            .find(provider, model_id)
+            .filter(|m| !m.is_image_only())
+            .cloned()
     }
     fn model_has_configured_auth(&self, model: &Model) -> bool {
         self.registry.has_configured_auth(model, self.auth)
