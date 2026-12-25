@@ -1258,6 +1258,29 @@ async fn schema_conformance() {
     );
 }
 
+#[tokio::test]
+async fn a_turn_whose_retry_got_through_is_completed() {
+    let s = setup(true);
+    s.faux.set_responses(vec![
+        FauxResponseStep::Message(faux_assistant_message(
+            "",
+            hoocode_ai_provider_faux::FauxMessageOptions {
+                stop_reason: Some(StopReason::Error),
+                error_message: Some("429 rate limit exceeded".into()),
+                ..Default::default()
+            },
+        )),
+        reply("done"),
+    ]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let thread = start_thread(&mut c).await;
+    start_turn(&mut c, &thread, "go").await;
+    let done = c.notification("turn/completed").await;
+    let done = done.get("params").unwrap_or(&done);
+    assert_eq!(done["turn"]["status"], "completed", "{done}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn turn_start_rejects_an_unknown_model() {
     let s = setup(false);
