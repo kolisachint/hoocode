@@ -36,6 +36,7 @@ fn config(image_on: bool, image_model: Option<&str>) -> SettingsConfig {
             },
         ],
         image_model: image_model.map(str::to_string),
+        video_model: None,
         tips_enabled: false,
         ..SettingsConfig::default()
     }

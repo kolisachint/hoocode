@@ -1,0 +1,3 @@
+[
+ {"provider": "magic-hour", "id": "ltx-2.5", "maxSeconds": 10, "resolution": "480p", "ratios": ["16:9"], "fromImage": true, "verified": "2026-12-25"}
+]

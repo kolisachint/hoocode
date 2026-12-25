@@ -539,6 +539,7 @@ fn override_entry(model: &str, category: Option<ModelCategoryName>) -> ScopedMod
         category,
         alias: None,
         image: None,
+        video: None,
     }
 }
 
@@ -912,6 +913,7 @@ async fn the_models_override_is_passed_to_nested_children() {
         category: None,
         alias: None,
         image: None,
+        video: None,
     }]));
     let pool = SubagentPool::new(SubagentPoolOptions {
         executable: argv_child(&cwd),

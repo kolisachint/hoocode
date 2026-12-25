@@ -353,7 +353,7 @@ pub fn create_agent_session(
         if let Some(restored) = &existing.model {
             model = registry
                 .find(&restored.provider, &restored.model_id)
-                .filter(|m| !m.is_image_only() && has_auth(m))
+                .filter(|m| !m.is_media_only() && has_auth(m))
                 .cloned();
             if model.is_none() {
                 model_fallback_message = Some(format!(

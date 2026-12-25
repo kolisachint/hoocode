@@ -58,6 +58,7 @@ fn scoped_models_picker_shows_the_full_id_and_provider_on_each_twin_row() {
         let scoped = vec![
             ScopedModel {
                 image: None,
+                video: None,
                 model: format!("anthropic/{ID}"),
                 effort: None,
                 category: None,
@@ -65,6 +66,7 @@ fn scoped_models_picker_shows_the_full_id_and_provider_on_each_twin_row() {
             },
             ScopedModel {
                 image: None,
+                video: None,
                 model: format!("openrouter/{ID}"),
                 effort: None,
                 category: None,

@@ -764,3 +764,34 @@ fn image_card_at_sixty_columns_keeps_the_card_in_view_with_a_long_path_and_promp
         "{rows:?}"
     );
 }
+
+#[test]
+fn video_card_shows_the_cost_and_offers_no_always_and_no_edit() {
+    let _g = lock(Some("dark"));
+    hoocode_code_tui_keybindings::AppKeybindingsManager::default().install();
+    let input = json!({
+        "action": "create", "prompt": "a red fox", "seconds": 5, "resolution": "480p",
+        "aspect_ratio": "16:9", "model": "magic-hour/ltx-2.5", "estimate": "120 credits",
+    });
+    let (mut card, answered) = card(ClearanceInfo {
+        tool: "Video".to_string(),
+        detail: describe_tool("Video", &input),
+        mode: "build".to_string(),
+        step: None,
+        reach: reach_for("Video", &input),
+        from: None,
+    });
+    let rows = rows(&mut card, 100);
+    let text = rows.join("\n");
+    assert!(rows[0].contains("Allow Video?"), "{text}");
+    assert!(text.contains("Length  5 s, 480p, no sound"), "{text}");
+    assert!(text.contains("Cost    about 120 credits"), "{text}");
+    assert!(!text.contains("always"), "{text}");
+    assert!(!text.contains("edit first"), "{text}");
+    // The second option is now "no".
+    card.handle_input("2");
+    assert_eq!(
+        *answered.borrow(),
+        Some(ClearanceChoice::Deny { reason: None })
+    );
+}

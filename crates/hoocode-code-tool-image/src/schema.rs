@@ -235,8 +235,13 @@ fn text_of_value(value: Option<Value>) -> String {
 
 /// The keys a call carried, for the unknown-parameter check. Private keys are not listed.
 pub fn unknown_keys(args: &Map<String, Value>) -> Vec<String> {
+    unknown_keys_of(args, &PARAMS)
+}
+
+/// [`unknown_keys`] against another tool's parameters.
+pub fn unknown_keys_of(args: &Map<String, Value>, params: &[&str]) -> Vec<String> {
     args.keys()
-        .filter(|key| !key.starts_with(PRIVATE_PREFIX) && !PARAMS.contains(&key.as_str()))
+        .filter(|key| !key.starts_with(PRIVATE_PREFIX) && !params.contains(&key.as_str()))
         .cloned()
         .collect()
 }

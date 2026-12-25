@@ -7,8 +7,34 @@
 //! Client retries follow the `openai` SDK (see
 //! `hoocode_ai_util::send_with_sdk_retries`).
 
+mod download;
 pub mod images;
 pub mod request;
+pub mod videos;
+
+/// The most characters of an error body kept in the message.
+const ERROR_BODY_MAX: usize = 300;
+
+/// `HTTP <status>: <code> <message>`, from the Cloudflare (`errors[0]`), the OpenAI (`error`)
+/// or a top-level `message` error shape, else the start of the body.
+fn http_error(status: u16, body: &str) -> String {
+    let json: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let error = [&json["errors"][0], &json["error"], &json]
+        .into_iter()
+        .find(|e| e["message"].is_string());
+    let detail = match error {
+        Some(error) => {
+            let code = match &error["code"] {
+                serde_json::Value::Number(n) => format!("{n} "),
+                serde_json::Value::String(s) if !s.is_empty() => format!("{s} "),
+                _ => String::new(),
+            };
+            format!("{code}{}", error["message"].as_str().unwrap_or_default())
+        }
+        None => body.chars().take(ERROR_BODY_MAX).collect(),
+    };
+    format!("HTTP {status}: {detail}")
+}
 
 use std::collections::HashMap;
 use std::sync::atomic::AtomicU64;

@@ -14,6 +14,7 @@ pub const BUILT_IN_PROVIDER_DISPLAY_NAMES: &[(&str, &str)] = &[
     ("groq", "Groq"),
     ("huggingface", "Hugging Face"),
     ("kimi-coding", "Kimi For Coding"),
+    ("magic-hour", "Magic Hour"),
     ("minimax", "MiniMax"),
     ("minimax-cn", "MiniMax (China)"),
     ("moonshotai", "Moonshot AI"),

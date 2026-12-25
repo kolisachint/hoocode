@@ -1126,6 +1126,11 @@ fn is_image_call(call: &AgentToolCall) -> bool {
     call.origin == ToolOrigin::BuiltIn && call.name == IMAGE_TOOL
 }
 
+/// Whether `call` is the built-in `Video` tool.
+fn is_video_call(call: &AgentToolCall) -> bool {
+    call.origin == ToolOrigin::BuiltIn && call.name == "Video"
+}
+
 /// One `AskUserQuestion` question on the wire. The detail joins the question text, since the wire
 /// has no field for it.
 fn user_input_question((i, q): (usize, &AskQuestion)) -> proto::UserInputQuestion {
@@ -1272,7 +1277,7 @@ impl ServerGate {
                     native_hint_for_origin(&call.origin),
                     Some(NativeToolHint::Act | NativeToolHint::Dangerous)
                 );
-                (file_tool || acts || is_image_call(call)).then(|| {
+                (file_tool || acts || is_image_call(call) || is_video_call(call)).then(|| {
                     format!(
                         "Tool \"{}\" is blocked: this thread's sandbox is read-only.",
                         call.name
@@ -1322,11 +1327,15 @@ impl PermissionGate for ServerGate {
             {
                 Verdict::Prompt
             }
-            // `never`, Image: a person decides it, so nobody can here. It is blocked unless
-            // `auto_allow` names it (then `evaluate` allowed it and it never reaches this arm).
-            (proto::ApprovalPolicy::Never, Verdict::Prompt) if is_image_call(call) => {
+            // `never`, Image and Video: a person decides them, so nobody can here. They are
+            // blocked unless `auto_allow` names them (then `evaluate` allowed the call and it
+            // never reaches this arm).
+            (proto::ApprovalPolicy::Never, Verdict::Prompt)
+                if is_image_call(call) || is_video_call(call) =>
+            {
                 Verdict::Block(format!(
-                    "Tool \"Image\" needs approval, and this thread's approval policy is never, so nobody can approve it. Add it to auto_allow for mode \"{mode}\" in hoo-config.json to allow it."
+                    "Tool \"{}\" needs approval, and this thread's approval policy is never, so nobody can approve it. Add it to auto_allow for mode \"{mode}\" in hoo-config.json to allow it.",
+                    call.name
                 ))
             }
             // `never`: nobody is asked. A change to hoocode's own project config still needs a
@@ -1361,7 +1370,8 @@ impl PermissionGate for ServerGate {
                 let once = policy.approval == proto::ApprovalPolicy::OnFirstRequest;
                 {
                     let state = lock(&thread.state);
-                    if state.session_grants.contains(&grant) {
+                    // Every video create asks: no grant covers one.
+                    if state.session_grants.contains(&grant) && !is_video_call(call) {
                         return PermissionDecision::Grant;
                     }
                     // `on-first-request`: after one yes, the thread runs what the mode would ask
@@ -1370,6 +1380,7 @@ impl PermissionGate for ServerGate {
                         && state.accepted_once
                         && !self.is_config_write(call)
                         && !is_image_call(call)
+                        && !is_video_call(call)
                     {
                         return PermissionDecision::Grant;
                     }
@@ -1383,7 +1394,9 @@ impl PermissionGate for ServerGate {
                     }
                     ApprovalDecision::AcceptForSession => {
                         let mut state = lock(&thread.state);
-                        state.session_grants.insert(grant);
+                        if !is_video_call(call) {
+                            state.session_grants.insert(grant);
+                        }
                         if once {
                             state.accepted_once = true;
                         }

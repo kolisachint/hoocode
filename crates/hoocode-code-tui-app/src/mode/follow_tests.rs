@@ -233,3 +233,31 @@ fn write_commands_are_refused_and_quit_still_works() {
     assert!(mode.user_quit, "/quit still works");
     drop(child);
 }
+
+#[test]
+fn an_unfinished_video_is_named_after_takeover_on_a_line_of_its_own() {
+    let (child, file, dir) = held_session("video");
+    let videos = dir.join("session").join("videos");
+    std::fs::create_dir_all(&videos).unwrap();
+    std::fs::write(
+        videos.join("vid-1.json"),
+        r#"{"state":"created","idempotencyKey":"k","provider":"magic-hour","model":"ltx-2.5",
+            "prompt":"a","seconds":5,"resolution":"480p","jobId":"job_1"}"#,
+    )
+    .unwrap();
+    let mut mode = follower(&dir, &file);
+    mode.render_current_session_state();
+    assert!(!chat_text(&mode).contains("Unfinished video"));
+
+    drop(child);
+    mode.finish_switch(file.clone(), false, Ok(ReplaceResult::default()));
+    mode.show_record("another record");
+
+    let text = chat_text(&mode);
+    assert_eq!(
+        text.matches("Unfinished video: vid-1.").count(),
+        1,
+        "{text}"
+    );
+    assert!(text.contains("another record"), "{text}");
+}

@@ -14,10 +14,15 @@ pub const MAX_SOURCE_BYTES: u64 = 20 * 1024 * 1024;
 /// (as the Shell job logs use `jobs`). Without a session file, a per-process folder in the
 /// temp dir. The folder is not created here; see [`ensure_dir`].
 pub fn images_dir(session_file: Option<&Path>) -> PathBuf {
+    media_dir(session_file, "images")
+}
+
+/// [`images_dir`] for the folder `name` (`images` or `videos`).
+pub fn media_dir(session_file: Option<&Path>, name: &str) -> PathBuf {
     match session_file {
-        Some(file) => file.with_extension("").join("images"),
+        Some(file) => file.with_extension("").join(name),
         None => std::env::temp_dir()
-            .join("hoocode-images")
+            .join(format!("hoocode-{name}"))
             .join(std::process::id().to_string()),
     }
 }
@@ -33,12 +38,17 @@ pub fn ensure_dir(dir: &Path) -> Result<(), String> {
     }
     builder
         .create(dir)
-        .map_err(|e| format!("Cannot create the images folder {}: {e}", dir.display()))
+        .map_err(|e| format!("Cannot create the folder {}: {e}", dir.display()))
 }
 
 /// The number of an id like `img-12` (trimmed). `None` for anything else.
 pub fn id_number(raw: &str) -> Option<u32> {
-    let digits = raw.trim().strip_prefix("img-")?;
+    number_after(raw, "img-")
+}
+
+/// The number of an id that starts with `prefix` (trimmed), such as `vid-2`.
+pub fn number_after(raw: &str, prefix: &str) -> Option<u32> {
+    let digits = raw.trim().strip_prefix(prefix)?;
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -52,6 +62,11 @@ pub fn format_id(n: u32) -> String {
 
 /// The numbers of the `img-N.<ext>` files in `dir`, in no order. A missing folder has none.
 pub fn ids_on_disk(dir: &Path) -> Vec<u32> {
+    numbers_on_disk(dir, "img-")
+}
+
+/// The numbers of the `<prefix>N.<ext>` files in `dir`, in no order. A missing folder has none.
+pub fn numbers_on_disk(dir: &Path, prefix: &str) -> Vec<u32> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -61,7 +76,7 @@ pub fn ids_on_disk(dir: &Path) -> Vec<u32> {
             let name = entry.file_name();
             let name = name.to_str()?;
             let stem = name.split('.').next()?;
-            id_number(stem)
+            number_after(stem, prefix)
         })
         .collect()
 }
@@ -143,31 +158,31 @@ pub fn save_image_free(
     bytes: &[u8],
     tag: &str,
 ) -> Result<(u32, PathBuf), String> {
+    save_free(dir, "img-", first, ext, bytes, tag)
+}
+
+/// [`save_image_free`] for any id prefix.
+pub fn save_free(
+    dir: &Path,
+    prefix: &str,
+    first: u32,
+    ext: &str,
+    bytes: &[u8],
+    tag: &str,
+) -> Result<(u32, PathBuf), String> {
     for n in first..first.saturating_add(SAVE_TRIES) {
-        match save_image(dir, n, ext, bytes, tag) {
+        match save_new(dir, &format!("{prefix}{n}"), ext, bytes, tag) {
             Ok(path) => return Ok((n, path)),
             Err(SaveError::Taken) => continue,
             Err(SaveError::Failed(message)) => return Err(message),
         }
     }
-    Err(format!(
-        "the names from {} on are all taken",
-        format_id(first)
-    ))
+    Err(format!("the names from {prefix}{first} on are all taken"))
 }
 
-/// Saves `bytes` as `img-<n>.<ext>` in `dir` and returns the path. The bytes go to a temp file
-/// first, then are linked to the final name, which fails when the name is taken. An existing
-/// file is never overwritten.
-pub fn save_image(
-    dir: &Path,
-    n: u32,
-    ext: &str,
-    bytes: &[u8],
-    tag: &str,
-) -> Result<PathBuf, SaveError> {
-    let target = dir.join(format!("{}.{ext}", format_id(n)));
-    let temp = dir.join(format!(".{}.{tag}.tmp", format_id(n)));
+/// Writes `bytes` to a private (0600), synced temp file in `dir`.
+fn write_temp(dir: &Path, stem: &str, bytes: &[u8], tag: &str) -> Result<PathBuf, String> {
+    let temp = dir.join(format!(".{stem}.{tag}.tmp"));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -180,11 +195,32 @@ pub fn save_image(
         .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()));
     if let Err(e) = written {
         let _ = std::fs::remove_file(&temp);
-        return Err(SaveError::Failed(format!(
-            "cannot write {}: {e}",
-            temp.display()
-        )));
+        return Err(format!("cannot write {}: {e}", temp.display()));
     }
+    Ok(temp)
+}
+
+/// Replaces `name` in `dir` with `bytes`, whole or not at all.
+pub fn replace_file(dir: &Path, name: &str, bytes: &[u8], tag: &str) -> Result<(), String> {
+    let temp = write_temp(dir, name, bytes, tag)?;
+    std::fs::rename(&temp, dir.join(name)).map_err(|e| {
+        let _ = std::fs::remove_file(&temp);
+        format!("cannot save {name}: {e}")
+    })
+}
+
+/// Saves `bytes` as `<stem>.<ext>` in `dir` and returns the path. The bytes go to a temp file
+/// first, then are linked to the final name, which fails when the name is taken. An existing
+/// file is never overwritten.
+pub fn save_new(
+    dir: &Path,
+    stem: &str,
+    ext: &str,
+    bytes: &[u8],
+    tag: &str,
+) -> Result<PathBuf, SaveError> {
+    let target = dir.join(format!("{stem}.{ext}"));
+    let temp = write_temp(dir, stem, bytes, tag).map_err(SaveError::Failed)?;
     let saved = match std::fs::hard_link(&temp, &target) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(SaveError::Taken),
@@ -222,9 +258,9 @@ mod tests {
     fn save_never_overwrites() {
         let root = tempfile::tempdir().expect("temp dir");
         ensure_dir(root.path()).expect("dir");
-        let first = save_image(root.path(), 1, "png", b"one", "a").expect("first save");
+        let first = save_new(root.path(), "img-1", "png", b"one", "a").expect("first save");
         assert_eq!(std::fs::read(&first).unwrap(), b"one");
-        let second = save_image(root.path(), 1, "png", b"two", "b");
+        let second = save_new(root.path(), "img-1", "png", b"two", "b");
         assert_eq!(second, Err(SaveError::Taken), "the name is taken");
         assert_eq!(
             std::fs::read(&first).unwrap(),

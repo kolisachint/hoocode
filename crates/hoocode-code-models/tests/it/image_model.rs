@@ -3,10 +3,10 @@
 
 use hoocode_ai_types::{Model, ModelCost};
 use hoocode_code_models::{
-    pick_image_model, resolve_scoped_models, AuthLookup, ModelRegistry, ModelSource,
-    RegistryWithAuth,
+    pick_image_model, pick_video_model, resolve_scoped_models, AuthLookup, ModelRegistry,
+    ModelSource, RegistryWithAuth,
 };
-use hoocode_code_settings::{ImageUse, ScopedModel};
+use hoocode_code_settings::{ImageUse, ScopedModel, VideoUse};
 
 fn model(provider: &str, id: &str) -> Model {
     Model {
@@ -33,12 +33,14 @@ fn entry(model: &str) -> ScopedModel {
         category: None,
         alias: None,
         image: None,
+        video: None,
     }
 }
 
 fn tagged(model: &str, image: ImageUse) -> ScopedModel {
     ScopedModel {
         image: Some(image),
+        video: None,
         ..entry(model)
     }
 }
@@ -141,7 +143,7 @@ fn an_image_only_model_is_for_the_image_tool_and_not_for_chat() {
     let chat = registry.get_available(&auth);
     assert!(chat.iter().all(|m| !m.is_image_only()));
     let all: Vec<Model> = registry
-        .get_available_with_images(&auth)
+        .get_available_with_media(&auth)
         .into_iter()
         .cloned()
         .collect();
@@ -214,6 +216,49 @@ struct Keys;
 
 impl AuthLookup for Keys {
     fn api_key(&self, provider: &str) -> Option<String> {
-        matches!(provider, "cloudflare-workers-ai" | "agnes").then(|| "k".to_string())
+        matches!(
+            provider,
+            "cloudflare-workers-ai" | "agnes" | "magic-hour" | "openai"
+        )
+        .then(|| "k".to_string())
     }
+}
+
+fn video_entry(model: &str) -> ScopedModel {
+    ScopedModel {
+        video: Some(VideoUse::Only),
+        ..entry(model)
+    }
+}
+
+/// The video model is picked for the `Video` tool and is never a chat model.
+#[test]
+fn a_video_model_is_for_the_video_tool_and_not_for_chat() {
+    let registry = ModelRegistry::in_memory();
+    let auth = Keys;
+    assert!(registry
+        .get_available(&auth)
+        .iter()
+        .all(|m| !m.is_video_only()));
+    let source = RegistryWithAuth {
+        registry: &registry,
+        auth: &auth,
+    };
+    assert!(source.find_model("magic-hour", "ltx-2.5").is_none());
+    assert!(source.all_models().iter().all(|m| !m.is_video_only()));
+    let all: Vec<Model> = registry
+        .get_available_with_media(&auth)
+        .into_iter()
+        .cloned()
+        .collect();
+    let entries = [video_entry("magic-hour/ltx-2.5")];
+    let picked = pick_video_model(&entries, &all).unwrap();
+    assert!(picked.is_video_only());
+    assert!(resolve_scoped_models(&entries, &all).is_empty());
+    assert!(pick_image_model(&entries, &all).is_err());
+
+    let err = pick_video_model(&[entry("magic-hour/ltx-2.5")], &all).unwrap_err();
+    assert!(err.starts_with("No video model is set."), "{err}");
+    let err = pick_video_model(&[video_entry("openai/gpt-5")], &all).unwrap_err();
+    assert!(err.contains("not verified for video"), "{err}");
 }

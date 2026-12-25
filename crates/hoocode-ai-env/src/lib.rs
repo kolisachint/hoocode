@@ -47,6 +47,7 @@ pub fn get_api_key_env_vars(provider: &str) -> Option<&'static [&'static str]> {
         "nvidia" => Some(&["NVIDIA_API_KEY"]),
         "cloudflare-workers-ai" => Some(&["CLOUDFLARE_API_KEY"]),
         "agnes" => Some(&["AGNES_API_KEY"]),
+        "magic-hour" => Some(&["MAGIC_HOUR_API_KEY"]),
 
         _ => None,
     }
@@ -277,8 +278,9 @@ mod tests {
             ("nvidia", &["NVIDIA_API_KEY"]),
             ("cloudflare-workers-ai", &["CLOUDFLARE_API_KEY"]),
             ("agnes", &["AGNES_API_KEY"]),
+            ("magic-hour", &["MAGIC_HOUR_API_KEY"]),
         ];
-        assert_eq!(table.len(), 32);
+        assert_eq!(table.len(), 33);
         for (provider, vars) in table {
             let expected = (!vars.is_empty()).then_some(*vars);
             assert_eq!(get_api_key_env_vars(provider), expected, "{provider}");

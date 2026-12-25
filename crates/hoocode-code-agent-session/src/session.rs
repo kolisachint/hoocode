@@ -1150,11 +1150,11 @@ impl AgentSession {
             .collect()
     }
 
-    /// [`Self::get_available_models`] and the image-only models too.
-    pub fn get_available_models_with_images(&self) -> Vec<Model> {
+    /// [`Self::get_available_models`] and the image- and video-only models too.
+    pub fn get_available_models_with_media(&self) -> Vec<Model> {
         self.inner
             .model_registry
-            .get_available_with_images(self.inner.auth.as_ref())
+            .get_available_with_media(self.inner.auth.as_ref())
             .into_iter()
             .cloned()
             .collect()
@@ -1628,11 +1628,14 @@ impl AgentSession {
     /// Activate registry tools by name (unknown names are ignored) and rebuild
     /// the system prompt. Takes effect on the next turn.
     ///
-    /// Every activation passes here, so this is where the built-in `Image` tool
-    /// stays out while `enableImage` is off (it is then in neither the schema nor
-    /// the prompt). This takes the settings lock: a caller must not hold it.
+    /// Every activation passes here, so this is where the built-in `Image` and `Video`
+    /// tools stay out while `enableImage` / `enableVideo` is off (they are then in neither
+    /// the schema nor the prompt). This takes the settings lock: a caller must not hold it.
     pub fn set_active_tools_by_name(&self, tool_names: &[String]) {
-        let image_on = lock(&self.inner.settings).enable_image();
+        let (image_on, video_on) = {
+            let settings = lock(&self.inner.settings);
+            (settings.enable_image(), settings.enable_video())
+        };
         let (tools, valid_names): (Vec<AgentTool>, Vec<String>) = {
             let state = lock(&self.inner.state);
             tool_names
@@ -1642,7 +1645,8 @@ impl AgentSession {
                         .tool_registry
                         .iter()
                         .find(|t| t.name == *name)
-                        .filter(|t| image_on || !is_builtin_image(&t.name, &t.origin))
+                        .filter(|t| image_on || !is_builtin(IMAGE_TOOL, &t.name, &t.origin))
+                        .filter(|t| video_on || !is_builtin(VIDEO_TOOL, &t.name, &t.origin))
                         .map(|t| (t.clone(), name.clone()))
                 })
                 .unzip()
@@ -2435,6 +2439,13 @@ impl AgentSession {
 
     /// `setModel`: requires configured auth; saved to the session only.
     pub fn set_model(&self, model: Model) -> Result<()> {
+        // Every caller (the pickers, rpc, app-server) passes here.
+        if model.is_media_only() {
+            return err(format!(
+                "{}/{} only makes images or videos; it cannot be the chat model",
+                model.provider, model.id
+            ));
+        }
         if !self.has_configured_auth(&model) {
             return err(format!("No API key for {}/{}", model.provider, model.id));
         }
@@ -2785,13 +2796,14 @@ impl AgentSession {
     }
 }
 
-/// The name the built-in `Image` tool has (`hoocode_code_tool_image::IMAGE_TOOL`).
+/// The names the built-in `Image` and `Video` tools have (`hoocode_code_tool_image`).
 const IMAGE_TOOL: &str = "Image";
+const VIDEO_TOOL: &str = "Video";
 
-/// Whether `name` with `origin` is the built-in `Image` tool. A plugin or MCP tool of the same
-/// name is not, and is not held back by `enableImage`.
-fn is_builtin_image(name: &str, origin: &ToolOrigin) -> bool {
-    name == IMAGE_TOOL && *origin == ToolOrigin::BuiltIn
+/// Whether `name` with `origin` is the built-in tool `tool`. A plugin or MCP tool of the same
+/// name is not, and is not held back by its setting.
+fn is_builtin(tool: &str, name: &str, origin: &ToolOrigin) -> bool {
+    name == tool && *origin == ToolOrigin::BuiltIn
 }
 
 /// Whether a tool list (`--tools` / `--disallowed-tools`) takes a tool. An entry is a

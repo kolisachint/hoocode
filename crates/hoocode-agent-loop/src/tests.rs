@@ -2220,3 +2220,29 @@ async fn a_background_call_places_runs_and_gates_with_the_preflighted_args() {
     assert_eq!(recorded_args(&messages), as_written);
     assert_eq!(announced_args(&events), as_written);
 }
+
+/// Esc while a preflight runs: no card opens and nothing runs.
+#[tokio::test]
+async fn an_abort_during_preflight_asks_nobody() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let signal = AbortSignal::new();
+    let stopper = signal.clone();
+    let preflight: PreflightFn = Arc::new(move |args| {
+        stopper.abort();
+        Ok(args)
+    });
+    let image = image_tool(seen.clone(), preflight);
+    let gate = Arc::new(RecordingGate::default());
+    let mut config = identity_config();
+    config.permission_gate = Some(gate.clone());
+    config.signal = Some(signal);
+    one_image_call(&mut config);
+    let _ = collect(agent_loop(
+        vec![user("go")],
+        context_with(vec![image]),
+        config,
+    ))
+    .await;
+    assert!(gate.asked.lock().unwrap().is_empty());
+    assert!(seen.lock().unwrap().is_empty());
+}

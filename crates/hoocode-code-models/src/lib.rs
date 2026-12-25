@@ -21,7 +21,8 @@ pub use config_value::{
     resolve_config_value_or_err, resolve_headers_or_err,
 };
 pub use resolver::{
-    clamp_effort, match_scoped_model, pick_by_category, pick_image_model, resolve_scoped_models,
+    clamp_effort, match_scoped_model, pick_by_category, pick_image_model, pick_video_model,
+    resolve_scoped_models,
 };
 pub use resolver::{
     default_model_fallbacks, default_model_for_provider, find_exact_model_reference_match,
@@ -361,15 +362,15 @@ impl ModelRegistry {
 
     /// Chat models whose provider has auth configured.
     pub fn get_available(&self, auth: &dyn AuthLookup) -> Vec<&Model> {
-        self.get_available_with_images(auth)
+        self.get_available_with_media(auth)
             .into_iter()
-            .filter(|m| !m.is_image_only())
+            .filter(|m| !m.is_media_only())
             .collect()
     }
 
-    /// [`Self::get_available`] and the image-only models too, for choosing the
-    /// image model.
-    pub fn get_available_with_images(&self, auth: &dyn AuthLookup) -> Vec<&Model> {
+    /// [`Self::get_available`] and the image- and video-only models too, for choosing the
+    /// image and video models.
+    pub fn get_available_with_media(&self, auth: &dyn AuthLookup) -> Vec<&Model> {
         self.models
             .iter()
             .filter(|m| self.has_configured_auth(m, auth))
@@ -398,10 +399,10 @@ impl ModelRegistry {
                 .is_some_and(|c| c.api_key.is_some())
     }
 
-    /// The models.json request config of `model`'s provider. An image-only model keeps
+    /// The models.json request config of `model`'s provider. An image- or video-only model keeps
     /// its own URL, so it takes no key or headers meant for another `baseUrl`.
     fn request_config(&self, model: &Model) -> Option<&ProviderRequestConfig> {
-        if model.is_image_only() && self.redirected.contains(&model.provider) {
+        if model.is_media_only() && self.redirected.contains(&model.provider) {
             return None;
         }
         self.provider_request_configs.get(&model.provider)
@@ -669,7 +670,7 @@ fn validate_config(config: &ModelsConfig) -> Result<(), String> {
 fn built_in_defaults(provider: &str) -> Option<(String, String)> {
     hoocode_ai_models::get_models(provider)
         .iter()
-        .find(|m| !m.is_image_only())
+        .find(|m| !m.is_media_only())
         .map(|m| (m.api.clone(), m.base_url.clone()))
 }
 
@@ -685,7 +686,7 @@ fn load_built_in_models(
             let mut model = m.clone();
             // A provider-wide override is for its chat models: an image endpoint keeps
             // its own URL.
-            if let Some(o) = overrides.get(provider).filter(|_| !model.is_image_only()) {
+            if let Some(o) = overrides.get(provider).filter(|_| !model.is_media_only()) {
                 if let Some(url) = &o.base_url {
                     model.base_url = url.clone();
                 }

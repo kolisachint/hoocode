@@ -98,6 +98,18 @@ then `done`, the failure reason, or `cancelled`. `x` twice stops a running one.
 - Tool lookup has no alias table. The old TS names (`Task`, `TaskOutput`, `SearchCodebase`, `SearchHooCode`, `bash`) appear only in `tool_row_sort_key` (`settings_selector.rs`), which sets row order in the Tools pane.
 - Plugin tool permissions (`hoocode-code-tools` `permissions.rs`): `SearchPlugins` and `ListPlugins` are read-only. `InstallPlugin` is granted with no prompt and refuses an untrusted marketplace. `UninstallPlugin` and `ProposePlugin` prompt. An unknown tool name is denied, so each new name needs a class.
 
+### Video tool
+
+`Video` (`hoocode-code-tool-image` `video/`) makes short videos: text-to-video and
+image-to-video, Magic Hour `ltx-2.5` first. A video is a job, not a stream: a free estimate,
+one create call, polls by id, a download without the key (`hoocode-ai-provider-openai`
+`videos/`, job types in `hoocode-ai-types`). The record `videos/vid-N.json` (0600) is written
+before the create and holds no key or URL. `action: "resume"` fetches a charged job by id.
+Off until `enableVideo`; the model is the `scopedModels` entry with `"video": "only"` (`v` in
+`/scoped-models`). Verified values are in `ai-models` `data/video-models.json`
+(`scripts/live/check_video_models.py`). Default 5 s, cap 10 s, 480p, 16:9, no sound, one at a
+time. Not in print, json, light or subagent runs.
+
 ### Models and scoped models
 
 Settings key `scopedModels` in `~/.hoocode/settings.json` (or the project file). It is an ordered list:
@@ -290,7 +302,7 @@ Approval policy and sandbox (2026-12-13):
 
 - `thread/start` and `thread/resume` take Codex's `approvalPolicy` (`untrusted`, `on-request`, `never`, and our `on-first-request`) and `sandbox` (`read-only`, `workspace-write`, `danger-full-access`). Defaults: `on-request` and `danger-full-access`, which is how app-server worked before. Codex's granular policy, `on-failure` and unknown names are rejected with `-32602` before anything changes. A resume without them keeps the thread's values; they are kept in memory only, so a thread loaded from disk starts with the defaults unless its resume names them.
 - `on-request`: the workspace's mode decides, as before. `untrusted`: every tool the gate could ask about (Shell, Write, Edit and the other gated built-ins, MCP and plugin tools, native `act` and `dangerous` tools) asks, even what the mode lets run, such as a read-only shell command. A deny rule still blocks, and `acceptForSession` still holds. `never`: nothing is asked; what the mode would ask about runs, except a change to hoocode's own project config, which is blocked. The mode's deny rules still block. `on-first-request` (ours, 2026-12-15): like `on-request` until the person accepts one request in the thread (`accept` or `acceptForSession`); after that, what the mode would ask about runs without asking, except a change to hoocode's own project config, which still asks. A decline does not count, and the yes is kept in memory only, like the policy.
-- hoocode has no OS sandbox, so `sandbox` limits file tools only, not shell commands. `read-only` blocks Write, Edit and native `act` and `dangerous` tools. `workspace-write` blocks a Write or Edit whose path leaves the cwd, a symlink included. The sandbox is checked before the mode, so it holds under `never`.
+- hoocode has no OS sandbox, so `sandbox` limits file tools only, not shell commands. `read-only` blocks Write, Edit, built-in `Image` and `Video` (resume too) and native `act` and `dangerous` tools. `workspace-write` blocks a Write or Edit whose path leaves the cwd, a symlink included. The sandbox is checked before the mode, so it holds under `never`.
 - Built-in `Image` under each policy: `untrusted` asks even when `auto_allow` names it; `on-request` asks unless `auto_allow` names it; `on-first-request` asks every time unless `acceptForSession` holds it (a yes to other tools does not cover it, and a yes to Image covers other tools); `never` blocks it unless `auto_allow` names it; `read-only` blocks it, `workspace-write` allows it. `acceptForSession` on Image holds for this thread and this mode. An MCP or plugin tool named `Image` is not this rule.
 - The response reports them: `readOnly` and `workspaceWrite` (with `writableRoots: [cwd]`) carry `networkAccess: true`, since the network is not limited.
 
@@ -335,6 +347,12 @@ rpc (`--mode rpc`):
 
 | Date | Decision |
 |---|---|
+| 2026-12-25 | Video is its own built-in tool, not a mode of `Image`: a job costs money, so it has a job id, a record on disk and `resume` |
+| 2026-12-25 | Every video create asks. No "always" is offered or kept, `skip_permissions` is ignored, and app-server `never` blocks it. A mode's `auto_allow` still allows it: the user sets that on purpose. `resume` does not ask |
+| 2026-12-25 | A create is sent once and never retried. A lost reply leaves the record at `creating`; the user is told it may have been charged and to check their Magic Hour library |
+| 2026-12-25 | If the job id cannot be saved after the create, the run still polls and every result names the job id |
+| 2026-12-25 | Video models are never chat models, as image-only ones: no `--model`, cycling, scope, `set_model`, restore or subagent |
+| 2026-12-25 | Only 16:9 is offered until other shapes pass the live check |
 | 2026-10-01 | `hoocode app-server` speaks the Codex app-server wire format, in both directions. MIT only. |
 | 2026-10-07 | DocSearch searches live capabilities only, with an in-process BM25 index. `embsearch` is not linked. |
 | 2026-10-07 | Scheduled prompts run only in an open interactive session. A task fires only in the process that created it, until that process exits. |

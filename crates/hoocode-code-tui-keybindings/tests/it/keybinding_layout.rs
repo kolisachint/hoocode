@@ -105,6 +105,7 @@ const MODELS_PICKER_SCOPE: &[&str] = &[
     "app.models.reorderDown",
     "app.models.category",
     "app.models.image",
+    "app.models.video",
     "app.list.up",
     "app.list.down",
     "app.list.search",

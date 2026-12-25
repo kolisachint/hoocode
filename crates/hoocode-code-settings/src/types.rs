@@ -291,6 +291,17 @@ pub struct ScopedModel {
     /// Whether the `Image` tool generates with this model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<ImageUse>,
+    /// Whether the `Video` tool generates with this model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<VideoUse>,
+}
+
+impl ScopedModel {
+    /// Whether the entry is part of the chat scope: cycling, categories, subagent choice. An
+    /// `image: only` entry and a video entry are not.
+    pub fn is_chat(&self) -> bool {
+        self.image != Some(ImageUse::Only) && self.video.is_none()
+    }
 }
 
 /// The alias `image` is reserved, as the tier names are: it names the image model.
@@ -304,6 +315,17 @@ pub enum ImageUse {
     /// Scoped for chat as usual, and also used for images.
     Also,
     /// Used for images only: not part of model cycling, categories or subagent choice.
+    Only,
+}
+
+/// The alias `video` is reserved: it names the video model.
+pub const VIDEO_ALIAS: &str = "video";
+
+/// How a scoped model is used for videos (`scopedModels[].video`). A video model does not chat,
+/// so there is only `only`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoUse {
     Only,
 }
 
@@ -387,6 +409,7 @@ const DEFAULT_SETTINGS_JSON: &str = r#"{
     "autoNameSessions": true,
     "enablePluginTools": false,
     "enableImage": false,
+    "enableVideo": false,
     "enableBackgroundShell": true,
     "pluginInstallScope": "user",
     "deferMcpSchemas": true,

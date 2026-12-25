@@ -7,9 +7,11 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use hoocode_ai_models::{clamp_thinking_level, get_supported_thinking_levels, image_model};
+use hoocode_ai_models::{
+    clamp_thinking_level, get_supported_thinking_levels, image_model, video_model,
+};
 use hoocode_ai_types::{Model, ThinkingLevel};
-use hoocode_code_settings::{ImageUse, ModelCategoryName, ScopedModel};
+use hoocode_code_settings::{ImageUse, ModelCategoryName, ScopedModel, VideoUse};
 use hoocode_code_tui_keybindings::{key_hint_text, key_text};
 use hoocode_code_tui_theme::style_input;
 use hoocode_code_tui_widgets::console::{help_rows, query_row, Console};
@@ -169,6 +171,8 @@ struct Extras {
     alias: Option<String>,
     /// The `Image` tag: `Also` while the row is on for chat, `Only` while it is not.
     image: Option<ImageUse>,
+    /// The `Video` tag. A video model is never on for chat.
+    video: Option<VideoUse>,
 }
 
 /// Keeps every image tag in step with the enabled set: a tagged row is `Also`
@@ -190,6 +194,12 @@ fn sync_image_tags(state: &mut State) {
 /// What the model puts out, as a dim fact: the image tag, or `text + image`
 /// for a verified image model. Text-only models have none.
 fn output_fact(item: &Item) -> Option<&'static str> {
+    if item.extras.video.is_some() {
+        return Some("video model");
+    }
+    if item.model.is_video_only() {
+        return video_model(&item.model.provider, &item.model.id).map(|_| "video only");
+    }
     match item.extras.image {
         Some(ImageUse::Also) => Some("image model"),
         Some(ImageUse::Only) => Some("image model only"),
@@ -266,7 +276,7 @@ impl State {
             .filter_map(|id| {
                 let model = self.models.get(&id)?.clone();
                 Some(Item {
-                    enabled: !model.is_image_only() && is_enabled(&self.enabled, &id),
+                    enabled: !model.is_media_only() && is_enabled(&self.enabled, &id),
                     extras: self.extras.get(&id).cloned().unwrap_or_default(),
                     full_id: id,
                     model,
@@ -294,6 +304,11 @@ impl State {
         (key_text("app.models.image"), "image model".to_string())
     }
 
+    /// The video key's hint: tag the selected row, or untag it.
+    fn video_hint() -> (String, String) {
+        (key_text("app.models.video"), "video model".to_string())
+    }
+
     /// Every key the picker answers to, in hint order. The hint row shows the
     /// first [`ROW_HINTS`] and `f1 more`; `f1` lists them all.
     fn all_hints() -> Vec<(String, String)> {
@@ -317,6 +332,7 @@ impl State {
                 "reorder",
             ),
             Self::image_hint(),
+            Self::video_hint(),
         ]
     }
 
@@ -328,8 +344,20 @@ impl State {
             Self::all_hints().into_iter().take(ROW_HINTS).collect();
         if self.selected_image_row() {
             row[1] = Self::image_hint();
+        } else if self.selected_video_row() {
+            row[1] = Self::video_hint();
         }
         row
+    }
+
+    /// Whether the selected row is a verified video model or carries the tag.
+    fn selected_video_row(&self) -> bool {
+        self.filtered
+            .get(self.cursor.selected())
+            .is_some_and(|item| {
+                item.extras.video.is_some()
+                    || video_model(&item.model.provider, &item.model.id).is_some()
+            })
     }
 
     /// Whether the selected row is a verified image model or carries the tag.
@@ -442,15 +470,13 @@ impl ScopedModelsSelectorComponent {
             };
             // An `only` entry is an image tag, not chat scope: it does not enable
             // the row. With no chat entries left, every model is on (the default).
-            if entry.image != Some(ImageUse::Only)
-                && !model.is_image_only()
-                && !enabled_ids.contains(&entry.model)
-            {
+            if entry.is_chat() && !model.is_media_only() && !enabled_ids.contains(&entry.model) {
                 enabled_ids.push(entry.model.clone());
             }
             // A model named twice keeps its first entry's settings and the tag of either.
             if let Some(existing) = extras.get_mut(&entry.model) {
                 existing.image = existing.image.or(entry.image);
+                existing.video = existing.video.or(entry.video);
                 continue;
             }
             let effort = entry
@@ -464,12 +490,13 @@ impl ScopedModelsSelectorComponent {
                     category: entry.category,
                     alias: entry.alias,
                     image: entry.image,
+                    video: entry.video,
                 },
             );
         }
         let chat = all
             .iter()
-            .filter(|id| !models[*id].is_image_only())
+            .filter(|id| !models[*id].is_media_only())
             .cloned()
             .collect();
         let mut state = State {
@@ -592,6 +619,7 @@ impl ScopedModelsSelectorComponent {
                 category: extras.category,
                 alias: extras.alias,
                 image: extras.image,
+                video: extras.video,
             }
         };
         let ids: Vec<String> = match &state.enabled {
@@ -605,23 +633,24 @@ impl ScopedModelsSelectorComponent {
             .collect();
         for id in &state.all {
             let off_chat = !entries.iter().any(|e| &e.model == id);
-            let tagged = state.extras.get(id).is_some_and(|e| e.image.is_some());
+            let tagged = state
+                .extras
+                .get(id)
+                .is_some_and(|e| e.image.is_some() || e.video.is_some());
             if off_chat && tagged {
-                // An `only` entry is not part of the tiers, so it never keeps a category.
+                // A media entry is not part of the tiers, so it never keeps a category.
+                let kept = entry(id);
                 entries.push(ScopedModel {
-                    image: Some(ImageUse::Only),
+                    image: kept.image.map(|_| ImageUse::Only),
                     category: None,
-                    ..entry(id)
+                    ..kept
                 });
             }
         }
         // Chat is every model in list order with no effort, category or alias:
         // that is no list. Then only the image tags are saved, as `only` entries
         // (a list of `only` entries alone still means all models for chat).
-        let chat: Vec<&ScopedModel> = entries
-            .iter()
-            .filter(|e| e.image != Some(ImageUse::Only))
-            .collect();
+        let chat: Vec<&ScopedModel> = entries.iter().filter(|e| e.is_chat()).collect();
         let plain_chat = chat
             .iter()
             .all(|e| e.effort.is_none() && e.category.is_none() && e.alias.is_none())
@@ -629,9 +658,9 @@ impl ScopedModelsSelectorComponent {
         if plain_chat {
             return entries
                 .into_iter()
-                .filter(|e| e.image.is_some())
+                .filter(|e| e.image.is_some() || e.video.is_some())
                 .map(|e| ScopedModel {
-                    image: Some(ImageUse::Only),
+                    image: e.image.map(|_| ImageUse::Only),
                     category: None,
                     ..e
                 })
@@ -665,6 +694,35 @@ impl ScopedModelsSelectorComponent {
             }
             state.extras.entry(id).or_default().image = Some(ImageUse::Also);
             sync_image_tags(&mut state);
+        }
+        state.dirty = true;
+        drop(state);
+        self.refresh();
+    }
+
+    /// `app.models.video`: tags the selected row as the video model, or untags it. One row
+    /// holds the tag, so tagging moves it. Only verified models take it.
+    fn tag_video(&mut self) {
+        let mut state = self.state.borrow_mut();
+        let Some(item) = state.filtered.get(state.cursor.selected()).cloned() else {
+            return;
+        };
+        let id = item.full_id.clone();
+        if state.extras.get(&id).is_some_and(|e| e.video.is_some()) {
+            if let Some(extras) = state.extras.get_mut(&id) {
+                extras.video = None;
+            }
+        } else if video_model(&item.model.provider, &item.model.id).is_none() {
+            let (video, save) = (key_text("app.models.video"), key_text("app.models.save"));
+            state.notice = Some(format!(
+                "Not verified for video. Search \"video\", pick one, esc twice, then {video}, then {save}."
+            ));
+            return;
+        } else {
+            for extras in state.extras.values_mut() {
+                extras.video = None;
+            }
+            state.extras.entry(id).or_default().video = Some(VideoUse::Only);
         }
         state.dirty = true;
         drop(state);
@@ -810,9 +868,19 @@ impl Component for ScopedModelsSelectorComponent {
             };
             if let Some(item) = item {
                 if !self.state.borrow().chat.contains(&item) {
-                    let image = key_text("app.models.image");
+                    let video = self
+                        .state
+                        .borrow()
+                        .models
+                        .get(&item)
+                        .is_some_and(Model::is_video_only);
+                    let (kind, key) = if video {
+                        ("Video", key_text("app.models.video"))
+                    } else {
+                        ("Image", key_text("app.models.image"))
+                    };
                     self.state.borrow_mut().notice = Some(format!(
-                        "Image only, not a chat model. Press {image} to tag it."
+                        "{kind} only, not a chat model. Press {key} to tag it."
                     ));
                     return;
                 }
@@ -881,6 +949,11 @@ impl Component for ScopedModelsSelectorComponent {
 
         if bare && kb.matches(data, "app.models.image") {
             self.tag_selected();
+            return;
+        }
+
+        if bare && kb.matches(data, "app.models.video") {
+            self.tag_video();
             return;
         }
 

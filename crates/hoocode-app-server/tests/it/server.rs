@@ -71,7 +71,8 @@ fn isolate_agent_dir() {
             json!({"modes": {
                 "ask": {"auto_allow": ["Read"]},
                 "trusting": {"auto_allow": ["Read", "Shell"]},
-                "images": {"auto_allow": ["Image"]}
+                "images": {"auto_allow": ["Image"]},
+                "videos": {"auto_allow": ["Video"]}
             }})
             .to_string(),
         )
@@ -217,6 +218,7 @@ impl Factory {
         // `enableImage` on: the built-in Image tool is held back while it is off.
         let mut settings = serde_json::Map::new();
         settings.insert("enableImage".into(), json!(true));
+        settings.insert("enableVideo".into(), json!(true));
         let services = AgentSessionServices {
             cwd: self.dir.clone(),
             agent_dir: self.dir.clone(),
@@ -3007,4 +3009,100 @@ async fn a_resume_replays_at_most_the_last_twenty_plans() {
     assert_eq!(plans[0]["turnId"], turns[2]["id"]);
     assert_eq!(plans[0]["plan"][0]["step"], json!("Turn 2"));
     assert_eq!(plans[19]["plan"][0]["step"], json!("Turn 21"));
+}
+
+// ---------------------------------------------------------------------------
+// The built-in Video tool: every create asks, and no answer covers the next one.
+
+fn video_setup(mode: &str) -> (Setup, Arc<AtomicUsize>) {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let video = ToolDefinition {
+        name: "Video".into(),
+        label: "Video".into(),
+        ..fake_image(hoocode_code_tool_api::ToolOrigin::BuiltIn, runs.clone())
+    };
+    let s = setup_tools(
+        false,
+        Some(vec![ScopeEntry::plain("in-scope")]),
+        vec![video],
+    );
+    use_mode(&s, mode);
+    (s, runs)
+}
+
+fn video_call(id: &str) -> FauxResponseStep {
+    call_with_id("Video", id, json!({"action": "create", "prompt": "a fox"}))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn video_under_never_is_blocked_unless_auto_allow_names_it() {
+    for (mode, ran) in [("build", 0), ("videos", 1)] {
+        let (s, runs) = video_setup(mode);
+        s.faux
+            .set_responses(vec![video_call("vid-a"), reply("done")]);
+        let mut c = Client::connect(&s.server);
+        c.initialize().await;
+        let (thread, _) = start_thread_with(&mut c, json!({"approvalPolicy": "never"})).await;
+        start_turn(&mut c, &thread, "film").await;
+        c.notification("turn/completed").await;
+        assert!(asked_items(&c.drain_backlog()).is_empty(), "{mode}");
+        assert_eq!(runs.load(Ordering::SeqCst), ran, "{mode}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_video_asks_after_accept_for_session_and_on_first_request() {
+    let (s, runs) = video_setup("build");
+    s.faux.set_responses(vec![
+        bash_call("make"),
+        video_call("vid-a"),
+        video_call("vid-b"),
+        reply("done"),
+    ]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) =
+        start_thread_with(&mut c, json!({"approvalPolicy": "on-first-request"})).await;
+    start_turn(&mut c, &thread, "film").await;
+    for (item, decision) in [
+        ("call-1", "accept"),
+        ("vid-a", "acceptForSession"),
+        ("vid-b", "accept"),
+    ] {
+        let asked = c
+            .server_request("item/commandExecution/requestApproval")
+            .await;
+        assert_eq!(asked["params"]["itemId"], json!(item));
+        c.send(json!({"id": asked["id"], "result": {"decision": decision}}))
+            .await;
+    }
+    c.notification("turn/completed").await;
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+}
+
+/// Read-only blocks Video before `auto_allow` or the approval policy can let it run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn read_only_blocks_video_create_and_resume() {
+    let (s, runs) = video_setup("videos");
+    let resume = json!({"action": "resume", "video": "vid-1"});
+    s.faux.set_responses(vec![
+        video_call("vid-a"),
+        reply("could not"),
+        call_with_id("Video", "vid-b", resume),
+        reply("could not"),
+    ]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, _) = start_thread_with(
+        &mut c,
+        json!({"sandbox": "read-only", "approvalPolicy": "never"}),
+    )
+    .await;
+    for text in ["create", "resume"] {
+        start_turn(&mut c, &thread, text).await;
+        let completed = c.notification("turn/completed").await;
+        assert_eq!(completed["turn"]["status"], json!("completed"));
+        assert!(asked_items(&c.drain_backlog()).is_empty());
+        assert_eq!(runs.load(Ordering::SeqCst), 0, "{text}");
+    }
 }

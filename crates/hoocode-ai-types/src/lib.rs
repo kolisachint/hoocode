@@ -2,6 +2,12 @@
 //!
 //! Used by all AI providers, the agent runtime, and tooling crates.
 
+mod video;
+
+pub use video::{
+    SignedUrl, VideoCost, VideoError, VideoJob, VideoPoll, VideoRequest, VideoSource, VideoState,
+};
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
@@ -468,11 +474,26 @@ pub struct Model {
 /// new image provider adds its API here.
 pub const IMAGE_ONLY_APIS: &[&str] = &["cloudflare-workers-ai-images", "agnes-images"];
 
+/// The APIs of models that only generate videos: a job REST endpoint, not a chat. They have no
+/// stream handler in the registry. A new video provider adds its API here.
+pub const VIDEO_ONLY_APIS: &[&str] = &["magic-hour-videos"];
+
 impl Model {
     /// Whether the model only generates images (see [`IMAGE_ONLY_APIS`]). Such a model is
     /// never a chat model; the `Image` tool uses it.
     pub fn is_image_only(&self) -> bool {
         IMAGE_ONLY_APIS.contains(&self.api.as_str())
+    }
+
+    /// Whether the model only generates videos (see [`VIDEO_ONLY_APIS`]). Such a model is
+    /// never a chat model; the `Video` tool uses it.
+    pub fn is_video_only(&self) -> bool {
+        VIDEO_ONLY_APIS.contains(&self.api.as_str())
+    }
+
+    /// Whether the model only makes media (images or videos), so it is never a chat model.
+    pub fn is_media_only(&self) -> bool {
+        self.is_image_only() || self.is_video_only()
     }
 
     /// The `compat` object read as one of the compat structs

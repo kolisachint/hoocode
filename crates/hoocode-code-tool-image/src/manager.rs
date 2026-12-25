@@ -367,7 +367,9 @@ pub fn execute(
 /// Runs `future` on the `hoocode-io` runtime and waits for it. The caller is a tool's sync
 /// execute, which runs on a runtime worker, so the wait is `block_in_place` on a multi-thread
 /// runtime. `None` when the future panicked.
-fn run_blocking<T: Send + 'static>(future: impl Future<Output = T> + Send + 'static) -> Option<T> {
+pub(crate) fn run_blocking<T: Send + 'static>(
+    future: impl Future<Output = T> + Send + 'static,
+) -> Option<T> {
     let (tx, rx) = mpsc::sync_channel::<T>(1);
     drop(io_handle().spawn(async move {
         let _ = tx.send(future.await);

@@ -357,7 +357,8 @@ impl SettingsManager {
 
     /// Layers a `--models` list over `scopedModels` for this process, keeping the saved
     /// image tag: the list's entry for that model becomes `also`, else the saved entry is
-    /// added as `only`. The tag is taken from the files again on every reload.
+    /// added as `only`. The saved video entry is added the same way. The tags are taken from
+    /// the files again on every reload.
     pub fn apply_models_flag(&mut self, entries: Vec<ScopedModel>) {
         self.models_flag = Some(entries);
         self.merge_view();
@@ -374,15 +375,20 @@ impl SettingsManager {
         };
         let mut entries = flag.clone();
         let saved = self.scoped_models().unwrap_or_default();
-        if let Some(image) = saved.into_iter().find(|e| e.image.is_some()) {
+        if let Some(image) = saved.iter().find(|e| e.image.is_some()).cloned() {
             match entries.iter_mut().find(|e| e.model == image.model) {
                 Some(entry) => entry.image = Some(ImageUse::Also),
                 None => entries.push(ScopedModel {
                     category: None,
                     image: Some(ImageUse::Only),
+                    video: None,
                     ..image
                 }),
             }
+        }
+        if let Some(video) = saved.into_iter().find(|e| e.video.is_some()) {
+            entries.retain(|e| e.model != video.model);
+            entries.push(video);
         }
         let value = serde_json::to_value(&entries).expect("scoped models serialize");
         self.settings.insert("scopedModels".into(), value);
@@ -1146,6 +1152,15 @@ impl SettingsManager {
         self.set("enableImage", Some(enabled.into()));
     }
 
+    /// The `Video` tool. Off by default; it also needs a scoped model with `video` set.
+    pub fn enable_video(&self) -> bool {
+        self.bool_or("enableVideo", false)
+    }
+
+    pub fn set_enable_video(&mut self, enabled: bool) {
+        self.set("enableVideo", Some(enabled.into()));
+    }
+
     pub fn enable_plugin_tools(&self) -> bool {
         self.bool_or("enablePluginTools", false)
     }
@@ -1420,9 +1435,34 @@ impl SettingsManager {
         const TIER_NAMES: [&str; 4] = ["cheap", "fast", "standard", "capable"];
         let mut seen: Vec<&str> = Vec::new();
         let mut images = 0;
+        let mut videos = 0;
         for entry in models {
             if entry.model.trim().is_empty() {
                 return Err("scoped model entry has an empty model".into());
+            }
+            if entry.video.is_some() {
+                videos += 1;
+                if videos > 1 {
+                    return Err("only one scoped model can be the video model".into());
+                }
+                if entry.model.contains(['*', '?', '[']) {
+                    return Err(format!(
+                        "video model \"{}\" cannot be a glob; a glob matches several models",
+                        entry.model
+                    ));
+                }
+                if entry.image.is_some() {
+                    return Err(format!(
+                        "model \"{}\" cannot be both the image and the video model",
+                        entry.model
+                    ));
+                }
+                if entry.category.is_some() {
+                    return Err(format!(
+                        "video model \"{}\" cannot have a category; it is not part of the tiers",
+                        entry.model
+                    ));
+                }
             }
             if let Some(image) = entry.image {
                 images += 1;
@@ -1462,6 +1502,11 @@ impl SettingsManager {
             if alias == IMAGE_ALIAS {
                 return Err(format!(
                     "alias \"{alias}\" is reserved for the image model; pick another alias"
+                ));
+            }
+            if alias == VIDEO_ALIAS {
+                return Err(format!(
+                    "alias \"{alias}\" is reserved for the video model; pick another alias"
                 ));
             }
             if entry.model.contains(['*', '?', '[']) {

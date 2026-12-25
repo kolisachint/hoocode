@@ -2,7 +2,7 @@
 //! models.dev shape; `tests/fixtures/models-dev.json` covers every rule.
 
 use hoocode_models_sync::{
-    parse_catalog, sync, to_json, CatalogModel, Cost, ImageCheck, ModelKey, Overrides, Sync,
+    parse_catalog, sync, to_json, CatalogModel, Cost, MediaCheck, ModelKey, Overrides, Sync,
     UpProvider, Upstream,
 };
 
@@ -433,7 +433,7 @@ fn with_image_model() -> (Overrides, Upstream) {
     entry.api = "agnes-images".into();
     entry.input = vec!["text".into(), "image".into()];
     o.add.push(entry);
-    o.image_models.push(ImageCheck {
+    o.image_models.push(MediaCheck {
         provider: "cerebras".into(),
         id: "pic".into(),
         like: Some(ModelKey {

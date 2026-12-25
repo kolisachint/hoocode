@@ -99,3 +99,28 @@ fn a_mode_or_flag_list_naming_image_is_held_back_while_off() {
         .set_active_tools_by_name(&["Image".into(), "Read".into()]);
     assert!(!h.session.get_active_tool_names().contains(&"Image".into()));
 }
+
+#[test]
+fn video_follows_enable_video() {
+    let video = tool("Video", |_| text_result("queued"));
+    let h = Harness::new(HarnessOptions {
+        custom_tools: vec![video],
+        ..Default::default()
+    });
+    let mut active = h.session.get_active_tool_names();
+    assert!(!active.contains(&"Video".into()), "off by default");
+    h.session.settings().set_enable_video(true);
+    active.push("Video".into());
+    h.session.set_active_tools_by_name(&active);
+    assert!(h.session.get_active_tool_names().contains(&"Video".into()));
+}
+
+#[test]
+fn set_model_refuses_a_video_model() {
+    let h = image_harness(false);
+    let video = hoocode_ai_models::get_model("magic-hour", "ltx-2.5")
+        .expect("the catalog row")
+        .clone();
+    let err = h.session.set_model(video).unwrap_err().to_string();
+    assert!(err.contains("cannot be the chat model"), "{err}");
+}

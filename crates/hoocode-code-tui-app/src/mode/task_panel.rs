@@ -263,7 +263,8 @@ impl Mode {
             | TaskKind::Schedule
             | TaskKind::Mcp
             | TaskKind::Detached
-            | TaskKind::Image => {}
+            | TaskKind::Image
+            | TaskKind::Video => {}
         }
     }
 

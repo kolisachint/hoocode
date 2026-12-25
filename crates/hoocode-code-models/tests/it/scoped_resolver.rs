@@ -42,6 +42,7 @@ fn entry(model: &str) -> ScopedModel {
         category: None,
         alias: None,
         image: None,
+        video: None,
     }
 }
 
@@ -71,6 +72,7 @@ fn resolves_in_list_order_with_alias_category_and_effort() {
             category: Some(ModelCategoryName::Capable),
             alias: Some("opus".into()),
             image: None,
+            video: None,
         },
         ScopedModel {
             model: "openai/gpt-5-mini".into(),
@@ -78,6 +80,7 @@ fn resolves_in_list_order_with_alias_category_and_effort() {
             category: Some(ModelCategoryName::Fast),
             alias: None,
             image: None,
+            video: None,
         },
         entry("anthropic/claude-haiku"),
     ];

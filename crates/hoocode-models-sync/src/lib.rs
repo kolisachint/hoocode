@@ -261,12 +261,15 @@ pub struct Overrides {
     pub keep_prices: Vec<String>,
     /// Image-only entries of `add` to check against models.dev's modalities.
     #[serde(default)]
-    pub image_models: Vec<ImageCheck>,
+    pub image_models: Vec<MediaCheck>,
+    /// Video-only entries of `add` to check against models.dev's modalities.
+    #[serde(default)]
+    pub video_models: Vec<MediaCheck>,
 }
 
-/// An image-only catalog entry, and where models.dev lists the same model.
+/// An image- or video-only catalog entry, and where models.dev lists the same model.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct ImageCheck {
+pub struct MediaCheck {
     pub provider: String,
     pub id: String,
     /// The models.dev provider and id to check against when the entry's own
@@ -453,28 +456,35 @@ pub fn sync(
     }
 
     apply_mirrors(&mut models, &mut report, overrides);
-    check_image_models(&models, upstream, overrides, &mut report)?;
+    let media = [
+        ("image", &overrides.image_models),
+        ("video", &overrides.video_models),
+    ];
+    for (kind, checks) in media {
+        check_media_models(kind, checks, &models, upstream, &mut report)?;
+    }
 
     Ok(Sync { models, report })
 }
 
-/// Each `image_models` entry against models.dev: its output must be `image` only
-/// and its input the entry's. A contradiction is an error; a model or modalities
+/// Each `image_models` or `video_models` entry against models.dev: its output must be
+/// `kind` only and its input the entry's. A contradiction is an error; a model or modalities
 /// models.dev does not list are reported.
-fn check_image_models(
+fn check_media_models(
+    kind: &str,
+    checks: &[MediaCheck],
     models: &[CatalogModel],
     upstream: &Upstream,
-    overrides: &Overrides,
     report: &mut Report,
 ) -> Result<(), String> {
-    for check in &overrides.image_models {
+    for check in checks {
         let name = format!("{}/{}", check.provider, check.id);
         let Some(entry) = models
             .iter()
             .find(|m| m.provider == check.provider && m.id == check.id)
         else {
             return Err(format!(
-                "overrides.json checks image model {name}, but the catalog has no such entry"
+                "overrides.json checks {kind} model {name}, but the catalog has no such entry"
             ));
         };
         let listed = |provider: &str, id: &str| upstream.get(provider)?.models.get(id);
@@ -502,14 +512,14 @@ fn check_image_models(
                 ));
             }
         }
-        if let Some(out) = output.filter(|out| out.len() != 1 || out[0] != "image") {
+        if let Some(out) = output.filter(|out| out.len() != 1 || out[0] != kind) {
             return Err(format!(
-                "image model {name}: models.dev says its output is {out:?}, not image only"
+                "{kind} model {name}: models.dev says its output is {out:?}, not {kind} only"
             ));
         }
         if let Some(input) = input.filter(|input| *input != entry.input) {
             return Err(format!(
-                "image model {name}: models.dev says its input is {input:?}, the catalog says {:?}",
+                "{kind} model {name}: models.dev says its input is {input:?}, the catalog says {:?}",
                 entry.input
             ));
         }

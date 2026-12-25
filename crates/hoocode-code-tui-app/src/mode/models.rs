@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use hoocode_ai_types::{Model, ThinkingLevel, Transport};
 use hoocode_code_auth::AuthReadiness;
 use hoocode_code_models::{find_exact_model_reference_match, resolve_scoped_models};
-use hoocode_code_settings::{ImageUse, ScopedModel, SettingsManager};
+use hoocode_code_settings::{ImageUse, ScopedModel, SettingsManager, VideoUse};
 use hoocode_code_tui_selectors::model_selector::{ModelSelectorComponent, ModelSelectorEvent};
 use hoocode_code_tui_selectors::scoped_models_selector::{
     ScopedModelsEvent, ScopedModelsSelectorComponent,
@@ -40,6 +40,7 @@ fn concrete_scoped_entries(entries: &[ScopedModel], available: &[Model]) -> Vec<
         // An `only` entry is no chat scope, so it is named as a plain entry here.
         let plain = ScopedModel {
             image: None,
+            video: None,
             ..entry.clone()
         };
         for resolved in resolve_scoped_models(std::slice::from_ref(&plain), available) {
@@ -52,6 +53,7 @@ fn concrete_scoped_entries(entries: &[ScopedModel], available: &[Model]) -> Vec<
                     existing.category = existing.category.or(resolved.category);
                     existing.alias = existing.alias.take().or(alias_here);
                     existing.image = merged_image(existing.image, entry.image);
+                    existing.video = existing.video.or(entry.video);
                 }
                 None => concrete.push(ScopedModel {
                     model,
@@ -59,6 +61,7 @@ fn concrete_scoped_entries(entries: &[ScopedModel], available: &[Model]) -> Vec<
                     category: resolved.category,
                     alias: alias_here,
                     image: entry.image,
+                    video: entry.video,
                 }),
             }
         }
@@ -86,6 +89,7 @@ fn unavailable_entries(saved: &[ScopedModel], available: &[Model]) -> Vec<Scoped
             // An `only` entry of a model that is available is the picker's to save.
             let plain = ScopedModel {
                 image: None,
+                video: None,
                 ..(*entry).clone()
             };
             resolve_scoped_models(std::slice::from_ref(&plain), available).is_empty()
@@ -96,17 +100,23 @@ fn unavailable_entries(saved: &[ScopedModel], available: &[Model]) -> Vec<Scoped
 
 /// What a picker save writes: the picked entries in priority order, then the
 /// unavailable saved entries in their saved order. The picker holds one image
-/// tag, so a tag it picked clears the tag of an unavailable entry: an `only`
-/// entry is dropped (it would turn chat on otherwise), an `also` one stays a chat entry.
+/// and one video tag, so a tag it picked clears the tag of an unavailable entry: a
+/// media-only entry is dropped (it would turn chat on otherwise), an image `also`
+/// one stays a chat entry.
 fn entries_to_save(
     picked: Vec<ScopedModel>,
     saved: &[ScopedModel],
     available: &[Model],
 ) -> Vec<ScopedModel> {
-    let tagged = picked.iter().any(|e| e.image.is_some());
+    let image = picked.iter().any(|e| e.image.is_some());
+    let video = picked.iter().any(|e| e.video.is_some());
     let mut all = picked;
     for entry in unavailable_entries(saved, available) {
-        if !tagged {
+        if entry.video.is_some() {
+            if !video {
+                all.push(entry);
+            }
+        } else if !image {
             all.push(entry);
         } else if entry.image != Some(ImageUse::Only) {
             all.push(ScopedModel {
@@ -116,6 +126,25 @@ fn entries_to_save(
         }
     }
     all
+}
+
+/// The saved list with `model_ref` as the one video model: a `video: only` entry, in place of
+/// any other video entry and of a chat entry for the same model (it does not chat).
+fn with_video_model(saved: &[ScopedModel], model_ref: &str) -> Vec<ScopedModel> {
+    let mut out: Vec<ScopedModel> = saved
+        .iter()
+        .filter(|e| e.video.is_none() && e.model != model_ref)
+        .cloned()
+        .collect();
+    out.push(ScopedModel {
+        model: model_ref.to_string(),
+        effort: None,
+        category: None,
+        alias: None,
+        image: None,
+        video: Some(VideoUse::Only),
+    });
+    out
 }
 
 /// The saved list with `model_ref` (`provider/id`) as the one image model. The
@@ -168,6 +197,7 @@ fn with_image_model(
             category: None,
             alias: None,
             image: Some(image),
+            video: None,
         });
     }
     out
@@ -327,7 +357,7 @@ impl Mode {
     pub(super) fn show_models_selector(&mut self) {
         // The picker reads what is on disk now, as the Image tool does.
         self.session.settings().reload();
-        let all = self.session.get_available_models_with_images();
+        let all = self.session.get_available_models_with_media();
         if all.is_empty() {
             self.show_status("No models available");
             return;
@@ -353,7 +383,7 @@ impl Mode {
         }
         // An image-only model is a saved tag, so it counts as available here; it
         // is never in the chat scope.
-        let with_images = self.session.get_available_models_with_images();
+        let with_images = self.session.get_available_models_with_media();
         let available = self.session.get_available_models();
         let saved = self.session.settings().scoped_models().unwrap_or_default();
         let entries = entries_to_save(picked, &saved, &with_images);
@@ -370,18 +400,23 @@ impl Mode {
         self.show_status("Model selection saved to settings");
     }
 
-    /// Makes `model` the image model (`scopedModels`, project or global as the
-    /// chat scope is saved) and applies the saved scope to the session.
-    pub(super) fn tag_image_model(&mut self, model: &Model) -> Result<(), String> {
+    /// Makes `model` the image model, or the video model when it is one (`scopedModels`,
+    /// project or global as the chat scope is saved), and applies the saved scope to the
+    /// session.
+    pub(super) fn tag_media_model(&mut self, model: &Model) -> Result<(), String> {
         self.session.settings().reload();
         if hoocode_code_subagents::instance::scoped_models_override_active() {
             return Err(MODELS_FLAG_NO_SAVE.into());
         }
-        // The chat models: an image-only model is never in the chat scope.
+        // The chat models: a media-only model is never in the chat scope.
         let available = self.session.get_available_models();
         let saved = self.session.settings().scoped_models().unwrap_or_default();
         let model_ref = format!("{}/{}", model.provider, model.id);
-        let entries = with_image_model(&saved, &model_ref, &available);
+        let entries = if model.is_video_only() {
+            with_video_model(&saved, &model_ref)
+        } else {
+            with_image_model(&saved, &model_ref, &available)
+        };
         SettingsManager::validate_scoped_models(&entries)?;
         self.session.settings().set_scoped_models(&entries);
         self.session
@@ -444,6 +479,7 @@ mod scoped_save_tests {
             category: None,
             alias: None,
             image: None,
+            video: None,
         }
     }
 
@@ -485,6 +521,7 @@ mod scoped_save_tests {
                 category: Some(ModelCategoryName::Fast),
                 alias: Some("mid".into()),
                 image: None,
+                video: None,
             },
         ];
         let concrete = concrete_scoped_entries(&list, &available());
@@ -497,6 +534,7 @@ mod scoped_save_tests {
     fn tagged(model: &str, image: ImageUse) -> ScopedModel {
         ScopedModel {
             image: Some(image),
+            video: None,
             ..entry(model)
         }
     }
@@ -654,6 +692,7 @@ mod tests {
                 category: Some(ModelCategoryName::Fast),
                 alias: Some("quick".into()),
                 image: None,
+                video: None,
             },
             ScopedModel {
                 model: "acme/big".into(),
@@ -661,6 +700,7 @@ mod tests {
                 category: Some(ModelCategoryName::Capable),
                 alias: None,
                 image: None,
+                video: None,
             },
         ];
 

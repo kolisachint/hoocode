@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: the `Video` tool
+- **Short videos from text, or from a picture,** with Magic Hour (`ltx-2.5`, `MAGIC_HOUR_API_KEY`).
+  Off by default. Every video asks first and shows the estimated credits; there is no "always".
+- **`/scoped-models` has a `v` key** for the video model, and `/settings`, Tools has a **Video** row.
+- **A charged job can be fetched later** with `action: "resume"`; it is never created twice.
+  A session that opens with an unfinished one says so.
+
 ## [1.0.27] - 2026-12-25
 
 ### Added: image-only providers (2026-12-25)

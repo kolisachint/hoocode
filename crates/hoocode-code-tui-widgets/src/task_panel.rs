@@ -42,7 +42,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use hoocode_code_agent_session::format::{format_duration_secs, format_tokens};
-use hoocode_code_settings::{ImageUse, SettingsManager};
+use hoocode_code_settings::SettingsManager;
 use hoocode_code_task_store::{
     task_store, RowAction, Task, TaskAgent, TaskKind, TaskStatus, TaskStore,
 };
@@ -504,12 +504,17 @@ fn plan_lens_rows(tasks: &[Task]) -> Vec<PanelRow> {
 }
 
 /// `subagentLensRows`: a depth-first walk of the subagent runs (orphans become
-/// roots; a visited set guards against cycles). Image jobs have no parent, so
+/// roots; a visited set guards against cycles). Image and video jobs have no parent, so
 /// they are roots. MCP calls are not in it.
 fn subagent_lens_rows(tasks: &[Task]) -> Vec<PanelRow> {
     let runs: Vec<&Task> = tasks
         .iter()
-        .filter(|t| matches!(t.kind(), TaskKind::Subagent | TaskKind::Image))
+        .filter(|t| {
+            matches!(
+                t.kind(),
+                TaskKind::Subagent | TaskKind::Image | TaskKind::Video
+            )
+        })
         .collect();
     let ids: HashSet<u64> = runs.iter().map(|t| t.id).collect();
     let mut children: HashMap<u64, Vec<&Task>> = HashMap::new();
@@ -601,14 +606,17 @@ fn flight_detail(
 ) -> Option<(Vec<String>, Style)> {
     let pal = Palette::current();
     if confirm {
-        let word = if matches!(task.kind(), TaskKind::Shell | TaskKind::Image) {
+        let word = if matches!(
+            task.kind(),
+            TaskKind::Shell | TaskKind::Image | TaskKind::Video
+        ) {
             "stop"
         } else {
             "cancel"
         };
         return Some((vec![format!("press x again to {word}")], pal.dim()));
     }
-    if task.kind() == TaskKind::Image {
+    if matches!(task.kind(), TaskKind::Image | TaskKind::Video) {
         return Some(image_facts(task, now, scoped_aliases));
     }
     if task.kind() == TaskKind::Detached {
@@ -686,7 +694,7 @@ fn flight_detail(
     None
 }
 
-/// An image row's facts: the run clock while it runs, else its state (a failed
+/// An image or video row's facts: the run clock while it runs, else its state (a failed
 /// row carries its short reason), then the model's short name.
 fn image_facts(
     task: &Task,
@@ -709,7 +717,8 @@ fn image_facts(
             pal.err()
         }
         TaskStatus::Cancelled => {
-            facts.push("cancelled".to_string());
+            // A stopped video says it can be resumed.
+            facts.push(task.note.clone().unwrap_or_else(|| "cancelled".to_string()));
             pal.dim()
         }
         TaskStatus::Pending => {
@@ -828,6 +837,7 @@ fn flight_row(
         TaskKind::Detached => Some(("detached".to_string(), pal.ink())),
         // An image job's tag is its kind; its model is in the facts.
         TaskKind::Image => Some(("image".to_string(), pal.dim())),
+        TaskKind::Video => Some(("video".to_string(), pal.dim())),
         _ => task
             .subagent_mode
             .as_ref()
@@ -971,7 +981,10 @@ fn pick_hints(model: &RowModel, picked: Option<u64>) -> Vec<(String, &'static st
             keys.push((open.clone(), "open output"));
         }
         if is_cancellable(task) {
-            let word = if matches!(task.kind(), TaskKind::Shell | TaskKind::Image) {
+            let word = if matches!(
+                task.kind(),
+                TaskKind::Shell | TaskKind::Image | TaskKind::Video
+            ) {
                 "stop"
             } else {
                 "cancel"
@@ -1259,16 +1272,16 @@ impl TaskPanelComponent {
 
     /// Enter: perform the picked row's action (Login), or open the row (the
     /// attach view's entry point). An Abort row is cancelled with `x`, not Enter,
-    /// and an image row is not opened at all.
+    /// and an image or video row is not opened at all.
     fn open_pick(&mut self) {
         let Some((view, task_id)) = self.picked() else {
             return;
         };
-        // An image job has no transcript or output to open: Enter does nothing.
+        // An image or video job has no transcript or output to open: Enter does nothing.
         if self
             .model
             .task(task_id)
-            .is_some_and(|t| t.kind() == TaskKind::Image)
+            .is_some_and(|t| matches!(t.kind(), TaskKind::Image | TaskKind::Video))
         {
             return;
         }
@@ -1398,14 +1411,14 @@ fn saved_scoped_aliases() -> &'static Vec<(String, Option<String>)> {
     })
 }
 
-/// The `(pattern, alias)` pairs of the scoped models. An `image: only` entry is
-/// used for images alone (no chat or subagent run takes it), so it is skipped.
+/// The `(pattern, alias)` pairs of the scoped models. An `image: only` or `video` entry is
+/// used for media alone (no chat or subagent run takes it), so it is skipped.
 fn scoped_alias_pairs(
     entries: Vec<hoocode_code_settings::ScopedModel>,
 ) -> Vec<(String, Option<String>)> {
     entries
         .into_iter()
-        .filter(|entry| entry.image != Some(ImageUse::Only))
+        .filter(|entry| entry.is_chat())
         .map(|entry| (entry.model, entry.alias))
         .collect()
 }
@@ -1521,7 +1534,7 @@ fn describe_run(
 #[cfg(test)]
 mod row_model_tests {
     use super::*;
-    use hoocode_code_settings::ScopedModel;
+    use hoocode_code_settings::{ImageUse, ScopedModel};
     use hoocode_code_task_store::{
         CreateTaskOptions, TaskAgentKind, TaskAgentPatch, TaskPatch, TaskSource,
     };
@@ -1934,6 +1947,7 @@ mod row_model_tests {
             category: None,
             alias: Some(alias.into()),
             image,
+            video: None,
         };
         let pairs = scoped_alias_pairs(vec![
             entry("mock/gen-image", "imagegen", Some(ImageUse::Only)),

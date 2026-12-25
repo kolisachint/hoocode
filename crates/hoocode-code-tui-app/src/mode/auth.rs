@@ -406,7 +406,7 @@ impl Mode {
     ) {
         let label = action_label(&provider.name, provider.auth_type);
         // With the image-only models, so a provider that has only those is named as such.
-        let available = self.session.get_available_models_with_images();
+        let available = self.session.get_available_models_with_media();
         let (selected, error) = match post_login_model(had_model, &provider.id, &label, &available)
         {
             PostLoginModel::Keep => (None, None),
