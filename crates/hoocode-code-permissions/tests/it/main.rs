@@ -5,4 +5,5 @@ mod reach;
 mod relay;
 mod safe_shell;
 mod support;
+mod video_gate;
 mod writes_inside;

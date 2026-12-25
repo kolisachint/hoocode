@@ -4,6 +4,10 @@
 
 pub mod session_resources;
 
+/// The video-only APIs' job calls. They are not stream providers, so they are not registered:
+/// `stream_simple` rejects a video model.
+pub use hoocode_ai_provider_openai::videos;
+
 use hoocode_ai_stream::AssistantMessageEventStream;
 use hoocode_ai_types::{AssistantMessage, Context, Model, SimpleStreamOptions};
 use std::collections::HashMap;

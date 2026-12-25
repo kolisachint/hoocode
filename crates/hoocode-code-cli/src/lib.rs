@@ -23,6 +23,7 @@ mod plugin_live;
 pub mod print;
 mod runtime;
 mod session_flags;
+mod video_backend;
 
 pub use args::{
     is_valid_thinking_level, parse_args, Args, Diagnostic, DiagnosticKind, FlagValue, ListModels,

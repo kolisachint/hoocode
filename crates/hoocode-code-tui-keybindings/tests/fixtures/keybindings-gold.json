@@ -792,6 +792,13 @@
    "Model: image model"
   ],
   [
+   "app.models.video",
+   [
+    "v"
+   ],
+   "Model: video model"
+  ],
+  [
    "app.tree.foldOrUp",
    [
     "h",

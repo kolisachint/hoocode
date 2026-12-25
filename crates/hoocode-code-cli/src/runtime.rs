@@ -28,8 +28,11 @@ use hoocode_code_models::{
 };
 use hoocode_code_resources::DefaultResourceLoaderOptions;
 use hoocode_code_session::SessionManager;
-use hoocode_code_settings::{ImageUse, ScopedModel as ScopedEntry, SettingsManager};
+use hoocode_code_settings::{ScopedModel as ScopedEntry, SettingsManager};
 use hoocode_code_tool_api::ToolDefinition;
+use hoocode_code_tool_image::video::{
+    create_video_tool_definition, FindVideoModel, ResolveVideoModel, Timing, VideoToolOptions,
+};
 use hoocode_code_tool_image::{
     create_image_tool_definition, ImageStreamFn, ImageToolOptions, ResolveImageModel,
 };
@@ -1181,6 +1184,8 @@ fn assemble_session(
             auth.clone(),
             settings.clone(),
         ));
+        // Video follows the same rule: someone is there to approve each create.
+        custom.push(video_tool(&cwd, model_registry.clone(), auth.clone()));
     }
     let plugin_settings = settings.clone();
     let plugin_gate = gate.clone();
@@ -1319,8 +1324,8 @@ fn assemble_session(
     (session, services)
 }
 
-/// Whether this process registers the built-in `Image` tool. The tool is then registered even
-/// with `enableImage` off, so the setting can turn it on live (the session keeps it out of the
+/// Whether this process registers the built-in `Image` and `Video` tools. They are then
+/// registered even with `enableImage` / `enableVideo` off, so the setting can turn it on live (the session keeps it out of the
 /// active set while it is off). Only the interactive TUI, a root rpc process and the app-server:
 /// never print, json, the light preset, a subagent child, a warm worker or a detached run.
 fn image_tool_wanted(args: &Args, interactive: bool, is_app_server: bool, light: bool) -> bool {
@@ -1373,6 +1378,49 @@ fn image_tool(
         resolve_model,
         stream,
         rows: Some(hoocode_code_task_store::task_store()),
+    })
+}
+
+/// The `Video` tool of this process. As [`image_tool`], its model is read from the settings on
+/// disk for the cwd on every call; a resume uses the model its job was made with.
+fn video_tool(
+    cwd: &std::path::Path,
+    registry: Arc<ModelRegistry>,
+    auth: Arc<dyn AuthLookup + Send + Sync>,
+) -> ToolDefinition {
+    let model_cwd = cwd.to_path_buf();
+    let resolve_registry = registry.clone();
+    let resolve_auth = auth.clone();
+    let resolve_model: ResolveVideoModel = Arc::new(move || {
+        let settings = SettingsManager::create_default(&model_cwd);
+        let entries = settings.scoped_models().unwrap_or_default();
+        let available: Vec<Model> = resolve_registry
+            .get_available_with_media(resolve_auth.as_ref())
+            .into_iter()
+            .cloned()
+            .collect();
+        hoocode_code_models::pick_video_model(&entries, &available)
+    });
+    let find_registry = registry.clone();
+    let find_auth = auth.clone();
+    let find_model: FindVideoModel = Arc::new(move |provider, id| {
+        find_registry
+            .get_available_with_media(find_auth.as_ref())
+            .into_iter()
+            .find(|m| m.provider == provider && m.id == id && m.is_video_only())
+            .cloned()
+            .ok_or_else(|| {
+                format!(
+                    "No login for {provider}, which made this video. Use /login for {provider}."
+                )
+            })
+    });
+    create_video_tool_definition(VideoToolOptions {
+        resolve_model,
+        find_model,
+        backend: Arc::new(crate::video_backend::HttpVideoBackend { registry, auth }),
+        rows: Some(hoocode_code_task_store::task_store()),
+        timing: Timing::default(),
     })
 }
 
@@ -3002,7 +3050,7 @@ pub fn run_interactive_mode(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hoocode_code_settings::Settings;
+    use hoocode_code_settings::{ImageUse, Settings};
 
     #[test]
     fn a_subagent_child_keeps_the_base_guidelines_and_a_user_body_is_unchanged() {
@@ -4295,7 +4343,8 @@ mod run_guard_tests {
 
 #[cfg(test)]
 mod image_tool_tests {
-    use super::{image_tool_wanted, is_chat_entry, Args, ImageUse, ScopedEntry};
+    use super::{image_tool_wanted, is_chat_entry, Args, ScopedEntry};
+    use hoocode_code_settings::ImageUse;
 
     fn args(argv: &[&str]) -> Args {
         crate::args::parse_args(&argv.iter().map(|a| a.to_string()).collect::<Vec<_>>())

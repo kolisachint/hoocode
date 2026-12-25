@@ -3,12 +3,12 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use hoocode_ai_models::image_models;
+use hoocode_ai_models::{image_models, video_models};
 use hoocode_ai_types::{Model, Transport};
 use hoocode_code_agent_session::ToolSource;
-use hoocode_code_models::{parse_thinking_level, pick_image_model};
+use hoocode_code_models::{parse_thinking_level, pick_image_model, pick_video_model};
 use hoocode_code_settings::platform_targets::{get_workspace_platforms, set_platforms};
-use hoocode_code_settings::{EditorBorder, ImageUse, SettingsManager};
+use hoocode_code_settings::{EditorBorder, ScopedModel, SettingsManager};
 use hoocode_code_tools::light::{measure_prompt_surface, measure_tool_schema_tokens};
 use hoocode_code_tui_selectors::settings_selector::{
     SettingsChange, SettingsConfig, SettingsSelectorComponent, ToolGroupInfo, ToolToggleInfo,
@@ -23,8 +23,81 @@ use crate::input_frame::set_input_frame_border;
 use super::models::MODELS_FLAG_NO_SAVE;
 use super::*;
 
-/// The `Image` tool's name in the tool list (`hoocode-code-tool-image`).
-const IMAGE_TOOL: &str = "Image";
+/// The tools that have their own switch and model: `Image` (`enableImage`) and `Video`
+/// (`enableVideo`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MediaTool {
+    Image,
+    Video,
+}
+
+impl MediaTool {
+    /// The tool's name in the tool list (`hoocode-code-tool-image`).
+    fn name(self) -> &'static str {
+        match self {
+            MediaTool::Image => "Image",
+            MediaTool::Video => "Video",
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            MediaTool::Image => "image",
+            MediaTool::Video => "video",
+        }
+    }
+
+    fn of(name: &str) -> Option<Self> {
+        [MediaTool::Image, MediaTool::Video]
+            .into_iter()
+            .find(|tool| tool.name() == name)
+    }
+
+    /// The merged `enableImage` / `enableVideo`.
+    fn enabled(self, settings: &SettingsManager) -> bool {
+        match self {
+            MediaTool::Image => settings.enable_image(),
+            MediaTool::Video => settings.enable_video(),
+        }
+    }
+
+    /// The saved tag names a model that can be used now.
+    fn pick(self, saved: &[ScopedModel], available: &[Model]) -> Result<Model, String> {
+        match self {
+            MediaTool::Image => pick_image_model(saved, available),
+            MediaTool::Video => pick_video_model(saved, available),
+        }
+    }
+
+    /// The verified models with a login, as picker rows.
+    fn rows(self, available: &[Model]) -> Vec<String> {
+        match self {
+            MediaTool::Image => image_model_rows(available),
+            MediaTool::Video => video_model_rows(available),
+        }
+    }
+
+    /// The providers of the verified models.
+    fn providers(self) -> String {
+        match self {
+            MediaTool::Image => or_list(image_models().iter().map(|m| m.provider.as_str())),
+            MediaTool::Video => or_list(video_models().iter().map(|m| m.provider.as_str())),
+        }
+    }
+}
+
+/// The verified video models the user has a login for, as picker rows (`provider/id`).
+pub(super) fn video_model_rows(available: &[Model]) -> Vec<String> {
+    video_models()
+        .iter()
+        .filter(|vm| {
+            available
+                .iter()
+                .any(|m| m.provider == vm.provider && m.id == vm.id)
+        })
+        .map(|vm| format!("{}/{}", vm.provider, vm.id))
+        .collect()
+}
 
 /// The picker's suffix for a verified image model that cannot edit.
 const CREATE_ONLY: &str = " (create only)";
@@ -50,29 +123,33 @@ pub(super) fn image_model_rows(available: &[Model]) -> Vec<String> {
         .collect()
 }
 
-/// Whether turning Image on must stop here: `--models` sets the scope for this run, so the image
-/// tag cannot be saved (`tag_image_model` refuses), and a picker would only be refused. With no
-/// usable image model on disk, that is the stop.
-fn image_needs_saved_tag(pick_failed: bool, scope_from_flag: bool) -> bool {
+/// Whether turning a media tool on must stop here: `--models` sets the scope for this run, so
+/// its tag cannot be saved (`tag_media_model` refuses), and a picker would only be refused. With no
+/// usable model on disk, that is the stop.
+fn needs_saved_tag(pick_failed: bool, scope_from_flag: bool) -> bool {
     pick_failed && scope_from_flag
 }
 
-/// The status when a repo's `enableImage` wins over the value asked for; `None`
-/// when the two agree.
-fn repo_keeps_image(asked: bool, effective: bool) -> Option<&'static str> {
-    match (asked, effective) {
-        (true, false) => Some("This repo's settings keep Image off"),
-        (false, true) => Some("This repo's settings keep Image on"),
-        _ => None,
-    }
+/// The status when a repo's `enableImage` / `enableVideo` wins over the value asked for;
+/// `None` when the two agree.
+fn repo_keeps(tool: MediaTool, asked: bool, effective: bool) -> Option<String> {
+    let kept = match (asked, effective) {
+        (true, false) => "off",
+        (false, true) => "on",
+        _ => return None,
+    };
+    Some(format!("This repo's settings keep {} {kept}", tool.name()))
 }
 
-/// The `Image` row's switch: `enableImage`. The user's own `disabledTools`
-/// loses `Image` when it holds it, and is written only then. The merged list
-/// (with a repo's entries) is not used: `set` writes the global file, so a
-/// repo's list would be copied into it. An empty list is removed, not written.
-fn write_image_switch(settings: &mut SettingsManager, enabled: bool) {
-    settings.set_enable_image(enabled);
+/// The `Image` or `Video` row's switch: `enableImage` / `enableVideo`. The user's own
+/// `disabledTools` loses the tool when it holds it, and is written only then. The merged list
+/// (with a repo's entries) is not used: `set` writes the global file, so a repo's list would be
+/// copied into it. An empty list is removed, not written.
+fn write_media_switch(settings: &mut SettingsManager, tool: MediaTool, enabled: bool) {
+    match tool {
+        MediaTool::Image => settings.set_enable_image(enabled),
+        MediaTool::Video => settings.set_enable_video(enabled),
+    }
     let global: Vec<String> = settings
         .global_settings()
         .get("disabledTools")
@@ -85,10 +162,10 @@ fn write_image_switch(settings: &mut SettingsManager, enabled: bool) {
                 .collect()
         })
         .unwrap_or_default();
-    if !global.iter().any(|n| n == IMAGE_TOOL) {
+    if !global.iter().any(|n| n == tool.name()) {
         return;
     }
-    let kept: Vec<String> = global.into_iter().filter(|n| n != IMAGE_TOOL).collect();
+    let kept: Vec<String> = global.into_iter().filter(|n| n != tool.name()).collect();
     if kept.is_empty() {
         settings.clear_disabled_tools();
     } else {
@@ -96,12 +173,12 @@ fn write_image_switch(settings: &mut SettingsManager, enabled: bool) {
     }
 }
 
-/// `a`, `a or b`, `a, b or c`: the providers of the verified image models.
-fn provider_list() -> String {
+/// `a`, `a or b`, `a, b or c`, without repeats.
+fn or_list<'a>(names: impl Iterator<Item = &'a str>) -> String {
     let mut providers: Vec<&str> = Vec::new();
-    for im in image_models() {
-        if !providers.contains(&im.provider.as_str()) {
-            providers.push(im.provider.as_str());
+    for name in names {
+        if !providers.contains(&name) {
+            providers.push(name);
         }
     }
     match providers.split_last() {
@@ -120,7 +197,13 @@ impl Mode {
         self.session.settings().reload();
         let config = {
             let settings = self.session.settings();
-            // The `Image` row names its model from the reloaded settings.
+            // The `Image` and `Video` rows name their models from the reloaded settings.
+            let video_model = settings
+                .scoped_models()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|e| e.video.is_some())
+                .map(|e| e.model);
             let image_model = settings
                 .scoped_models()
                 .unwrap_or_default()
@@ -131,14 +214,14 @@ impl Mode {
             let all_tools = self.session.get_all_tools();
             // Union so tools disabled at startup (absent from the live
             // registry) still appear and can be re-enabled for next session.
-            // `Image` is always listed, even when it is off (its registry entry
-            // may be missing), and its value is `enableImage` (see below).
+            // `Image` and `Video` are always listed, even when off (their registry entry
+            // may be missing), and their value is their own setting (see below).
             let names: Vec<String> = all_tools
                 .iter()
                 .filter(|t| t.source == ToolSource::Builtin)
                 .map(|t| t.name.clone())
                 .chain(disabled.iter().cloned())
-                .chain(std::iter::once(IMAGE_TOOL.to_string()))
+                .chain([MediaTool::Image, MediaTool::Video].map(|t| t.name().to_string()))
                 .collect::<HashSet<_>>()
                 .into_iter()
                 .collect();
@@ -155,11 +238,10 @@ impl Mode {
             let tools = names
                 .into_iter()
                 .map(|name| ToolToggleInfo {
-                    // `Image` is on when `enableImage` is, never by `disabledTools`.
-                    enabled: if name == IMAGE_TOOL {
-                        settings.enable_image()
-                    } else {
-                        !disabled.contains(&name)
+                    // A media tool is on when its setting is, never by `disabledTools`.
+                    enabled: match MediaTool::of(&name) {
+                        Some(tool) => tool.enabled(&settings),
+                        None => !disabled.contains(&name),
                     },
                     tokens: tokens.get(name.as_str()).copied(),
                     name,
@@ -191,6 +273,7 @@ impl Mode {
                 plugin_install_scope: settings.plugin_install_scope(),
                 enable_plugin_tools: settings.enable_plugin_tools(),
                 image_model,
+                video_model,
                 project_pinned_settings: settings.project_settings().keys().cloned().collect(),
                 platform: get_workspace_platforms().unwrap_or_default(),
                 steering_mode: self.session.steering_mode(),
@@ -266,10 +349,13 @@ impl Mode {
             return;
         }
         for change in changes {
-            // The image picker answers after the pane gave way to it. Any other
+            // A media model picker answers after the pane gave way to it. Any other
             // change is applied only while the pane is still up (an image pick
             // may have closed it earlier in this batch).
-            let answer = matches!(change, SettingsChange::ImageModelPicked(_));
+            let answer = matches!(
+                change,
+                SettingsChange::ImageModelPicked(_) | SettingsChange::VideoModelPicked(_)
+            );
             let open = matches!(self.picker, Some(ActivePicker::Settings(_)));
             if open || answer {
                 self.apply_settings_change(change);
@@ -299,9 +385,11 @@ impl Mode {
             SettingsChange::AutoCompact(enabled) => {
                 self.session.set_auto_compaction_enabled(enabled);
             }
-            // The `Image` row is its own switch (`enableImage`), with its model picker.
-            SettingsChange::ToolEnabled { name, enabled } if name == IMAGE_TOOL => {
-                self.toggle_image_tool(enabled)
+            // The `Image` and `Video` rows are their own switches, with their model pickers.
+            SettingsChange::ToolEnabled { name, enabled } if MediaTool::of(&name).is_some() => {
+                if let Some(tool) = MediaTool::of(&name) {
+                    self.toggle_media_tool(tool, enabled);
+                }
             }
             SettingsChange::ToolEnabled { name, enabled } => {
                 // Persisted for future sessions (the startup denylist).
@@ -326,7 +414,12 @@ impl Mode {
                         .any(|t| t == "Agent"),
                 );
             }
-            SettingsChange::ImageModelPicked(choice) => self.finish_image_pick(choice),
+            SettingsChange::ImageModelPicked(choice) => {
+                self.finish_media_pick(MediaTool::Image, choice)
+            }
+            SettingsChange::VideoModelPicked(choice) => {
+                self.finish_media_pick(MediaTool::Video, choice)
+            }
             SettingsChange::ToolGroup { id, enabled } => {
                 // These gate tool creation: next session.
                 let mut settings = self.session.settings();
@@ -496,11 +589,11 @@ impl Mode {
         }
     }
 
-    /// The `Image` row turned on or off. Off: `enableImage` off. On: a saved image
-    /// model turns it on live; with none, a picker of the verified models asks for one.
-    fn toggle_image_tool(&mut self, enabled: bool) {
+    /// The `Image` or `Video` row turned on or off. Off: its setting off. On: a saved model
+    /// turns it on live; with none, a picker of the verified models asks for one.
+    fn toggle_media_tool(&mut self, tool: MediaTool, enabled: bool) {
         if !enabled {
-            self.set_image_tool(false);
+            self.set_media_tool(tool, false);
             return;
         }
         // The tag is read from the settings saved for this cwd, as the tool reads
@@ -509,67 +602,71 @@ impl Mode {
             .scoped_models()
             .unwrap_or_default();
         let available = self.session.get_available_models_with_media();
-        let picked = pick_image_model(&saved, &available);
+        let picked = tool.pick(&saved, &available);
         if picked.is_ok() {
-            self.set_image_tool(true);
+            self.set_media_tool(tool, true);
             return;
         }
-        // No tag can be saved this run: the image model stays off and the reason shows.
+        // No tag can be saved this run: the tool stays off and the reason shows.
         let scope_from_flag = hoocode_code_subagents::instance::scoped_models_override_active();
-        if image_needs_saved_tag(picked.is_err(), scope_from_flag) {
+        if needs_saved_tag(picked.is_err(), scope_from_flag) {
             self.show_settings_selector();
             self.show_error(MODELS_FLAG_NO_SAVE);
             return;
         }
-        // No usable image model: the pane gives way to a picker of the
+        // No usable model: the pane gives way to a picker of the
         // verified models the user can use. Esc leaves the tool off.
         self.close_settings_selector();
-        let rows = image_model_rows(&available);
+        let rows = tool.rows(&available);
         if rows.is_empty() {
             self.show_settings_selector();
             self.show_error(&format!(
-                "No login has a verified image model. Use /login for {}.",
-                provider_list()
+                "No login has a verified {} model. Use /login for {}.",
+                tool.word(),
+                tool.providers()
             ));
             return;
         }
         let sink = self.settings_changes.clone();
         let answer: Answer = Box::new(move |choice| {
-            sink.borrow_mut()
-                .push(SettingsChange::ImageModelPicked(choice))
+            sink.borrow_mut().push(match tool {
+                MediaTool::Image => SettingsChange::ImageModelPicked(choice),
+                MediaTool::Video => SettingsChange::VideoModelPicked(choice),
+            })
         });
-        self.show_selector("Image model · /settings", rows, answer);
+        let title = format!("{} model · /settings", tool.name());
+        self.show_selector(&title, rows, answer);
     }
 
-    /// Sets `enableImage` and the live tool (see `write_image_switch`). The
-    /// merged value applies, so a repo's `enableImage` wins over the user's: the
+    /// Sets the setting and the live tool (see `write_media_switch`). The
+    /// merged value applies, so a repo's value wins over the user's: the
     /// live tool and the status follow it. When it differs from `enabled`, an
     /// open pane is rebuilt to show the value that applies.
-    fn set_image_tool(&mut self, enabled: bool) {
-        write_image_switch(&mut self.session.settings(), enabled);
-        let effective = self.session.settings().enable_image();
-        let registered = self.session.get_tool_definition(IMAGE_TOOL).is_some();
+    fn set_media_tool(&mut self, tool: MediaTool, enabled: bool) {
+        write_media_switch(&mut self.session.settings(), tool, enabled);
+        let effective = tool.enabled(&self.session.settings());
+        let registered = self.session.get_tool_definition(tool.name()).is_some();
         let mut active = self.session.get_active_tool_names();
-        active.retain(|n| n != IMAGE_TOOL);
+        active.retain(|n| n != tool.name());
         if effective && registered {
-            active.push(IMAGE_TOOL.to_string());
+            active.push(tool.name().to_string());
         }
         // No settings lock is held here: `set_active_tools_by_name` takes it.
         self.session.set_active_tools_by_name(&active);
-        if let Some(note) = repo_keeps_image(enabled, effective) {
-            self.show_status(note);
+        if let Some(note) = repo_keeps(tool, enabled, effective) {
+            self.show_status(&note);
             if matches!(self.picker, Some(ActivePicker::Settings(_))) {
                 self.show_settings_selector();
             }
         } else if effective && !registered {
-            self.show_status("Image is on from the next session");
+            self.show_status(&format!("{} is on from the next session", tool.name()));
         }
     }
 
-    /// The image picker's answer: tag the chosen model, then turn the tool on.
+    /// A media model picker's answer: tag the chosen model, then turn the tool on.
     /// Esc (`None`) saves nothing. The pane reopens at the top either way, so
     /// a pick says what is on in the status line.
-    fn finish_image_pick(&mut self, choice: Option<String>) {
+    fn finish_media_pick(&mut self, tool: MediaTool, choice: Option<String>) {
         let mut error = None;
         if let Some(choice) = choice {
             let reference = choice
@@ -581,21 +678,23 @@ impl Mode {
                 .iter()
                 .find(|m| format!("{}/{}", m.provider, m.id) == reference)
                 .cloned();
-            match model.map(|m| self.tag_image_model(&m)) {
+            match model.map(|m| self.tag_media_model(&m)) {
                 Some(Ok(())) => {
-                    self.set_image_tool(true);
-                    // Said only when it is on now: `set_image_tool` names a repo's pin
+                    self.set_media_tool(tool, true);
+                    // Said only when it is on now: `set_media_tool` names a repo's pin
                     // and a tool that is on from the next session.
                     if self
                         .session
                         .get_active_tool_names()
                         .iter()
-                        .any(|t| t == IMAGE_TOOL)
+                        .any(|t| t == tool.name())
                     {
-                        self.show_status(&format!("Image is on, with {reference}"));
+                        self.show_status(&format!("{} is on, with {reference}", tool.name()));
                     }
                 }
-                Some(Err(message)) => error = Some(format!("Image model not saved: {message}")),
+                Some(Err(message)) => {
+                    error = Some(format!("{} model not saved: {message}", tool.name()))
+                }
                 None => error = Some(format!("{reference} is not available now.")),
             }
         }
@@ -646,7 +745,7 @@ mod tests {
     #[test]
     fn provider_list_names_the_verified_providers_in_catalog_order() {
         assert_eq!(
-            provider_list(),
+            MediaTool::Image.providers(),
             "openai-codex, opencode-go, cloudflare-workers-ai or agnes"
         );
     }
@@ -697,13 +796,16 @@ mod tests {
                 None => json!({}),
             };
             let (_agent, _cwd, mut settings) = scoped_settings(json!({}), repo);
-            write_image_switch(&mut settings, asked);
+            write_media_switch(&mut settings, MediaTool::Image, asked);
             assert_eq!(
                 settings.enable_image(),
                 effective,
                 "pin {pin:?}, asked {asked}"
             );
-            assert_eq!(repo_keeps_image(asked, settings.enable_image()), note);
+            assert_eq!(
+                repo_keeps(MediaTool::Image, asked, settings.enable_image()).as_deref(),
+                note
+            );
         }
     }
 
@@ -711,7 +813,7 @@ mod tests {
     fn the_image_switch_does_not_copy_a_repo_list_into_the_user_file() {
         let (agent, _cwd, mut settings) =
             scoped_settings(json!({}), json!({"disabledTools": ["Read"]}));
-        write_image_switch(&mut settings, true);
+        write_media_switch(&mut settings, MediaTool::Image, true);
         let user = user_file(&agent);
         assert_eq!(user["enableImage"], json!(true));
         assert!(user.get("disabledTools").is_none(), "{user}");
@@ -723,7 +825,7 @@ mod tests {
             json!({"disabledTools": ["Image", "Shell"]}),
             json!({"disabledTools": ["Read"]}),
         );
-        write_image_switch(&mut settings, true);
+        write_media_switch(&mut settings, MediaTool::Image, true);
         assert_eq!(user_file(&agent)["disabledTools"], json!(["Shell"]));
     }
 
@@ -731,7 +833,7 @@ mod tests {
     fn the_image_switch_removes_a_user_list_that_only_held_image() {
         let (agent, _cwd, mut settings) =
             scoped_settings(json!({"disabledTools": ["Image"]}), json!({}));
-        write_image_switch(&mut settings, true);
+        write_media_switch(&mut settings, MediaTool::Image, true);
         let user = user_file(&agent);
         assert!(user.get("disabledTools").is_none(), "{user}");
     }
@@ -742,7 +844,7 @@ mod tests {
             json!({"enableImage": true}),
             json!({"disabledTools": ["Read"]}),
         );
-        write_image_switch(&mut settings, false);
+        write_media_switch(&mut settings, MediaTool::Image, false);
         let user = user_file(&agent);
         assert_eq!(user["enableImage"], json!(false));
         assert!(user.get("disabledTools").is_none(), "{user}");
@@ -752,11 +854,11 @@ mod tests {
     fn image_on_stops_at_once_when_the_flag_scope_is_set_and_the_pick_fails() {
         // `--models` and no image model that picks: the tag cannot be saved, so it stops at once,
         // with or without a tag on disk. A picker would only be refused.
-        assert!(image_needs_saved_tag(true, true));
+        assert!(needs_saved_tag(true, true));
         // A pick that works is read by the tool, so the flag does not stop it.
-        assert!(!image_needs_saved_tag(false, true));
+        assert!(!needs_saved_tag(false, true));
         // Without `--models` the picker can save the tag, so it is not stopped here.
-        assert!(!image_needs_saved_tag(true, false));
-        assert!(!image_needs_saved_tag(false, false));
+        assert!(!needs_saved_tag(true, false));
+        assert!(!needs_saved_tag(false, false));
     }
 }

@@ -141,6 +141,8 @@ pub struct SettingsConfig {
     /// The `Image` tool's model: the `provider/id` tagged `image` in
     /// `scopedModels`, or `None` when no model is tagged yet.
     pub image_model: Option<String>,
+    /// The `Video` tool's model: the `provider/id` tagged `video` in `scopedModels`.
+    pub video_model: Option<String>,
 }
 
 impl Default for SettingsConfig {
@@ -196,6 +198,7 @@ impl Default for SettingsConfig {
             supports_images: false,
             scoped_models_summary: "all models".into(),
             image_model: None,
+            video_model: None,
         }
     }
 }
@@ -215,6 +218,8 @@ pub enum SettingsChange {
     /// The answer of that picker: the chosen `provider/id` (with ` (create only)`
     /// for a model that cannot edit), or `None` for Esc.
     ImageModelPicked(Option<String>),
+    /// The answer of the video model picker (`None`: closed).
+    VideoModelPicked(Option<String>),
     ToolOutputMaxBytes(u64),
     ToolOutputMaxLines(u64),
     ContextGc(bool),
@@ -691,6 +696,23 @@ fn image_row_detail(image_model: Option<&str>, pinned: &str) -> String {
     format!("Let the model create and edit images. Each image asks first.\n{model}{pinned}")
 }
 
+/// The built-in `Video` tool. Its row is `enableVideo`.
+const VIDEO_TOOL: &str = "Video";
+
+/// The `Video` row's detail, as [`image_row_detail`].
+fn video_row_detail(video_model: Option<&str>, pinned: &str) -> String {
+    let model = match video_model {
+        Some(model) => format!(
+            "Model: {model}. Change it in /scoped-models: select a model and press {}.",
+            key_text("app.models.video")
+        ),
+        None => "No video model yet: turning this on asks for one.".to_string(),
+    };
+    format!(
+        "Let the model create short videos. Each one costs money and asks first.\n{model}{pinned}"
+    )
+}
+
 /// The name hoocode-ts gives a tool, the key its Tools pane sorts by
 /// (`[...].sort()` over the TS names). hoocode renamed the tools, so the rows
 /// are ordered by these keys to keep the same order (Shell, Edit, Read, Write
@@ -722,11 +744,13 @@ fn tools_summary(tools: &[ToolToggleInfo]) -> String {
 }
 
 /// `ToolsSubmenu`: group switches first, then one on/off row per tool. The
-/// last core tool cannot be turned off. `image_detail` is the `Image` row's text.
+/// last core tool cannot be turned off. `image_detail` and `video_detail` are the `Image` and
+/// `Video` rows' texts.
 fn tools_submenu(
     tools: &[ToolToggleInfo],
     groups: &[ToolGroupInfo],
     image_detail: &str,
+    video_detail: &str,
     on_change: impl Fn(&str, bool) + 'static,
     on_group_change: impl Fn(&str, bool) + 'static,
     slot: DoneSlot,
@@ -758,6 +782,8 @@ fn tools_submenu(
     let tool_items = tools.into_iter().map(|tool| {
         let description = if tool.name == IMAGE_TOOL {
             image_detail.to_string()
+        } else if tool.name == VIDEO_TOOL {
+            video_detail.to_string()
         } else if CORE_TOOLS.contains(&tool.name.as_str()) {
             "Core tool. Disabling leaves the agent unable to perform this action in every session."
                 .to_string()
@@ -1470,7 +1496,7 @@ impl SettingsSelectorComponent {
         let pinned_note = |key: &str| -> String {
             if project_pinned.contains(key) {
                 // `enableImage` is read live, so the repo value already overrides the row.
-                let when = if key == "enableImage" {
+                let when = if key == "enableImage" || key == "enableVideo" {
                     "at once"
                 } else {
                     "from the next session on"
@@ -1491,6 +1517,8 @@ impl SettingsSelectorComponent {
         };
         let image_detail =
             image_row_detail(config.image_model.as_deref(), &pinned_note("enableImage"));
+        let video_detail =
+            video_row_detail(config.video_model.as_deref(), &pinned_note("enableVideo"));
         // The tools and groups as the pane changes them (see `tools` on the pane).
         let tools_state = Rc::new(RefCell::new(config.tools.clone()));
         let groups_state = Rc::new(RefCell::new(config.tool_groups.clone()));
@@ -1878,6 +1906,7 @@ impl SettingsSelectorComponent {
             let callback = callback.clone();
             let surface = surface.clone();
             let image_detail = image_detail.clone();
+            let video_detail = video_detail.clone();
             let tools_state = tools_state.clone();
             let groups_state = groups_state.clone();
             top.push(
@@ -1896,6 +1925,7 @@ impl SettingsSelectorComponent {
                             &tools_state.borrow(),
                             &groups_state.borrow(),
                             &image_detail,
+                            &video_detail,
                             move |name, enabled| {
                                 if let Some(tool) =
                                     tools_now.borrow_mut().iter_mut().find(|t| t.name == name)

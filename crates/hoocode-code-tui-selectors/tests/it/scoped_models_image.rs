@@ -3,7 +3,7 @@
 //! what a save writes. The key is `app.models.image` (`i` by default).
 
 use hoocode_ai_types::Model;
-use hoocode_code_settings::{ImageUse, ModelCategoryName, ScopedModel, SettingsManager};
+use hoocode_code_settings::{ImageUse, ModelCategoryName, ScopedModel, SettingsManager, VideoUse};
 use hoocode_code_tui_keybindings::AppKeybindingsManager;
 use hoocode_code_tui_selectors::scoped_models_selector::{
     ScopedModelsEvent, ScopedModelsSelectorComponent,
@@ -518,4 +518,42 @@ fn an_image_only_model_is_never_a_chat_model() {
         save(&mut selector),
         vec![saved(AGNES, Some(ImageUse::Only))]
     );
+}
+
+/// The video key (`v`): only a verified video model takes the tag, it is never on for chat,
+/// and the save writes `video: only` beside the image tag.
+#[test]
+fn a_video_model_is_tagged_with_v_and_is_never_a_chat_model() {
+    let _g = lock();
+    let mut video = model("magic-hour", "ltx-2.5");
+    video.api = "magic-hour-videos".into();
+    let all = vec![video, model("openai-codex", "gpt-6-luna")];
+    let mut selector = ScopedModelsSelectorComponent::new(all.clone(), None);
+    let shown = text(&mut selector);
+    assert!(shown.contains("all 1 on"), "{shown}");
+    assert!(shown.contains("video only"), "{shown}");
+    assert!(shown.contains("v video model"), "{shown}");
+    press(&mut selector, &["\r"]);
+    assert!(text(&mut selector).contains("Video only, not a chat model. Press v"));
+    press(&mut selector, &["i"]);
+    assert!(text(&mut selector).contains("Not verified for images"));
+
+    press(&mut selector, &["v"]);
+    assert!(text(&mut selector).contains("video model"));
+    let tagged = ScopedModel {
+        video: Some(VideoUse::Only),
+        ..saved("magic-hour/ltx-2.5", None)
+    };
+    assert_eq!(save(&mut selector), vec![tagged.clone()]);
+    // The image tag on another row lives beside it, and a reload shows both.
+    press(&mut selector, &["j", "i"]);
+    let both = vec![saved(LUNA, Some(ImageUse::Only)), tagged.clone()];
+    assert_eq!(save(&mut selector), both);
+    let mut again = ScopedModelsSelectorComponent::new(all, Some(both.clone()));
+    assert_eq!(save(&mut again), both);
+
+    // An unverified row does not take it.
+    press(&mut again, &["v"]);
+    let shown = text(&mut again);
+    assert!(shown.contains("video"), "{shown}");
 }

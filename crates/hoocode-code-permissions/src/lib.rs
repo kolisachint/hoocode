@@ -20,7 +20,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// has that name, and a plugin tool named `WebFetch` is not gated by name. `SessionSpawn` starts
 /// a detached session that runs unattended, so it always asks unless `auto_allow` names it.
 /// `Image` makes a file and costs quota: it asks like a `dangerous` tool (see [`evaluate`]).
-pub const GATED_TOOLS: [&str; 7] = [
+/// `Video` creates cost money: each one asks, and no "Always" is kept for it.
+pub const GATED_TOOLS: [&str; 8] = [
     "Shell",
     "Write",
     "Edit",
@@ -28,6 +29,7 @@ pub const GATED_TOOLS: [&str; 7] = [
     "ShellKill",
     "SessionSpawn",
     "Image",
+    "Video",
 ];
 
 /// The plugin lifecycle tools. They are not in [`GATED_TOOLS`]; in fail-closed
@@ -263,6 +265,17 @@ pub fn reach_for(tool_name: &str, input: &Value) -> Reach {
         // Image sends the prompt (and the source image, when edit names one) to the provider
         // and saves a new file in the session's images folder.
         "Image" => Reach {
+            read: match input.get("source_image").and_then(Value::as_str) {
+                Some(path) if !path.is_empty() => ReachCell::on(Some(path.to_string())),
+                _ => ReachCell::off(),
+            },
+            write: ReachCell::on(None),
+            network: ReachCell::on(None),
+            pipe: ReachCell::off(),
+        },
+        // Video sends the prompt (and the source picture, when there is one) to the provider
+        // and saves a new file in the session's videos folder.
+        "Video" => Reach {
             read: match input.get("source_image").and_then(Value::as_str) {
                 Some(path) if !path.is_empty() => ReachCell::on(Some(path.to_string())),
                 _ => ReachCell::off(),
@@ -951,9 +964,9 @@ fn describe_tool_with_origin(tool_name: &str, origin: &ToolOrigin, input: &Value
             return format!("plugin {plugin} tool {own}");
         }
     }
-    // The built-in Image detail is for the built-in tool only; an MCP or plugin tool named
-    // Image keeps its bare name.
-    if tool_name == "Image" && *origin != ToolOrigin::BuiltIn {
+    // The built-in Image and Video details are for the built-in tools only; an MCP or plugin
+    // tool of that name keeps its bare name.
+    if matches!(tool_name, "Image" | "Video") && *origin != ToolOrigin::BuiltIn {
         return tool_name.to_string();
     }
     describe_tool_inner(tool_name, input)
@@ -1047,6 +1060,7 @@ fn describe_tool_inner(tool_name: &str, input: &Value) -> String {
         "WebFetch" => format!("WebFetch {}", field("url")),
         "WebSearch" => format!("WebSearch \"{}\"", field("query")),
         "Image" => describe_image(input),
+        "Video" => describe_video(input),
         _ => tool_name.to_string(),
     }
 }
@@ -1117,6 +1131,67 @@ fn describe_image(input: &Value) -> String {
     lines.join("\n")
 }
 
+/// The Video call's approval detail, one line per field, as [`describe_image`]: the source
+/// picture and the provider it is uploaded to, the model, the length, the shape and what the
+/// provider estimates it costs. `input` is the preflighted call.
+fn describe_video(input: &Value) -> String {
+    const PROMPT_CHARS: usize = 600;
+    let field = |k: &str| {
+        input
+            .get(k)
+            .and_then(Value::as_str)
+            .map(plain_text)
+            .filter(|s| !s.is_empty())
+    };
+    let action = field("action");
+    let mut lines = vec![match &action {
+        Some(action) => format!("Video {action}"),
+        None => "Video".to_string(),
+    }];
+    if action.as_deref() == Some("resume") {
+        if let Some(id) = field("video") {
+            lines.push(format!("Video   {id}"));
+        }
+        return lines.join("\n");
+    }
+    if let Some(prompt) = field("prompt") {
+        let total = prompt.chars().count();
+        let mut cut: String = prompt.chars().take(PROMPT_CHARS).collect();
+        if total > PROMPT_CHARS {
+            cut = format!("{cut}… (+{} more characters)", total - PROMPT_CHARS);
+        }
+        lines.push(format!("{IMAGE_PROMPT_LABEL}{cut}"));
+    }
+    let model = field("model");
+    let source = field("source_image");
+    if let Some(source) = &source {
+        let provider = model
+            .as_deref()
+            .and_then(|m| m.split_once('/'))
+            .map(|(provider, _)| provider)
+            .filter(|provider| !provider.is_empty())
+            .unwrap_or("the provider");
+        lines.push(format!("Source  {source}  (uploaded to {provider})"));
+    }
+    if let Some(model) = &model {
+        lines.push(format!("Model   {model}"));
+    }
+    if let Some(seconds) = input.get("seconds").and_then(Value::as_u64) {
+        let resolution = field("resolution").unwrap_or_default();
+        lines.push(format!("Length  {seconds} s, {resolution}, no sound"));
+    }
+    match field("aspect_ratio") {
+        Some(shape) => lines.push(format!("Shape   {shape}")),
+        None if source.is_some() => lines.push("Shape   follows the source".to_string()),
+        None => {}
+    }
+    lines.push(match field("estimate") {
+        Some(cost) => format!("Cost    about {cost} (the provider's estimate)"),
+        None => "Cost    unknown (the provider gave no estimate)".to_string(),
+    });
+    lines.join("\n")
+}
+
 /// The gate's verdict before any prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
@@ -1173,6 +1248,8 @@ pub fn evaluate(
     let shell = builtin && tool_name == "Shell";
     let writes = builtin && (tool_name == "Write" || tool_name == "Edit");
     let image = builtin && tool_name == "Image";
+    let video = builtin && tool_name == "Video";
+    let media = image || video;
     let list = |key: &str| config::mode_list(config, &mode, key);
 
     // An unreadable deny or allow-list blocks: a malformed deny would otherwise deny nothing.
@@ -1205,15 +1282,15 @@ pub fn evaluate(
         }
         Ok(_) => {}
     }
-    // Image makes a file and costs quota, so plan mode and any mode that denies Write or Edit
-    // block it. This comes before every allow below (auto_allow, skip_permissions).
-    if image
+    // Image and Video make a file and cost quota or money, so plan mode and any mode that denies
+    // Write or Edit block them. This comes before every allow below (auto_allow, skip_permissions).
+    if media
         && (mode.trim().eq_ignore_ascii_case("plan")
             || takes(&denied, "Write", &ToolOrigin::BuiltIn)
             || takes(&denied, "Edit", &ToolOrigin::BuiltIn))
     {
         return Verdict::Block(format!(
-            "Tool \"Image\" is denied in mode \"{mode}\" (it makes files and costs quota). Switch to \"/mode build\" to use it."
+            "Tool \"{tool_name}\" is denied in mode \"{mode}\" (it makes files and costs quota). Switch to \"/mode build\" to use it."
         ));
     }
     if shell {
@@ -1253,7 +1330,7 @@ pub fn evaluate(
     }
     // Image asks like a `dangerous` native tool: skip_permissions does not let it through, and a
     // channel that cannot ask blocks it unless `auto_allow` names it.
-    let dangerous = image || native_hint == Some(NativeToolHint::Dangerous);
+    let dangerous = media || native_hint == Some(NativeToolHint::Dangerous);
     let fail_closed = match channel {
         ApprovalChannel::Ui => false,
         // print/json: nobody is asked, and the CLI prints one notice per run. A `dangerous`
@@ -1274,6 +1351,10 @@ pub fn evaluate(
             Some(NativeToolHint::Act | NativeToolHint::Dangerous)
         );
     if !gated {
+        return Verdict::Allow;
+    }
+    // Resuming a video fetches what was already paid for: it never creates, so it does not ask.
+    if video && input.get("action").and_then(Value::as_str) == Some("resume") {
         return Verdict::Allow;
     }
     if writes {
@@ -1563,7 +1644,11 @@ impl HooPermissionGate {
                         let mode = config::active_mode(&merged).unwrap_or_else(|| "build".into());
                         let shell = *origin == ToolOrigin::BuiltIn && tool_name == "Shell";
                         let image = *origin == ToolOrigin::BuiltIn && tool_name == "Image";
-                        if image {
+                        if *origin == ToolOrigin::BuiltIn && tool_name == "Video" {
+                            // Never remembered: every create asks.
+                            ui.notify("\"always\" isn't offered for Video; ran once");
+                            None
+                        } else if image {
                             // Session-only: remembered in this gate, never in config.
                             self.image_always
                                 .lock()

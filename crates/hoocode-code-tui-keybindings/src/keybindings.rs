@@ -359,6 +359,7 @@ pub fn app_keybindings() -> Vec<KeybindingEntry> {
         ),
         entry("app.models.category", &["c"], "Model: category"),
         entry("app.models.image", &["i"], "Model: image model"),
+        entry("app.models.video", &["v"], "Model: video model"),
         entry(
             "app.tree.foldOrUp",
             &["h", "left"],

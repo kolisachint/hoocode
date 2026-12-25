@@ -28,7 +28,7 @@ use hoocode_tui_util::visible_width;
 /// What the card answers with (the gate's [`ClearanceChoice`], sent on).
 pub type ClearanceAnswer = Box<dyn FnOnce(ClearanceChoice)>;
 
-/// The most rows an Image card takes. Past it the prompt gives up rows, so a 20-row terminal
+/// The most rows an Image or Video card takes. Past it the prompt gives up rows, so a 20-row terminal
 /// keeps the action, the fields and the choices, with three rows of transcript and the status line.
 const IMAGE_CARD_ROWS: usize = 16;
 
@@ -115,6 +115,10 @@ impl ClearanceCard {
         if self.info.mode.trim().eq_ignore_ascii_case("plan") {
             return None;
         }
+        // Every Video create asks: there is no "always" for it.
+        if self.info.tool == "Video" {
+            return None;
+        }
         // A SessionSpawn brief is never saved to auto_allow: later briefs would spawn unshown.
         // `auto_allow` in config still works. (The name is `SESSION_SPAWN_TOOL` in the CLI.)
         if self.info.tool == "SessionSpawn" {
@@ -142,10 +146,15 @@ impl ClearanceCard {
         }
     }
 
-    /// Whether `e` offers to edit the detail as a command. An Image call's detail is its fields,
+    /// Whether the card is of a media tool, whose detail is one field per line.
+    fn is_media(&self) -> bool {
+        matches!(self.info.tool.as_str(), "Image" | "Video")
+    }
+
+    /// Whether `e` offers to edit the detail as a command. An Image or Video call's detail is its fields,
     /// not a command: editing it would only send a revised call back as a message, so no edit.
     fn can_edit(&self) -> bool {
-        !self.parked && self.info.tool != "Image"
+        !self.parked && !self.is_media()
     }
 
     /// What the call reaches: `writes notes.txt, network, pipes 2
@@ -201,7 +210,7 @@ impl ClearanceCard {
     /// [`IMAGE_CARD_ROWS`]: its prompt gives up rows past that, and a row says how many it hides.
     fn pane(&self, width: usize) -> Pane {
         let mut pane = self.build_pane(width, None);
-        if self.info.tool == "Image" {
+        if self.is_media() {
             let height = pane.render(width).len();
             if height > IMAGE_CARD_ROWS {
                 let excess = height - IMAGE_CARD_ROWS;
@@ -221,7 +230,7 @@ impl ClearanceCard {
         if let Some(facts) = self.facts() {
             pane.facts = Line::from(vec![Span::styled(facts, st.dim_style())]);
         }
-        if self.info.tool == "Image" {
+        if self.is_media() {
             pane.top = self.image_rows(width, keep).0;
         } else {
             // The subject: `$ command` for Shell, the detail otherwise. A narrow pane wraps

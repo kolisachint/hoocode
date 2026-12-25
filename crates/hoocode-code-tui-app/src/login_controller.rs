@@ -18,6 +18,7 @@ use hoocode_ai_types::{AbortSignal, Model};
 use hoocode_code_auth::provider_display_names::provider_display_name;
 use hoocode_code_auth::{AuthCredential, AuthStorage};
 use hoocode_code_models::{ModelRegistry, DEFAULT_MODEL_PER_PROVIDER};
+use hoocode_code_tui_keybindings::key_text;
 use hoocode_code_tui_selectors::config_selector::locale_compare;
 use hoocode_code_tui_selectors::oauth_selector::{
     is_api_key_login_provider, AuthSelectorProvider, AuthType,
