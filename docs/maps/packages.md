@@ -117,7 +117,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `ai-provider-openai` | OpenAI-compatible and REST image providers for hoocode AI | 1 | 5282 / 808 | keep |
 | `ai-provider-openai-codex` | OpenAI Codex (ChatGPT subscription) Responses provider for hoocode AI: SSE and WebSocket transports | 1 | 2770 / 0 | keep |
 | `ai-provider-openai-responses` | OpenAI Responses API provider for hoocode AI | 2 | 2799 / 0 | keep |
-| `ai-registry` | API provider registry for hoocode AI: dispatches streams on model.api | 3 | 320 / 3070 | keep |
+| `ai-registry` | API provider registry for hoocode AI: dispatches streams on model.api | 3 | 320 / 3075 | keep |
 | `ai-sse` | Server-Sent Events decoder shared by the hoocode AI providers | 2 | 216 / 12 | keep |
 | `ai-stream` | Streaming response utilities for hoocode AI | 14 | 600 / 0 | keep |
 | `ai-types` | Shared types for hoocode AI | 41 | 1422 / 0 | keep |
