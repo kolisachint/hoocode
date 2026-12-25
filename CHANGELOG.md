@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.28] - 2026-12-25
+
 ### Added: the `Video` tool
 - **Short videos from text, or from a picture,** with Magic Hour (`ltx-2.5`, `MAGIC_HOUR_API_KEY`).
   Off by default. Every video asks first and shows the estimated credits; there is no "always".
