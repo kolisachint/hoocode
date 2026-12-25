@@ -245,7 +245,7 @@ webpki-roots = "1"
 windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
 
 # WASM extension host (the only crate that links wasmtime; see docs/design/plugins.md).
-wasmtime = { version = "=48.0.9", default-features = false, features = ["std", "runtime", "cranelift", "component-model", "async", "parallel-compilation"] }
+wasmtime = { version = "=51.0.2", default-features = false, features = ["std", "runtime", "cranelift", "component-model", "async", "parallel-compilation"] }
 wasmtime-wasi = { version = "=48.0.9", default-features = false, features = ["p2"] }
 wasmtime-wasi-http = { version = "=48.0.9", default-features = false, features = ["p2"] }
 
