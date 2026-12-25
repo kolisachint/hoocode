@@ -116,16 +116,17 @@ impl Mode {
     /// built from the live session.
     pub(super) fn show_settings_selector(&mut self) {
         let session = self.session.clone();
-        // The `Image` row names its model: the tag is read as the tool reads it (see
-        // `toggle_image_tool`), not from the scope in memory.
-        let image_model = SettingsManager::create_default(self.session.cwd())
-            .scoped_models()
-            .unwrap_or_default()
-            .into_iter()
-            .find(|e| e.image.is_some())
-            .map(|e| e.model);
+        // Read what is on disk now, so the pane, `/scoped-models` and the Image tool agree.
+        self.session.settings().reload();
         let config = {
             let settings = self.session.settings();
+            // The `Image` row names its model from the reloaded settings.
+            let image_model = settings
+                .scoped_models()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|e| e.image.is_some())
+                .map(|e| e.model);
             let disabled: HashSet<String> = settings.disabled_tools().into_iter().collect();
             let all_tools = self.session.get_all_tools();
             // Union so tools disabled at startup (absent from the live

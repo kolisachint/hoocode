@@ -29,7 +29,8 @@ use crate::letter_gate::{is_printable, EscapeAction, LetterGate};
 
 const MAX_VISIBLE: usize = 8;
 
-/// The hint row's keys before `f1 more`: enter, the category key, save, esc.
+/// The hint row's keys before `f1 more`: enter, the category key (or the image
+/// key on an image row, see [`State::row_hints`]), save, esc.
 const ROW_HINTS: usize = 4;
 
 /// `None` = all enabled (no filter); `Some` = an explicit ordered list of
@@ -279,6 +280,11 @@ impl State {
         }
     }
 
+    /// The image key's hint: tag the selected row, or untag it.
+    fn image_hint() -> (String, String) {
+        (key_text("app.models.image"), "image model".to_string())
+    }
+
     /// Every key the picker answers to, in hint order. The hint row shows the
     /// first [`ROW_HINTS`] and `f1 more`; `f1` lists them all.
     fn all_hints() -> Vec<(String, String)> {
@@ -301,8 +307,30 @@ impl State {
                 ),
                 "reorder",
             ),
-            pair(key_text("app.models.image"), "image model"),
+            Self::image_hint(),
         ]
+    }
+
+    /// The hint row: the first [`ROW_HINTS`] of [`State::all_hints`]. On a row
+    /// that is a verified image model or already tagged, the image key takes
+    /// the category's place, so a user sees it without `f1`.
+    fn row_hints(&self) -> Vec<(String, String)> {
+        let mut row: Vec<(String, String)> =
+            Self::all_hints().into_iter().take(ROW_HINTS).collect();
+        if self.selected_image_row() {
+            row[1] = Self::image_hint();
+        }
+        row
+    }
+
+    /// Whether the selected row is a verified image model or carries the tag.
+    fn selected_image_row(&self) -> bool {
+        self.filtered
+            .get(self.cursor.selected())
+            .is_some_and(|item| {
+                item.extras.image.is_some()
+                    || image_model(&item.model.provider, &item.model.id).is_some()
+            })
     }
 
     /// The selected row's facts after the `on`: the set alias, effort
@@ -679,7 +707,10 @@ impl Component for ScopedModelsSelectorComponent {
         if self.help {
             console.bottom.extend(help_rows(&pairs));
         }
-        console.set_hints(pairs.get(..ROW_HINTS).unwrap_or(&pairs), true);
+        let row = state.row_hints();
+        let row_pairs: Vec<(&str, &str)> =
+            row.iter().map(|(k, a)| (k.as_str(), a.as_str())).collect();
+        console.set_hints(&row_pairs, true);
         console.render(width as usize)
     }
 

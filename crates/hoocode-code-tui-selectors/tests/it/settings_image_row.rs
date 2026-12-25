@@ -155,7 +155,7 @@ fn the_image_detail_names_the_tagged_model() {
     assert_eq!(
         description,
         "Let the model create and edit images. Each image asks first.\n\
-         Model: openai-codex/gpt-6-luna. Change it in /scoped-models."
+         Model: openai-codex/gpt-6-luna. Change it in /scoped-models: select a model and press i."
     );
 }
 

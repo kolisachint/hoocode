@@ -441,3 +441,42 @@ fn scoped_models_search_image_100() {
     let rendered = render_golden(&mut selector, 100);
     assert_golden!("scoped_models_search_image_100", rendered);
 }
+
+/// The hint row: the line with the save key's hint.
+fn hint_row(shown: &str) -> &str {
+    shown
+        .lines()
+        .find(|l| l.contains("save to settings"))
+        .expect("the hint row")
+}
+
+/// On a verified row the image key shows in the hint row at 80 columns, without `f1`,
+/// in the category's place. On an unverified row it does not.
+#[test]
+fn the_image_hint_shows_without_f1_on_a_verified_row() {
+    let _g = lock();
+    let mut selector = ScopedModelsSelectorComponent::new(models(), None);
+    // Row 0 is luna, verified.
+    let shown = strip(&selector.render(80));
+    let row = hint_row(&shown);
+    assert!(row.contains("i image model"), "{row}");
+    assert!(!row.contains("category"), "{row}");
+    // Row 1 is gpt-5, not verified.
+    press(&mut selector, &["j"]);
+    let shown = strip(&selector.render(80));
+    let row = hint_row(&shown);
+    assert!(row.contains("c category"), "{row}");
+    assert!(!row.contains("image model"), "{shown}");
+}
+
+/// A tagged row keeps the image hint even when its model is not verified.
+#[test]
+fn the_image_hint_shows_on_a_tagged_row() {
+    let _g = lock();
+    let mut selector = ScopedModelsSelectorComponent::new(
+        models(),
+        Some(vec![saved("openai/gpt-5", Some(ImageUse::Also))]),
+    );
+    let shown = strip(&selector.render(80));
+    assert!(hint_row(&shown).contains("i image model"), "{shown}");
+}

@@ -325,6 +325,8 @@ impl Mode {
     /// `showModelsSelector`: the scoped models model cycling steps through,
     /// with their effort and category, loaded from `scopedModels`.
     pub(super) fn show_models_selector(&mut self) {
+        // The picker reads what is on disk now, as the Image tool does.
+        self.session.settings().reload();
         let all = self.session.get_available_models();
         if all.is_empty() {
             self.show_status("No models available");
@@ -344,6 +346,7 @@ impl Mode {
     /// to the session. Refused while `--models` is set: that run's scope is the
     /// flag, and writing it would put the flag list on disk.
     fn persist_scoped_models(&mut self, picked: Vec<ScopedModel>) {
+        self.session.settings().reload();
         if hoocode_code_subagents::instance::scoped_models_override_active() {
             self.show_error(MODELS_FLAG_NO_SAVE);
             return;
@@ -367,6 +370,7 @@ impl Mode {
     /// Makes `model` the image model (`scopedModels`, project or global as the
     /// chat scope is saved) and applies the saved scope to the session.
     pub(super) fn tag_image_model(&mut self, model: &Model) -> Result<(), String> {
+        self.session.settings().reload();
         if hoocode_code_subagents::instance::scoped_models_override_active() {
             return Err(MODELS_FLAG_NO_SAVE.into());
         }

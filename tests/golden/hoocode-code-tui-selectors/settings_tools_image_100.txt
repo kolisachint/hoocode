@@ -6,7 +6,7 @@
                                       Let the model create and edit images. Each image asks
                                       first.
                                       Model: openai-codex/gpt-6-luna. Change it in
-                                      /scoped-models.
+                                      /scoped-models: select a model and press i.
  ▏ filter
  ↑↓ move · space toggle · enter change · esc back
 --- styles ---
@@ -52,8 +52,8 @@ r7 c38-81 fg=#a7a7a7 bg=#363854
 r7 c82-99 fg=#e5e5e7 bg=#363854
 r8 c0-36 fg=#e5e5e7 bg=#303043
 r8 c37 fg=#e5e5e7 bg=#363854
-r8 c38-52 fg=#a7a7a7 bg=#363854
-r8 c53-99 fg=#e5e5e7 bg=#363854
+r8 c38-80 fg=#a7a7a7 bg=#363854
+r8 c81-99 fg=#e5e5e7 bg=#363854
 r9 c0-1 fg=#e5e5e7 bg=#393949
 r9 c2-8 fg=#a7a7a7 bg=#393949
 r9 c9-99 fg=#e5e5e7 bg=#393949

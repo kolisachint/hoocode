@@ -238,12 +238,34 @@ fn cli_scope_entry(pattern: &str) -> ScopedEntry {
     }
 }
 
+/// The `--models` entries of this run, with the saved image tag carried over: the
+/// image model stays the image model. A flag entry that names it becomes `also`
+/// (it is in the chat scope too); otherwise the saved entry is kept as an `only`
+/// tag, which is not chat scope. Without a saved tag the entries are the flag's.
+fn models_flag_entries(saved: &[ScopedEntry], patterns: &[String]) -> Vec<ScopedEntry> {
+    let mut entries = cli_scope_entries(patterns);
+    let Some(image) = saved.iter().find(|e| e.image.is_some()) else {
+        return entries;
+    };
+    match entries.iter_mut().find(|e| e.model == image.model) {
+        Some(entry) => entry.image = Some(ImageUse::Also),
+        None => entries.push(ScopedEntry {
+            category: None,
+            image: Some(ImageUse::Only),
+            ..image.clone()
+        }),
+    }
+    entries
+}
+
 /// `--models` replaces `scopedModels` for this run only (decision 13). It is
 /// layered in memory with `apply_overrides`, so `global_settings()` and the
-/// settings file are unchanged. The subagents read their settings from disk
+/// settings file are unchanged. The saved image tag is kept (see
+/// [`models_flag_entries`]). The subagents read their settings from disk
 /// and do not see this layer.
 fn apply_models_flag(settings: &mut SettingsManager, patterns: &[String]) {
-    let entries = cli_scope_entries(patterns);
+    let saved = settings.scoped_models().unwrap_or_default();
+    let entries = models_flag_entries(&saved, patterns);
     let mut overrides = Settings::new();
     overrides.insert(
         "scopedModels".into(),
@@ -3499,6 +3521,66 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(agent_dir.join("settings.json")).unwrap(),
             file_before
+        );
+    }
+
+    #[test]
+    fn models_flag_keeps_the_saved_image_tag() {
+        let dir = tempfile::tempdir().unwrap();
+        let agent_dir = dir.path().join("agent");
+        std::fs::create_dir_all(&agent_dir).unwrap();
+        std::fs::write(
+            agent_dir.join("settings.json"),
+            serde_json::json!({"scopedModels": [
+                {"model": "mock/mock-model", "category": "capable"},
+                {"model": "mock/mock-mini", "image": "only"}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let open = || SettingsManager::create(dir.path().join("project"), &agent_dir);
+        let tags = |settings: &SettingsManager| -> Vec<(String, Option<ImageUse>)> {
+            settings
+                .scoped_models()
+                .unwrap()
+                .into_iter()
+                .map(|e| (e.model, e.image))
+                .collect()
+        };
+
+        // A flag that does not name the image model keeps its tag as an `only` entry.
+        let mut settings = open();
+        apply_models_flag(&mut settings, &["mock/mock-model".to_string()]);
+        assert_eq!(
+            tags(&settings),
+            [
+                ("mock/mock-model".to_string(), None),
+                ("mock/mock-mini".to_string(), Some(ImageUse::Only)),
+            ]
+        );
+        // Only the flag's model is in the chat scope.
+        let chat: Vec<String> = settings
+            .scoped_models()
+            .unwrap()
+            .into_iter()
+            .filter(is_chat_entry)
+            .map(|e| e.model)
+            .collect();
+        assert_eq!(chat, ["mock/mock-model"]);
+
+        // A flag that names the image model makes it `also`, with the flag's effort.
+        let mut settings = open();
+        apply_models_flag(&mut settings, &["mock/mock-mini:high".to_string()]);
+        let run = settings.scoped_models().unwrap();
+        assert_eq!(run.len(), 1);
+        assert_eq!(run[0].image, Some(ImageUse::Also));
+        assert_eq!(run[0].effort.as_deref(), Some("high"));
+
+        // The saved file is unchanged.
+        let saved = open();
+        assert_eq!(
+            tags(&saved)[1],
+            ("mock/mock-mini".to_string(), Some(ImageUse::Only))
         );
     }
 
