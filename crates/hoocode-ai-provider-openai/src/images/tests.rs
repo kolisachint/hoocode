@@ -7,7 +7,8 @@ use hoocode_ai_types::{
 };
 use serde_json::{json, Value};
 
-use super::download::{download, Guard};
+use super::DOWNLOAD;
+use crate::download::{download, Guard};
 
 const OK: &str = "HTTP/1.1 200 OK";
 const JSON: &str = "application/json";
@@ -295,7 +296,7 @@ fn a_reply_past_the_cap_is_refused() {
 fn every_client_comes_from_the_shared_builder() {
     for source in [
         include_str!("mod.rs"),
-        include_str!("download.rs"),
+        include_str!("../download.rs"),
         include_str!("agnes.rs"),
         include_str!("cloudflare.rs"),
     ] {
@@ -315,7 +316,7 @@ fn a_download_never_reaches_a_private_address() {
             "https://[::1]/a.png",
             "https://[fd00::1]/a.png",
         ] {
-            let error = download(url, Guard::PUBLIC).await.unwrap_err();
+            let error = download(url, Guard::PUBLIC, DOWNLOAD).await.unwrap_err();
             assert!(error.contains("address"), "{url}: {error}");
         }
     });
@@ -333,7 +334,7 @@ fn a_redirect_is_checked_like_the_first_url() {
         https_only: false,
         allow_loopback: true,
     };
-    let error = hoocode_runtime::block_on_entry(download(&url, local)).unwrap_err();
+    let error = hoocode_runtime::block_on_entry(download(&url, local, DOWNLOAD)).unwrap_err();
     assert_eq!(
         error,
         "image download failed: the URL points to a private address"

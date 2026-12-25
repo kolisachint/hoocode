@@ -1,12 +1,12 @@
 //! Agnes AI: JSON POSTed to `images/generations`, answered with `data[0].b64_json`,
-//! or a URL that is downloaded without the key (see `download`).
+//! or a URL that is downloaded without the key (see `crate::download`).
 
 use base64::Engine as _;
 use hoocode_ai_types::ImageContent;
 use serde_json::{json, Map, Value};
 
-use super::download::{download, Guard};
-use super::{image_content, take_text, Call};
+use super::{image_content, take_text, Call, DOWNLOAD};
+use crate::download::{download, Guard};
 
 pub(super) async fn generate(
     call: &Call<'_>,
@@ -24,7 +24,7 @@ pub(super) async fn generate(
     }
     match first["url"].as_str().filter(|u| !u.is_empty()) {
         Some(url) => {
-            let bytes = download(url, Guard::PUBLIC).await?;
+            let bytes = download(url, Guard::PUBLIC, DOWNLOAD).await?;
             Ok(image_content(
                 base64::engine::general_purpose::STANDARD.encode(bytes),
             ))

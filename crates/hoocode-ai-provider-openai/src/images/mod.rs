@@ -11,13 +11,11 @@
 
 mod agnes;
 mod cloudflare;
-mod download;
 #[cfg(test)]
 mod tests;
 
 use std::time::Duration;
 
-use futures_util::StreamExt;
 use hoocode_ai_stream::{
     create_assistant_message_event_stream, spawn_producer, AssistantMessageEventStream,
 };
@@ -27,6 +25,9 @@ use hoocode_ai_types::{
 };
 use serde_json::{Map, Value};
 
+use crate::download::{read_body, BodyError, Limits};
+use crate::http_error;
+
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// The request timeout when the caller sets none.
@@ -35,8 +36,12 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(240);
 /// The most bytes of a reply read: a 20 MB image in base64, and room around it.
 const REPLY_MAX: usize = 32 * 1024 * 1024;
 
-/// The most characters of an error body kept in the message.
-const ERROR_BODY_MAX: usize = 300;
+/// The bounds of a result URL's download.
+const DOWNLOAD: Limits = Limits {
+    max: 20 * 1024 * 1024,
+    timeout: DEFAULT_TIMEOUT,
+    failed: "image download failed",
+};
 
 #[derive(Debug, Clone, Copy)]
 enum Backend {
@@ -103,37 +108,10 @@ fn transport_error(error: reqwest::Error) -> String {
 
 /// The body, read in chunks and refused past `max` bytes.
 async fn read_capped(response: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
-    let mut chunks = response.bytes_stream();
-    while let Some(chunk) = chunks.next().await {
-        let chunk = chunk.map_err(transport_error)?;
-        if bytes.len() + chunk.len() > max {
-            return Err("the image provider's reply is too large".into());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
-}
-
-/// `HTTP <status>: <code> <message>`, from the Cloudflare (`errors[0]`) or the
-/// OpenAI (`error`) error shape, else the start of the body.
-fn http_error(status: u16, body: &str) -> String {
-    let json: Value = serde_json::from_str(body).unwrap_or(Value::Null);
-    let error = [&json["errors"][0], &json["error"], &json]
-        .into_iter()
-        .find(|e| e["message"].is_string());
-    let detail = match error {
-        Some(error) => {
-            let code = match &error["code"] {
-                Value::Number(n) => format!("{n} "),
-                Value::String(s) if !s.is_empty() => format!("{s} "),
-                _ => String::new(),
-            };
-            format!("{code}{}", error["message"].as_str().unwrap_or_default())
-        }
-        None => body.chars().take(ERROR_BODY_MAX).collect(),
-    };
-    format!("HTTP {status}: {detail}")
+    read_body(response, max).await.map_err(|e| match e {
+        BodyError::TooLarge => "the image provider's reply is too large".into(),
+        BodyError::Transport(e) => transport_error(e),
+    })
 }
 
 /// `streamSimple` of the image-only APIs. A missing or unusable key is an immediate
