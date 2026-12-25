@@ -722,12 +722,38 @@ fn after_a_quota_failure_the_next_call_is_refused_before_the_user_is_asked() {
     let def = definition_with(&picker(), Reply::Image(png_bytes(8, 8)), health.clone());
     let refused = preflight(&def, &s.ctx, create("a fox")).expect_err("refused");
     assert!(
-        refused.starts_with("opencode-go just refused an image: quota or rate limit reached. Provider message: \"429 daily images used\". Nothing was sent. Tell the user. Do not try again for 4"),
+        refused.starts_with("opencode-go/gpt-6-luna just refused a 1K image: quota or rate limit reached. Provider message: \"429 daily images used\". Nothing was sent. Tell the user. Do not try this size again for 4"),
         "{refused}"
     );
     // Another provider is not held back.
     let other = definition_with(&agnes(), Reply::Text(String::new()), health);
     assert!(preflight(&other, &s.ctx, create("a fox")).is_ok());
+}
+
+#[test]
+fn a_limit_on_one_size_leaves_the_others_open() {
+    let health = FakeHealth::new(Duration::from_secs(45));
+    let s = session();
+    let sized = |size: &str| {
+        let mut args = create("a fox");
+        args["size"] = json!(size);
+        args
+    };
+    let failing = definition_with(
+        &agnes(),
+        Reply::Error("429 rate_limit_exceeded".into()),
+        health.clone(),
+    );
+    let bg = start(&failing, &s.ctx, "call-1", sized("4K")).expect("preflight");
+    run(&failing, &s.ctx, "call-1", &bg.canonical, None).expect_err("limited");
+
+    let def = definition_with(&agnes(), Reply::Image(png_bytes(8, 8)), health);
+    assert!(preflight(&def, &s.ctx, sized("4K")).is_err());
+    assert!(preflight(&def, &s.ctx, sized("2K")).is_ok());
+    // No size is 1K. One that works does not clear the 4K limit.
+    let bg = start(&def, &s.ctx, "call-2", create("a fox")).expect("preflight");
+    run(&def, &s.ctx, "call-2", &bg.canonical, None).expect("ok");
+    assert!(preflight(&def, &s.ctx, sized("4K")).is_err());
 }
 
 #[test]

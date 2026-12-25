@@ -17,7 +17,7 @@ use hoocode_agent_types::{AgentTool, AgentToolResult};
 use hoocode_ai_types::{Content, ImageContent, Model};
 use hoocode_code_media::{
     detect_supported_image_mime_type, format_dimension_note, resize_image, ImageResizeOptions,
-    FILE_TYPE_SNIFF_BYTES,
+    DEFAULT_MAX_IMAGE_BYTES, FILE_TYPE_SNIFF_BYTES,
 };
 use hoocode_code_tool_api::{
     format_size, js_number, node_fs_error, resolve_read_path, truncate_head, wrap_tool_definition,
@@ -391,7 +391,8 @@ impl ReadCall<'_> {
                 media_type: mime,
             })
         };
-        if !self.options.auto_resize_images {
+        // Past the inline limit a provider refuses the image, so it is resized all the same.
+        if !self.options.auto_resize_images && base64.len() <= DEFAULT_MAX_IMAGE_BYTES {
             let mut note = format!("Read image file [{mime_type}]");
             if let Some(n) = non_vision_note {
                 note.push_str(&format!("\n{n}"));

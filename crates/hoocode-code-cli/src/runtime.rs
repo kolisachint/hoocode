@@ -1349,24 +1349,21 @@ fn image_tool_wanted(args: &Args, interactive: bool, is_app_server: bool, light:
 struct ProviderImageHealth;
 
 impl ImageHealth for ProviderImageHealth {
-    fn limit(&self, provider: &str) -> Option<ImageLimit> {
+    fn limit(&self, key: &str) -> Option<ImageLimit> {
         let record =
-            provider_health::get_provider_exhaustion(&provider_health::image_health_key(provider))?;
+            provider_health::get_provider_exhaustion(&provider_health::image_health_key(key))?;
         Some(ImageLimit {
             retry_in: record.remaining(),
             message: record.message,
         })
     }
 
-    fn limited(&self, provider: &str, message: &str) {
-        provider_health::mark_provider_exhausted(
-            &provider_health::image_health_key(provider),
-            message,
-        );
+    fn limited(&self, key: &str, message: &str) {
+        provider_health::mark_provider_exhausted(&provider_health::image_health_key(key), message);
     }
 
-    fn worked(&self, provider: &str) {
-        provider_health::clear_provider_exhaustion(&provider_health::image_health_key(provider));
+    fn worked(&self, key: &str) {
+        provider_health::clear_provider_exhaustion(&provider_health::image_health_key(key));
     }
 }
 

@@ -31,10 +31,11 @@ impl ProviderExhaustion {
     }
 }
 
-/// The key an image limit of `provider` is recorded under. It is apart from the provider's own
-/// key, so an image limit never stops chat or subagents, and a chat reply never clears it.
-pub fn image_health_key(provider: &str) -> String {
-    format!("image:{provider}")
+/// The key an image limit is recorded under; `what` is a model and a size. It is apart from the
+/// provider's own key, so an image limit never stops chat or subagents, and a chat reply never
+/// clears it.
+pub fn image_health_key(what: &str) -> String {
+    format!("image:{what}")
 }
 
 static RECORDS: LazyLock<Mutex<HashMap<String, ProviderExhaustion>>> =

@@ -171,8 +171,8 @@ pub fn preflight(
                         ));
                     }
                 }
-                if let Some(limit) = options.health.limit(&model.provider) {
-                    problems.push(limit_text(&model.provider, &limit));
+                if let Some(limit) = options.health.limit(&limit_key(&key, size)) {
+                    problems.push(limit_text(&key, size, &limit));
                 }
                 Some((key, entry))
             }
@@ -221,15 +221,22 @@ pub fn preflight(
     Ok(Value::Object(canonical))
 }
 
-/// The refusal while a provider's image limit is in force. Nothing was asked or sent.
-fn limit_text(provider: &str, limit: &ImageLimit) -> String {
+/// What an image limit is recorded for: the model and the size (`agnes/agnes-image-2.5-flash:4K`).
+/// A provider can refuse 4K and still make 2K, and limit one of its models alone.
+pub fn limit_key(model: &str, size: Option<Resolution>) -> String {
+    format!("{model}:{}", size.unwrap_or(Resolution::One).label())
+}
+
+/// The refusal while an image limit is in force. Nothing was asked or sent.
+fn limit_text(model: &str, size: Option<Resolution>, limit: &ImageLimit) -> String {
     let said = if limit.message.is_empty() {
         String::new()
     } else {
         format!(" Provider message: \"{}\".", limit.message)
     };
     format!(
-        "{provider} just refused an image: quota or rate limit reached.{said} Nothing was sent. Tell the user. Do not try again for {} s.",
+        "{model} just refused a {} image: quota or rate limit reached.{said} Nothing was sent. Tell the user. Do not try this size again for {} s; another size may work, if the user wants it.",
+        size.unwrap_or(Resolution::One).label(),
         limit.retry_in.as_secs().max(1)
     )
 }

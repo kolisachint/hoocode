@@ -41,7 +41,7 @@ pub type ImageStreamFn = Arc<
         + Sync,
 >;
 
-/// A provider's image limit (quota or rate) that is still in force.
+/// An image limit (quota or rate) that is still in force.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageLimit {
     /// The provider's own message.
@@ -50,15 +50,15 @@ pub struct ImageLimit {
     pub retry_in: Duration,
 }
 
-/// The record of image limits, by provider. The session owns it, so it outlives one tool
+/// The record of image limits, by key: a model and a size (see `preflight::limit_key`). The session owns it, so it outlives one tool
 /// definition and the time a limit holds is set in one place.
 pub trait ImageHealth: Send + Sync {
-    /// The limit in force for `provider`, if any.
-    fn limit(&self, provider: &str) -> Option<ImageLimit>;
-    /// An image of `provider` failed on its quota or rate limit.
-    fn limited(&self, provider: &str, message: &str);
-    /// `provider` made an image.
-    fn worked(&self, provider: &str);
+    /// The limit in force for `key`, if any.
+    fn limit(&self, key: &str) -> Option<ImageLimit>;
+    /// An image of `key` failed on a quota or rate limit.
+    fn limited(&self, key: &str, message: &str);
+    /// `key` made an image.
+    fn worked(&self, key: &str);
 }
 
 /// What the tool needs from the session.

@@ -307,8 +307,9 @@ What to know before you use it:
   names it, and sandbox `read-only` blocks it.
 - **It uses the provider's quota.** A failed image may still count. A failure says why
   (quota, login, policy, and so on) and is not retried, and hoocode does not try
-  another model. After a quota or rate-limit failure, new images from that provider are
-  refused for 45 seconds without asking you; chat is not affected.
+  another model. After a quota or rate-limit failure, new images of that model and
+  size are refused for 45 seconds without asking you. Another size may still work, and chat
+  is not affected.
 - **Editing uploads your image** to the provider of the chosen model. Create sends
   only the prompt.
 - **A source image** can be up to 64 MB. It is scaled down before it is sent (2000 px on
@@ -316,8 +317,8 @@ What to know before you use it:
 - **Where files go.** Each image is a new file, never a change to the source. It is
   saved in the `images` folder next to the session file, for example
   `sessions/<name>/images/img-1.png`. Without a session file (`--no-session`) it goes
-  to a folder in the temp directory. The model gets the path, and reads the file with
-  `Read` if it needs to see it.
+  to a folder in the temp directory. The model gets the path, and looks at the file once
+  with `Read` to check it. That sends the picture to the chat model and uses some tokens.
 - **`/new` and forks.** `/new` lets a running image finish, and it is saved in the old
   session's `images` folder. A fork has its own `images` folder, so its ids start again
   at `img-1`. To edit an older image from a fork, give its full path, not its id.

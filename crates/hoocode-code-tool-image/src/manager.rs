@@ -33,7 +33,7 @@ use tokio::runtime::{Handle, RuntimeFlavor};
 use crate::errors::{failed_text, from_provider, no_image, sentence, Failure, Reason};
 use crate::files::{ensure_dir, format_id, ids_on_disk, images_dir, save_image_free};
 use crate::header;
-use crate::preflight::Canonical;
+use crate::preflight::{limit_key, Canonical};
 use crate::request::{
     build_context, new_session_id, request_options, unique_token, BodyShape, RUN_TIMEOUT,
 };
@@ -332,11 +332,7 @@ pub fn execute(
     );
     let (id, key, rows) = (format_id(claim.id), claim.key.clone(), options.rows);
     let health = options.health.clone();
-    let provider = canonical
-        .model
-        .split_once('/')
-        .map_or(canonical.model.as_str(), |(provider, _)| provider)
-        .to_owned();
+    let limit = limit_key(&canonical.model, canonical.size);
     let outcome = run_blocking(async move {
         let _release = Release {
             dir: claim.dir.clone(),
@@ -346,13 +342,13 @@ pub fn execute(
     });
     match outcome {
         Some(Ok(result)) => {
-            health.worked(&provider);
+            health.worked(&limit);
             settle(rows, &key, TaskStatus::Done, None);
             Ok(result)
         }
         Some(Err(failure)) => {
             if failure.reason == Reason::Quota {
-                health.limited(&provider, &failure.provider_message);
+                health.limited(&limit, &failure.provider_message);
             }
             settle(
                 rows,

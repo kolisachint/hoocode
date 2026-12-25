@@ -92,15 +92,17 @@ login, policy, rejected, no image, timeout, dropped, cancelled, provider error) 
 An image call can fail inside a response that completes: the Responses provider keeps its status and error
 in the message's `diagnostics`, and `no_image` (`errors.rs`) reads them. With no reason from the provider the
 text says so and tells the model not to guess; a refusal tells it not to reword the prompt to get around it.
-After a quota or rate-limit failure, preflight refuses the next call to that provider for 45 s (the
+After a quota or rate-limit failure, preflight refuses the next call for that model and size for 45 s (the
 provider health time), with the provider's message and the seconds left, so nobody approves a call that
-will fail. An image that works clears it. The record is `provider_health` under `image:<provider>`; the
+will fail. Another size or model is not held back: Agnes refused 4K and made 2K seconds later. An image of that
+model and size that works clears it. The record is `provider_health` under `image:<provider>/<model>:<size>`; the
 tool reaches it through the `ImageHealth` trait, wired in `hoocode-code-cli` `runtime.rs`.
 The result's `details` hold `seconds` and the provider's `usage` when it reports one. Session totals count
 assistant messages only, so image usage is not in them, as subagent usage is not.
 
 Verified models: `crates/hoocode-ai-models/data/image-models.json`. A row, or a `true` flag, is added
 only after `scripts/live/check_image_models.py --spend` passes for it (see `docs/design/README.md`).
+The script sends 1K only; Agnes 2K and 4K creates were checked by hand on 2026-12-25 (4K took 31 s).
 `edit` says the model takes a source image. `sizes` says it takes the aspect ratio as a size.
 `resolutions` lists the values of `size` it makes (only `1K` when absent). An image may be up to
 64 MB, as a reply, a download or a source; a source is scaled to 2000 px and 4.5 MB of base64 (or
@@ -360,7 +362,7 @@ rpc (`--mode rpc`):
 
 | Date | Decision |
 |---|---|
-| 2026-12-25 | An image quota or rate-limit failure holds back `Image` calls to that provider for 45 s, before the user is asked. It is kept in the provider health record under its own key (`image:<provider>`), so it never stops chat subagents, and a chat reply never clears it. A record inside the tool was the other option: it would be lost on `/new` or be a second process-wide one |
+| 2026-12-25 | An image quota or rate-limit failure holds back `Image` calls for that model and size for 45 s (Agnes refused 4K and made 2K seconds later), before the user is asked. It is kept in the provider health record under its own key (`image:<provider>/<model>:<size>`), so it never stops chat subagents, and a chat reply never clears it. A record inside the tool was the other option: it would be lost on `/new` or be a second process-wide one |
 | 2026-12-25 | `Image` takes an optional `size` (`1K`, `2K`, `4K`; default 1K). What a model makes is `resolutions` in `image-models.json`, the one place; only Agnes has more than 1K. Another size is refused before the user is asked, never lowered in silence. The image caps went from 20 MB to 64 MB, since a 4K PNG can pass 20 MB; `Video` sources stay at 20 MB, as they are uploaded unscaled |
 | 2026-12-25 | An `Image` edit with no `aspect_ratio` takes the ratio closest to its source, picked in preflight so the approval shows it. Agnes made a 1024x1024 of a 1312x736 source. Only models with `sizes: true` get it: a hosted chat model sees the source, and a ratio in words would reshape a 4:3 picture it might keep. Every edit that loses the source's shape says so, whatever the model |
 | 2026-12-25 | Video is its own built-in tool, not a mode of `Image`: a job costs money, so it has a job id, a record on disk and `resume` |

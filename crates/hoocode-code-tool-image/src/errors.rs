@@ -154,7 +154,9 @@ pub fn classify(message: &str) -> Reason {
             "rate_limit",
             "ratelimit",
             "too many requests",
-            "insufficient",
+            "insufficient credit",
+            "insufficient balance",
+            "insufficient funds",
             "out of credit",
             "credit balance",
             "billing",
@@ -294,6 +296,9 @@ mod tests {
             Reason::Policy
         );
         assert_eq!(classify("403 Forbidden"), Reason::Login);
+        assert_eq!(classify("403 insufficient permissions"), Reason::Login);
+        assert_eq!(classify("insufficient credits"), Reason::Quota);
+        assert_eq!(classify("insufficient_quota"), Reason::Quota);
         assert_eq!(classify("401 invalid_api_key"), Reason::Login);
     }
 
