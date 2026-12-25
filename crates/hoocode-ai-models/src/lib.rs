@@ -9,8 +9,10 @@ use std::sync::OnceLock;
 
 pub mod catalog;
 mod image_models;
+mod video_models;
 
 pub use image_models::{image_model, image_models, ImageModel};
+pub use video_models::{video_model, video_models, VideoModel};
 
 pub use hoocode_ai_types::Model;
 

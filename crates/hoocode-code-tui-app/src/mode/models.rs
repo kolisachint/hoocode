@@ -327,7 +327,7 @@ impl Mode {
     pub(super) fn show_models_selector(&mut self) {
         // The picker reads what is on disk now, as the Image tool does.
         self.session.settings().reload();
-        let all = self.session.get_available_models_with_images();
+        let all = self.session.get_available_models_with_media();
         if all.is_empty() {
             self.show_status("No models available");
             return;
@@ -353,7 +353,7 @@ impl Mode {
         }
         // An image-only model is a saved tag, so it counts as available here; it
         // is never in the chat scope.
-        let with_images = self.session.get_available_models_with_images();
+        let with_images = self.session.get_available_models_with_media();
         let available = self.session.get_available_models();
         let saved = self.session.settings().scoped_models().unwrap_or_default();
         let entries = entries_to_save(picked, &saved, &with_images);

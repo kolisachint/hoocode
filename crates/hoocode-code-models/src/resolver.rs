@@ -736,7 +736,7 @@ impl ModelSource for RegistryWithAuth<'_> {
         self.registry
             .get_all()
             .iter()
-            .filter(|m| !m.is_image_only())
+            .filter(|m| !m.is_media_only())
             .cloned()
             .collect()
     }
@@ -750,7 +750,7 @@ impl ModelSource for RegistryWithAuth<'_> {
     fn find_model(&self, provider: &str, model_id: &str) -> Option<Model> {
         self.registry
             .find(provider, model_id)
-            .filter(|m| !m.is_image_only())
+            .filter(|m| !m.is_media_only())
             .cloned()
     }
     fn model_has_configured_auth(&self, model: &Model) -> bool {

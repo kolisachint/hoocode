@@ -162,11 +162,11 @@ fn model_options(
 ) -> ModelOptions {
     let mut options = ModelOptions::default();
     if let Some(cli_model) = args.model.as_deref() {
-        // An image-only model is never a chat model.
+        // An image- or video-only model is never a chat model.
         let chat: Vec<Model> = registry
             .get_all()
             .iter()
-            .filter(|m| !m.is_image_only())
+            .filter(|m| !m.is_media_only())
             .cloned()
             .collect();
         let resolved = resolve_cli_model(args.provider.as_deref(), Some(cli_model), &chat);
@@ -1354,7 +1354,7 @@ fn image_tool(
         let settings = SettingsManager::create_default(&model_cwd);
         let entries = settings.scoped_models().unwrap_or_default();
         let available: Vec<Model> = resolve_registry
-            .get_available_with_images(resolve_auth.as_ref())
+            .get_available_with_media(resolve_auth.as_ref())
             .into_iter()
             .cloned()
             .collect();

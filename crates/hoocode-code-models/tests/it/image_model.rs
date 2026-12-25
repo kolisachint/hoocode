@@ -141,7 +141,7 @@ fn an_image_only_model_is_for_the_image_tool_and_not_for_chat() {
     let chat = registry.get_available(&auth);
     assert!(chat.iter().all(|m| !m.is_image_only()));
     let all: Vec<Model> = registry
-        .get_available_with_images(&auth)
+        .get_available_with_media(&auth)
         .into_iter()
         .cloned()
         .collect();

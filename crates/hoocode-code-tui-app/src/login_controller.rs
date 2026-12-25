@@ -148,9 +148,17 @@ pub fn post_login_model(
         .iter()
         .filter(|m| m.provider == provider_id)
         .peekable();
-    if own.peek().is_some() && own.all(Model::is_image_only) {
+    if own.peek().is_some() && own.all(Model::is_media_only) {
+        let (kind, key) = if available
+            .iter()
+            .any(|m| m.provider == provider_id && m.is_video_only())
+        {
+            ("video", key_text("app.models.video"))
+        } else {
+            ("image", key_text("app.models.image"))
+        };
         return PostLoginModel::Error(format!(
-            "{action_label}. It has image models only: tag one in /scoped-models, and use /model for chat."
+            "{action_label}. It has {kind} models only: tag one in /scoped-models ({key}), and use /model for chat."
         ));
     }
     let Some((_, default_id)) = DEFAULT_MODEL_PER_PROVIDER

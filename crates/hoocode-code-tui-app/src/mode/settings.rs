@@ -508,7 +508,7 @@ impl Mode {
         let saved = SettingsManager::create_default(self.session.cwd())
             .scoped_models()
             .unwrap_or_default();
-        let available = self.session.get_available_models_with_images();
+        let available = self.session.get_available_models_with_media();
         let picked = pick_image_model(&saved, &available);
         if picked.is_ok() {
             self.set_image_tool(true);
@@ -576,7 +576,7 @@ impl Mode {
                 .strip_suffix(CREATE_ONLY)
                 .unwrap_or(&choice)
                 .to_string();
-            let available = self.session.get_available_models_with_images();
+            let available = self.session.get_available_models_with_media();
             let model = available
                 .iter()
                 .find(|m| format!("{}/{}", m.provider, m.id) == reference)

@@ -1150,11 +1150,11 @@ impl AgentSession {
             .collect()
     }
 
-    /// [`Self::get_available_models`] and the image-only models too.
-    pub fn get_available_models_with_images(&self) -> Vec<Model> {
+    /// [`Self::get_available_models`] and the image- and video-only models too.
+    pub fn get_available_models_with_media(&self) -> Vec<Model> {
         self.inner
             .model_registry
-            .get_available_with_images(self.inner.auth.as_ref())
+            .get_available_with_media(self.inner.auth.as_ref())
             .into_iter()
             .cloned()
             .collect()
@@ -2435,6 +2435,13 @@ impl AgentSession {
 
     /// `setModel`: requires configured auth; saved to the session only.
     pub fn set_model(&self, model: Model) -> Result<()> {
+        // Every caller (the pickers, rpc, app-server) passes here.
+        if model.is_media_only() {
+            return err(format!(
+                "{}/{} only makes images or videos; it cannot be the chat model",
+                model.provider, model.id
+            ));
+        }
         if !self.has_configured_auth(&model) {
             return err(format!("No API key for {}/{}", model.provider, model.id));
         }

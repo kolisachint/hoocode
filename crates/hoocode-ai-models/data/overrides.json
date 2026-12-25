@@ -422,6 +422,26 @@
    },
    "contextWindow": 8192,
    "maxTokens": 8192
+  },
+  {
+   "id": "ltx-2.5",
+   "name": "LTX 2.5",
+   "api": "magic-hour-videos",
+   "provider": "magic-hour",
+   "baseUrl": "https://api.magichour.ai/v1",
+   "reasoning": false,
+   "input": [
+    "text",
+    "image"
+   ],
+   "cost": {
+    "input": 0,
+    "output": 0,
+    "cacheRead": 0,
+    "cacheWrite": 0
+   },
+   "contextWindow": 8192,
+   "maxTokens": 8192
   }
  ],
  "allow": {
@@ -437,7 +457,8 @@
    "gemini-4-hydrogen-sonar"
   ],
   "cloudflare-workers-ai": [],
-  "agnes": []
+  "agnes": [],
+  "magic-hour": []
  },
  "exclude": [
   {
@@ -2177,6 +2198,12 @@
   {
    "provider": "agnes",
    "id": "agnes-image-2.5-flash"
+  }
+ ],
+ "video_models": [
+  {
+   "provider": "magic-hour",
+   "id": "ltx-2.5"
   }
  ]
 }

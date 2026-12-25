@@ -9,3 +9,6 @@ pub const MODELS_JSON: &str = include_str!("../data/models.json");
 /// The chat models that generate images (see [`crate::image_models`]). Kept by hand from live
 /// checks: catalogs list these models as text only.
 pub const IMAGE_MODELS_JSON: &str = include_str!("../data/image-models.json");
+
+/// The verified video models (see [`crate::video_models`]). Kept by hand from live checks.
+pub const VIDEO_MODELS_JSON: &str = include_str!("../data/video-models.json");
