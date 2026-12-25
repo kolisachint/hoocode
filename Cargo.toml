@@ -93,7 +93,7 @@ resolver = "2"
 exclude = ["fuzz", "crates/hoocode-code-wasm/fixtures/echo-ext"]
 
 [workspace.package]
-version = "1.0.26"
+version = "1.0.27"
 authors = ["Mario Zechner (original author)", "Sachin Koli"]
 edition = "2021"
 license = "MIT"
