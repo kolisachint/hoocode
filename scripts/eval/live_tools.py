@@ -20,6 +20,8 @@ import os
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -31,6 +33,7 @@ from mock_provider import MockProvider, Route  # noqa: E402
 
 REPO = HERE.parent.parent
 MODEL = "opencode-go/muse-ember-1.1"
+ENDPOINT = "https://opencode.ai/zen/go/v1/responses"
 PAGE = "https://example.com/"
 PAGE_TEXT = "Example Domain"
 CODEWORD = "plover-4417"
@@ -235,6 +238,34 @@ def run_case(binary: Path, case: Case, live: bool, timeout: int) -> tuple[list[s
     return problems, ran
 
 
+def check_key(key: str) -> str | None:
+    """Asks the model one word without hoocode, so a bad key reads as a bad key. Returns what is
+    wrong, never any part of the key."""
+    hints = []
+    if key != key.strip():
+        hints.append("it has a space or a line break around it")
+    if key.strip()[:1] in "\"'" or "=" in key:
+        hints.append("it holds quotes or NAME=, not only the key")
+    if len(key.strip()) < 20:
+        hints.append("it is very short")
+    body = {"model": MODEL.split("/")[1], "input": "Say ok.", "max_output_tokens": 64}
+    headers = {
+        "authorization": f"Bearer {key.strip()}",
+        "content-type": "application/json",
+        "user-agent": "hoocode",
+    }
+    request = urllib.request.Request(ENDPOINT, json.dumps(body).encode(), headers)
+    try:
+        with urllib.request.urlopen(request, timeout=60):
+            return f"the saved key works, but {' and '.join(hints)}" if hints else None
+    except urllib.error.HTTPError as err:
+        said = err.read(300).decode("utf-8", "replace")
+        hint = f"; {' and '.join(hints)}" if hints else ""
+        return f"OpenCode Go answered {err.code} to the saved key{hint}: {said}"
+    except OSError as err:
+        return f"cannot reach OpenCode Go: {err}"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("part", choices=["pages", "model"])
@@ -249,6 +280,9 @@ def main() -> int:
     if live and not os.environ.get("OPENCODE_API_KEY"):
         print("error: OPENCODE_API_KEY is not set", file=sys.stderr)
         return 2
+    if live and (problem := check_key(os.environ["OPENCODE_API_KEY"])):
+        print(f"error: {problem}", file=sys.stderr)
+        return 1
     cases = [c for c in (MODEL_CASES if live else PAGES) if args.only in (None, c.name)]
     if not cases:
         print(f"error: no case named {args.only}", file=sys.stderr)
