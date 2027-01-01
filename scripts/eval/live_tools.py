@@ -22,6 +22,7 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -253,6 +254,8 @@ def check_key(key: str) -> str | None:
         "authorization": f"Bearer {key.strip()}",
         "content-type": "application/json",
         "user-agent": "hoocode",
+        # Go answers 400 without one.
+        "x-opencode-session": str(uuid.uuid4()),
     }
     request = urllib.request.Request(ENDPOINT, json.dumps(body).encode(), headers)
     try:
