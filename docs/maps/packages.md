@@ -145,9 +145,9 @@ in those tables; the generator keeps each crate's Status by name.
 | `app-server-protocol` | Wire types for hoocode's app-server (Codex app-server protocol compatible) | 1 | 1872 / 0 | keep |
 | `code-agent-session` | AgentSession: the agent lifecycle shared by the hoocode run modes | 8 | 9907 / 8573 | keep |
 | `code-auth` | Credential storage for the hoocode coding agent: auth.json API keys and OAuth tokens with locked refresh | 4 | 879 / 994 | keep |
-| `code-browser` | The built-in browser of the hoocode coding agent: one shared Chromium per session, one tab lease per agent, driven through the external agent-browser program | 1 | 5799 / 2547 | keep |
+| `code-browser` | The built-in browser of the hoocode coding agent: one shared Chromium per session, one tab lease per agent, driven through the external agent-browser program | 1 | 5801 / 2547 | keep |
 | `code-capabilities` | Capability index for the hoocode coding agent: BM25 search over loaded skills, subagents and plugins (DocSearch) | 0 | 577 / 0 | keep |
-| `code-cli` | CLI argument parsing and mode dispatch for the hoocode coding agent | 1 | 13334 / 297 | keep |
+| `code-cli` | CLI argument parsing and mode dispatch for the hoocode coding agent | 1 | 13370 / 297 | keep |
 | `code-main` | Main entry point for the hoocode coding agent | 0 | 11 / 4494 | the `hoocode` binary |
 | `code-mcp` | MCP server discovery and folder/plugin trust for the hoocode coding agent: mcp.json sources, precedence, trust store and /mcp states (no MCP client here) | 3 | 2031 / 0 | keep |
 | `code-media` | Image handling for the hoocode coding agent: format sniffing, resize/re-encode for model input | 4 | 1779 / 608 | keep |
@@ -168,7 +168,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `code-tool-api` | Shared tool plumbing for the hoocode coding agent: tool definitions, output truncation, path resolution | 13 | 1157 / 125 | keep |
 | `code-tool-bash` | The Shell tool for the hoocode coding agent: shell resolution, process-tree kill, streamed and truncated output, background jobs (ShellOutput, ShellKill) | 5 | 3209 / 1911 | keep |
 | `code-tool-image` | The Image and Video tools for the hoocode coding agent: makes images and short videos in the background | 2 | 4513 / 2708 | keep |
-| `code-tool-web` | The WebFetch and WebSearch tools for the hoocode coding agent: read a page, search the web | 1 | 834 / 284 | keep |
+| `code-tool-web` | The WebFetch and WebSearch tools for the hoocode coding agent: read a page, search the web | 1 | 837 / 284 | keep |
 | `code-tools` | Coding tools for the hoocode coding agent | 4 | 1255 / 0 | keep |
 | `code-tools-fs` | File tools for the hoocode coding agent: read (with read-dedup) | 4 | 3628 / 2861 | keep |
 | `code-tools-optin` | Opt-in tools for the hoocode coding agent: TodoWrite, AskUserQuestion and the plugin tools | 4 | 975 / 1140 | keep |
