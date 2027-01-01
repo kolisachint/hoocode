@@ -1,24 +1,30 @@
 # Browser
 
-Web pages your agents can click, fill in, and read. Install it with:
+Web pages your agents can click, fill in, and read. It is built in, and **off** until you turn
+it on: `/settings`, then **Tools**, then **[group] Browser**. The tools join from your next
+message. (The same switch is `"enableBrowser": true` in `~/.hoocode/settings.json`; a project's
+settings cannot set it.) macOS and Linux only.
 
-```text
-/plugin install hoo-browser@hoo-plugins
-```
+You need Chrome or Chromium on the machine. The first use downloads
+agent-browser, the program that drives it, at a
+fixed version and with its checksum checked. hoocode does not contain either one.
 
-The same works from the shell without a session: `hoocode install hoo-browser@hoo-plugins`.
-See [Commands](commands.md) for the other plugin commands.
+To read a page that needs no clicks, [WebFetch](configuration.md#web) is faster and cheaper.
+
+If you have the `hoo-browser` plugin: it keeps working while the built-in browser is off. Turn the
+built-in one on and the plugin is not used; remove it with `/plugin`. Logins you made in its
+browser stay, as both use the same data folder.
 
 ## What it does
 
 One shared Chromium serves the whole session. Each agent gets its own tabs,
 and each agent's first tab opens its own window. An agent never sees another
 agent's tabs. Full isolation (popups, downloads) needs the hoo fork of
-agent-browser (versions with a `-hoo.N` suffix, pinned by the plugin); with
+agent-browser (versions with a `-hoo.N` suffix, the version hoocode downloads); with
 upstream agent-browser the helper runs in a safe mode (`browser_tabs` lists
 and closes only the lease's own tab) and popups/downloads isolation is not
-guaranteed. Subagents get the tools too: the plugin
-marks its helper shared, so root and subagents browse side by side.
+guaranteed. Subagents get the tools too (`general-purpose` has them), so the main session and its
+subagents browse side by side.
 
 The loop is the same every time: `browser_open` a URL, `browser_snapshot` for
 the page's refs, `browser_act` on a ref, `browser_screenshot` to look. Act on
@@ -53,7 +59,7 @@ Defaults fit most setups. These environment variables change them:
 | `HOO_BROWSER_HEADED=1` | Same as the headed backend |
 | `HOO_BROWSER_CHROME` | Path to Chromium or Chrome. Else agent-browser's own install, else common install paths |
 | `HOO_BROWSER_AGENT_BROWSER` | Path to the agent-browser CLI. Else the copy in the data dir, else `PATH` |
-| `HOO_BROWSER_DATA` | Where the helper keeps its profile and logs. hoocode sets it from the plugin data dir. The daemon sockets live under the per-session runtime dir, not here |
+| `HOO_BROWSER_DATA` | Where the helper keeps its profile and logs. hoocode sets it to `~/.agents/plugin-data/hoo-browser`. The daemon sockets live under the per-session runtime dir, not here |
 
 ## Long tail
 
@@ -69,7 +75,7 @@ call).
 
 ## Data
 
-Two homes. Under the plugin data dir (`HOO_BROWSER_DATA`): the Chromium
+Two homes. Under the data folder (`HOO_BROWSER_DATA`): the Chromium
 profile, the pinned `agent-browser` binary, and the logs (`hoo-browser.log`
 with per-call timings, `chromium-stderr.log`). Under the per-session runtime
 dir (the helper socket's parent, removed when the session ends): the

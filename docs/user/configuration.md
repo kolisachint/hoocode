@@ -108,12 +108,9 @@ A plugin may also ship a native helper: a per-platform binary the plugin names i
 - A component runs only when its plugin is trusted, the same trust that lets the
   plugin's MCP servers start without a `/mcp` grant. An untrusted plugin's component
   is skipped, and the session says so under diagnostics.
-- Web access (fetch and search) is the webtools plugin, not a built-in tool: install it
-  with `/plugin install webtools@hoo-plugins`. Its tools are `WebFetch` and `WebSearch`.
-  Its settings go under `pluginConfig.webtools.<key>`
-  (`searchProvider`, `braveApiKey`, `tavilyApiKey`, `searxngUrl`, `searxngApiKey`,
-  `searchFallback`). A call that reaches the network asks you like `WebFetch`. Later
-  requests in the same call (for example redirects) do not ask again.
+- Web and browser tools are built in, so the `webtools` and `hoo-browser` plugins are no longer
+  needed. An installed one keeps working while the built-in group is off. Turn the group on and
+  the plugin is not used, and hoocode says so. See [Web](#web) and [Browser](browser.md).
 - Network access for any plugin's tool, not only webtools, is the `WebFetch` permission
   category. A mode whose `enabled_tools` does not list `WebFetch` blocks that request
   ("not enabled") even when the plugin's own call runs, so list `WebFetch` in `enabled_tools`
@@ -244,16 +241,44 @@ is no header, logo or frame; dialogs open as panes in the prompt's place.
   `.hoocode/hoo-config.json` or `.hoocode/settings.json`) always asks, in every mode and
   even with `skip_permissions`.
 
+## Web
+
+`WebFetch` reads a web page as plain text. `WebSearch` searches the web. Both are built in and
+**off** until you turn them on: `/settings`, then **Tools**, then **[group] Web**. They join from
+your next message. (The same switch is `"enableWeb": true` in `~/.hoocode/settings.json`.)
+
+- **Each new site asks first,** once per site in a call, also when a page redirects to another
+  site. Add `WebFetch` to a mode's `auto_allow` to stop the question. A mode with an
+  `enabled_tools` list must name `WebFetch`, and `WebSearch` to search.
+- **Private addresses are refused** before you are asked: your own machine, your local network
+  and cloud metadata addresses.
+- **Search needs no key.** It uses DuckDuckGo. For Brave, Tavily or your own SearXNG, set this in
+  your user settings:
+
+```json
+{ "web": { "searchProvider": "brave", "braveApiKey": "...", "searchFallback": "duckduckgo" } }
+```
+
+  The other keys are `tavilyApiKey`, `searxngUrl` and `searxngApiKey`. A setup you made for the
+  webtools plugin (`pluginConfig.webtools`) is used when `web` does not set the same key.
+- **Your settings only.** A project's `.hoocode/settings.json` cannot turn these tools on or
+  change the search provider.
+- **Certificates.** `--ca-cert` and `--use-system-ca` apply. The tools connect directly and do not
+  use `HTTPS_PROXY` yet.
+- A page that needs JavaScript has no text here. Use the [browser](browser.md) for it.
+- Subagents have the tools too when their tool list names them, as `general-purpose` does.
+
 ## Videos
 
 The `Video` tool makes a short video from a description, or animates a picture you name. It
-uses Magic Hour and costs money.
+uses Magic Hour and costs money. It is a core tool: the model has it as soon as you are logged in
+to Magic Hour, and each video still asks first.
 
 1. Get an API key from Magic Hour and set `MAGIC_HOUR_API_KEY`, or enter it with `/login`.
-2. Open `/settings`, then **Tools**, and turn **Video** on. If no video model is set, a picker
-   asks for one. (The same switch is `"enableVideo": true` in `settings.json`; the model is the
-   `scopedModels` entry with `"video": "only"`, tagged with `v` in `/scoped-models`.)
-3. Ask for a video.
+2. Ask for a video.
+
+To turn it off, open `/settings`, then **Tools**, and switch **Video** off (`"enableVideo": false`
+in `settings.json`). To pick another video model, tag it with `v` in `/scoped-models`.
 
 - **Cost.** Each video asks first and shows its length, resolution, model and Magic Hour's
   estimate of the credits (or says the cost is unknown). There is no "always". Adding `Video`
@@ -272,17 +297,20 @@ uses Magic Hour and costs money.
   Magic Hour library.
 - **Where files go.** The `videos` folder next to the session file, for example
   `sessions/<name>/videos/vid-1.mp4`, with a small record `vid-1.json`.
-- One video at a time. Not in `--print`, `--mode json` or subagent runs.
+- One video at a time. In `--print` and `--mode json` nobody can answer the question, so a video is
+  made there only when `auto_allow` names `Video`; the run then waits for it. A subagent asks you
+  through the main session.
 
 ## Images
 
 The `Image` tool lets the model create a picture, or edit one you name, in the
-background. It is **off** until you turn it on.
+background. It is a core tool: the model has it as soon as one of your logins can make images, and
+each image still asks first. With no such login the tool is left out.
 
-1. Open `/settings`, then **Tools**, and turn **Image** on. If no image model is set, a
-   picker lists the verified models you have a login for. Pick one. Esc leaves the tool off.
-   (The same switch is `"enableImage": true` in `settings.json`.)
-2. The image model is chosen in `/scoped-models`. Move to a model and press
+1. There is nothing to set up. hoocode uses the first verified model below that you have a login
+   for, and the question names it. To turn the tool off, open `/settings`, then **Tools**, and
+   switch **Image** off (`"enableImage": false` in `settings.json`).
+2. To choose the model, open `/scoped-models`, move to a model and press
    `i`. To find the image models, press `/` and type `image`: they are listed first. To tag one, move to it, press `esc` twice (the first clears the search, the second leaves typing), then `i`, then `s` to save. Only a verified model takes the tag (see the list below). The tag is kept in
    `scopedModels` as `"image": "also"`: the model is also a chat model, shown as
    `image model`. Turn the model off for chat and the tag becomes
@@ -324,7 +352,9 @@ What to know before you use it:
   at `img-1`. To edit an older image from a fork, give its full path, not its id.
 - At most 2 images run at once; a third call is refused until one ends. Running images
   show in the task panel's **Agents** tab, with a stop key (`x`, twice).
-- Not in `--print`, `--mode json` or subagent runs. It works in the TUI, rpc and app-server.
+- It works in every mode. In `--print` and `--mode json` nobody can answer the question, so an image
+  is made there only when `auto_allow` names `Image`; the run then waits for it. A subagent asks you
+  through the main session. Not with `--light`.
 
 Verified models (`crates/hoocode-ai-models/data/image-models.json`). A model is listed
 only after a live check passes:

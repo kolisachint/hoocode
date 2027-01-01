@@ -8,6 +8,8 @@
 //! - CLI fallback: `hoo-browser cli <agent-browser args...>` calls the hidden `browser_cli`
 //!   tool on the live helper, scoped to the caller's sessions.
 #![cfg(unix)]
+// Unit tests: `#[tokio::test]` expands to a runtime builder.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod backend;
 pub mod client;

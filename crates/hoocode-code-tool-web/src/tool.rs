@@ -75,6 +75,7 @@ fn fetch_definition(options: WebToolOptions) -> ToolDefinition {
         }),
         ..definition(
             WEB_FETCH,
+            "web-fetch",
             "Read one web page (HTML, JSON or plain text) as compact text. Links become [N] \
              markers with the full URLs listed at the end. Use it when you have a URL. Pages that \
              need JavaScript return no text.",
@@ -101,6 +102,7 @@ fn search_definition(options: WebToolOptions) -> ToolDefinition {
         }),
         ..definition(
             WEB_SEARCH,
+            "web-search",
             "Search the web. Returns titles, snippets and URLs only: read a page with WebFetch \
              before you rely on a detail. Uses DuckDuckGo unless another provider is set.",
             search_schema(),
@@ -108,10 +110,11 @@ fn search_definition(options: WebToolOptions) -> ToolDefinition {
     }
 }
 
-fn definition(name: &str, description: &str, parameters: Value) -> ToolDefinition {
+/// `render` is the transcript row, as a plugin's render hint names it.
+fn definition(name: &str, render: &str, description: &str, parameters: Value) -> ToolDefinition {
     ToolDefinition {
         origin: ToolOrigin::BuiltIn,
-        render: None,
+        render: Some(render.to_owned()),
         label: name.to_owned(),
         name: name.to_owned(),
         description: description.to_owned(),

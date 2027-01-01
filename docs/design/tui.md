@@ -127,8 +127,8 @@ The rule: at the prompt a bare printable key always types. Transcript letters ac
 | Edit | `● Edit <path>  +2 −2` | `+n −n` | The diff, head first |
 | Write | `● Write <path>  +48` | `+n` | The content, head first |
 | Shell | `● Shell <command>  exit 0 · 40 lines · 8.2s` | `exit N` | Output, tail first |
-| CodeSearch | `● CodeSearch "<query>"  14 hits · 3 files` | Hits | The listing |
-| Plugin `WebFetch`, `WebSearch` (hint `web-fetch`, `web-search`) | `● WebFetch webtools <url>  ~8.1k tokens · 12 sections` | `~N tokens` | The result text |
+| CodeSearch (saved sessions only, removed 2027-01-01) | `● CodeSearch "<query>"  14 hits · 3 files` | Hits | The listing |
+| `WebFetch`, `WebSearch`: built in, or a plugin's (hint `web-fetch`, `web-search`; its name shows) | `● WebFetch webtools <url>  ~8.1k tokens · 12 sections` | `~N tokens` | The result text |
 | Agent | `● Agent explore · <desc>  3 calls · 1 failed · 12s` | Calls, failed (if any) | One line per child call |
 | MCP and plugin tools with no renderer | `● mcp__docs__search mcp:docs "<args>"  12 lines` | Lines | The output, head first |
 | `!` user shell | `● ! git status  exit 0` | `exit N` | Output, tail first |

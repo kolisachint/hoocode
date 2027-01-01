@@ -25,8 +25,8 @@ code-main (bin `hoocode`)
                 ├─ agent-core → agent-loop (turns, parallel tools) → ai-registry → ai-provider-*
                 ├─ agent-session / code-session (session files, tree)
                 ├─ agent-compaction
-                ├─ code-tools (bundle) → code-tool-bash, code-tools-fs, code-tool-search,
-                │                        code-tools-optin, code-tool-api
+                ├─ code-tools (bundle) → code-tool-bash, code-tools-fs, code-tools-optin,
+                │                        code-tool-api
                 ├─ code-subagents (pool, warm pool, child processes, ledger)
                 ├─ code-resources (skills, prompts, slash commands, agent defs, AGENTS.md)
                 ├─ code-modes, code-permissions (ask/plan/build, approvals)
@@ -44,7 +44,9 @@ Layering: `ai-*` knows nothing of agents; `agent-*` knows nothing of the coding 
 | A CLI flag or mode | `code-cli` (`args.rs`, `runtime.rs`) |
 | The home directory, and `~` in shown paths (one policy, decision 28) | `home` (`hoocode-home`): `home_dir`, `shorten_path` |
 | The system prompt | `code-prompts` (`system_prompt.rs`) |
-| A built-in tool | `code-tool-bash`, `code-tools-fs`, `code-tool-search`, `code-tools-optin`; registration in `code-tools` |
+| A built-in tool | `code-tool-bash`, `code-tools-fs`, `code-tools-optin`; registration in `code-tools` |
+| The web tools (`WebFetch`, `WebSearch`) and the built-in browser: switches, the plugins they replace | `code-cli` `bundled.rs`; the tools in `code-tool-web` and `code-browser` ([plugins.md](../design/plugins.md#built-in-web-and-browser)) |
+| The `Image` and `Video` tools: where they are on, which model they use | `code-cli` `runtime.rs` (`media_tools_wanted`, `MediaModels`), `code-models` `resolver.rs`; the tools in `code-tool-image` |
 | The Cron tools (CronCreate, CronList, CronDelete), the schedule store, the cron matcher | `code-scheduler`; registered in `code-cli` `runtime.rs` `custom_tools`; fired by `code-tui-app` `mode/events.rs` `tick_scheduler`; the Schedule rows of the task panel: `rows.rs` ([agent.md](../design/agent.md)) |
 | How a tool looks in the transcript | `code-tui-widgets/src/tools/` ([ui.md](ui.md)) |
 | How a dialog, picker or card pane looks (title chip, rows, input row, hint row, split list \| detail, monochrome borders, pane colours) | `code-tui-widgets/src/pane.rs` (`Pane`, `PaneStyle`); pickers map onto it through `console.rs` (`Console`), cards through `card_frame.rs` (`render_card`) ([ui.md](ui.md#pickers-and-dialogs)) |
@@ -97,7 +99,7 @@ in those tables; the generator keeps each crate's Status by name.
 | Crate | Does | Used by | src / tests lines | Status |
 |---|---|---|---|---|
 | `home` | The user's home directory and `~` display: one policy for every hoocode crate | 11 | 153 / 0 | keep |
-| `runtime` | Threads, runtimes, blocking pool, channels, watchdog and memory limits for the hoocode process: the only crate that builds them | 24 | 2330 / 1325 | keep |
+| `runtime` | Threads, runtimes, blocking pool, channels, watchdog and memory limits for the hoocode process: the only crate that builds them | 26 | 2330 / 1325 | keep |
 
 ### AI: models, providers, logins (`ai-*`)
 
@@ -121,7 +123,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `ai-sse` | Server-Sent Events decoder shared by the hoocode AI providers | 2 | 216 / 12 | keep |
 | `ai-stream` | Streaming response utilities for hoocode AI | 14 | 600 / 0 | keep |
 | `ai-types` | Shared types for hoocode AI | 41 | 1422 / 0 | keep |
-| `ai-util` | Shared utilities for hoocode AI: JSON repair, hash, headers, sanitization, overflow detection | 14 | 3980 / 163 | keep |
+| `ai-util` | Shared utilities for hoocode AI: JSON repair, hash, headers, sanitization, overflow detection | 16 | 4058 / 163 | keep |
 
 ### Agent runtime (`agent-*`)
 
@@ -129,11 +131,11 @@ in those tables; the generator keeps each crate's Status by name.
 |---|---|---|---|---|
 | `agent-compaction` | Session compaction for hoocode agents | 3 | 1484 / 1355 | keep |
 | `agent-core` | Core agent runtime for hoocode agents | 2 | 2007 / 0 | keep |
-| `agent-harness` | Agent harness for hoocode agents | 6 | 3312 / 1085 | keep |
+| `agent-harness` | Agent harness for hoocode agents | 5 | 3312 / 1085 | keep |
 | `agent-loop` | Agent loop for hoocode agents | 1 | 3950 / 424 | keep |
 | `agent-mcp` | MCP client for hoocode agents on rmcp: stdio and Streamable HTTP servers, tool calls with progress, caps and deadlines | 3 | 2038 / 1990 | keep |
 | `agent-session` | Session trees for hoocode agents: entry format, storage, repositories | 2 | 2414 / 0 | keep |
-| `agent-types` | Shared types for hoocode agents | 24 | 1797 / 0 | keep |
+| `agent-types` | Shared types for hoocode agents | 25 | 1881 / 0 | keep |
 
 ### Coding agent (`code-*`, `app-server*`)
 
@@ -141,46 +143,47 @@ in those tables; the generator keeps each crate's Status by name.
 |---|---|---|---|---|
 | `app-server` | hoocode app-server: Codex app-server protocol over stdio and a Unix socket | 1 | 4460 / 3132 | keep |
 | `app-server-protocol` | Wire types for hoocode's app-server (Codex app-server protocol compatible) | 1 | 1872 / 0 | keep |
-| `code-agent-session` | AgentSession: the agent lifecycle shared by the hoocode run modes | 8 | 9859 / 8549 | keep |
+| `code-agent-session` | AgentSession: the agent lifecycle shared by the hoocode run modes | 8 | 9907 / 8573 | keep |
 | `code-auth` | Credential storage for the hoocode coding agent: auth.json API keys and OAuth tokens with locked refresh | 4 | 879 / 994 | keep |
+| `code-browser` | The built-in browser of the hoocode coding agent: one shared Chromium per session, one tab lease per agent, driven through the external agent-browser program | 1 | 5799 / 2547 | keep |
 | `code-capabilities` | Capability index for the hoocode coding agent: BM25 search over loaded skills, subagents and plugins (DocSearch) | 0 | 577 / 0 | keep |
-| `code-cli` | CLI argument parsing and mode dispatch for the hoocode coding agent | 1 | 13093 / 297 | keep |
-| `code-main` | Main entry point for the hoocode coding agent | 0 | 6 / 4066 | the `hoocode` binary |
+| `code-cli` | CLI argument parsing and mode dispatch for the hoocode coding agent | 1 | 13334 / 297 | keep |
+| `code-main` | Main entry point for the hoocode coding agent | 0 | 11 / 4494 | the `hoocode` binary |
 | `code-mcp` | MCP server discovery and folder/plugin trust for the hoocode coding agent: mcp.json sources, precedence, trust store and /mcp states (no MCP client here) | 3 | 2031 / 0 | keep |
 | `code-media` | Image handling for the hoocode coding agent: format sniffing, resize/re-encode for model input | 4 | 1779 / 608 | keep |
-| `code-models` | Model registry for the hoocode coding agent: built-in catalog plus models.json custom providers and overrides | 5 | 2269 / 1348 | keep |
-| `code-modes` | Modes for the hoocode coding agent: ask/plan/build/debug prompts, hoo-config.json, /mode /plan /grill /goal /approve | 4 | 1155 / 1107 | keep |
-| `code-native` | Tier C native plugin helpers for the hoocode coding agent: the per-session supervisor that downloads, starts, watches and restarts one helper process per plugin | 1 | 2401 / 1604 | keep |
-| `code-paths` | App identity, config directories and path helpers for the hoocode coding agent | 21 | 1145 / 475 | keep |
-| `code-permissions` | Permission gate for the hoocode coding agent: per-mode tool policy from hoo-config.json and approval prompts | 4 | 2564 / 2367 | keep |
+| `code-models` | Model registry for the hoocode coding agent: built-in catalog plus models.json custom providers and overrides | 5 | 2299 / 1362 | keep |
+| `code-modes` | Modes for the hoocode coding agent: ask/plan/build/debug prompts, hoo-config.json, /mode /plan /grill /goal /approve | 4 | 1190 / 1107 | keep |
+| `code-native` | Tier C native plugin helpers for the hoocode coding agent: the per-session supervisor that downloads, starts, watches and restarts one helper process per plugin | 1 | 2414 / 1635 | keep |
+| `code-paths` | App identity, config directories and path helpers for the hoocode coding agent | 20 | 1145 / 475 | keep |
+| `code-permissions` | Permission gate for the hoocode coding agent: per-mode tool policy from hoo-config.json and approval prompts | 4 | 2691 / 2367 | keep |
 | `code-plugins` | Plugins for the hoocode coding agent: loading Agent Plugins 1.0 and Claude plugin layouts (discovery, precedence, folder trust, and the skills and MCP servers they contribute), and installing them from git marketplaces | 5 | 5295 / 2783 | keep |
-| `code-prompts` | Prompt templates for the hoocode coding agent | 2 | 801 / 0 | keep |
-| `code-resources` | Resources for the hoocode coding agent: skills, prompt templates, slash commands, agent definitions, context files | 7 | 4474 / 3149 | keep |
+| `code-prompts` | Prompt templates for the hoocode coding agent | 2 | 787 / 0 | keep |
+| `code-resources` | Resources for the hoocode coding agent: skills, prompt templates, slash commands, agent definitions, context files | 7 | 4493 / 3166 | keep |
 | `code-rpc` | RPC mode for the hoocode coding agent | 2 | 1586 / 1056 | keep |
 | `code-scheduler` | Cron scheduler for the hoocode coding agent: the CronCreate, CronList and CronDelete tools and the store that fires due prompts | 2 | 2863 / 0 | keep |
 | `code-session` | Session handling for the hoocode coding agent | 6 | 2527 / 1121 | keep |
-| `code-settings` | Global and project settings.json for the hoocode coding agent | 9 | 2394 / 1920 | keep |
-| `code-subagents` | Subagent orchestration for the hoocode coding agent | 3 | 13503 / 13447 | keep |
+| `code-settings` | Global and project settings.json for the hoocode coding agent | 9 | 2417 / 1955 | keep |
+| `code-subagents` | Subagent orchestration for the hoocode coding agent | 3 | 13503 / 13444 | keep |
 | `code-task-store` | In-process task store for the hoocode coding agent (TodoWrite plan items, subagent runs) | 9 | 1170 / 0 | keep |
 | `code-tool-api` | Shared tool plumbing for the hoocode coding agent: tool definitions, output truncation, path resolution | 13 | 1157 / 125 | keep |
 | `code-tool-bash` | The Shell tool for the hoocode coding agent: shell resolution, process-tree kill, streamed and truncated output, background jobs (ShellOutput, ShellKill) | 5 | 3209 / 1911 | keep |
 | `code-tool-image` | The Image and Video tools for the hoocode coding agent: makes images and short videos in the background | 2 | 4513 / 2708 | keep |
-| `code-tool-search` | CodeSearch for the hoocode coding agent: ranked lexical code search (ripgrep libraries), fusion and reranking | 1 | 1958 / 1185 | keep |
-| `code-tools` | Coding tools for the hoocode coding agent | 4 | 1259 / 0 | keep |
+| `code-tool-web` | The WebFetch and WebSearch tools for the hoocode coding agent: read a page, search the web | 1 | 834 / 284 | keep |
+| `code-tools` | Coding tools for the hoocode coding agent | 4 | 1255 / 0 | keep |
 | `code-tools-fs` | File tools for the hoocode coding agent: read (with read-dedup) | 4 | 3628 / 2861 | keep |
 | `code-tools-optin` | Opt-in tools for the hoocode coding agent: TodoWrite, AskUserQuestion and the plugin tools | 4 | 975 / 1140 | keep |
 | `code-update` | Startup version check and self-update (`hoocode update`, `/update`) for the hoocode coding agent | 2 | 2207 / 0 | keep |
-| `code-wasm` | WASM extension host for the hoocode coding agent: runs internal-tier plugin components (hoocode:extension@0.1.0) in wasmtime with per-call instances, limits and a gated wasi:http | 1 | 2882 / 742 | keep |
+| `code-wasm` | WASM extension host for the hoocode coding agent: runs internal-tier plugin components (hoocode:extension@0.1.0) in wasmtime with per-call instances, limits and a gated wasi:http | 1 | 2810 / 742 | keep |
 
 ### Coding agent UI (`code-tui-*`)
 
 | Crate | Does | Used by | src / tests lines | Status |
 |---|---|---|---|---|
-| `code-tui-app` | The coding agent's interactive mode on the hoocode TUI | 1 | 31618 / 8890 | keep |
+| `code-tui-app` | The coding agent's interactive mode on the hoocode TUI | 1 | 31546 / 8786 | keep |
 | `code-tui-keybindings` | The coding agent's keyboard map: app keybindings, keybindings.json loading and hint text | 4 | 2033 / 2376 | keep |
-| `code-tui-selectors` | The coding agent's pickers and dialogs on the hoocode TUI | 1 | 10102 / 7276 | keep |
+| `code-tui-selectors` | The coding agent's pickers and dialogs on the hoocode TUI | 1 | 10101 / 7266 | keep |
 | `code-tui-theme` | Color themes for the hoocode coding agent's interactive mode | 6 | 3042 / 3383 | keep |
-| `code-tui-widgets` | The coding agent's chat transcript widgets on the hoocode TUI | 2 | 15750 / 12775 | keep |
+| `code-tui-widgets` | The coding agent's chat transcript widgets on the hoocode TUI | 2 | 15753 / 12776 | keep |
 
 ### TUI library (`tui-*`)
 
@@ -195,7 +198,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `tui-ratatui` | Generic ratatui adapter for the hoocode TUI: renders ratatui widgets into the line-based Component model (line helpers, palette, RatatuiComponent) | 3 | 1386 / 172 | keep |
 | `tui-render` | Differential rendering for the hoocode TUI | 7 | 5085 / 3101 | keep |
 | `tui-terminal` | Terminal abstraction for the hoocode TUI | 3 | 3340 / 343 | keep |
-| `tui-util` | Shared utilities for the hoocode TUI | 15 | 2495 / 682 | keep |
+| `tui-util` | Shared utilities for the hoocode TUI | 14 | 2495 / 682 | keep |
 
 ### Other
 

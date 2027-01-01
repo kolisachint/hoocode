@@ -219,10 +219,11 @@ fn the_renderer_comes_from_the_hint_not_the_name() {
     assert!(renderer_for("WebFetch", Some(&webtools("WebFetch")), Some("nope")).is_none());
     // MCP tools with no hint draw generically too.
     assert!(renderer_for("mcp__github__x", Some(&mcp_github("x")), None).is_none());
-    // A built-in draws by its built-in name; the web names are not built-ins any more.
+    // A built-in draws by its built-in name, the built-in web tools too.
     assert!(renderer_for("Read", Some(&ToolOrigin::BuiltIn), None).is_some());
-    assert!(renderer_for("WebFetch", Some(&ToolOrigin::BuiltIn), None).is_none());
-    assert!(builtin_tool_definition("WebFetch").is_none());
+    assert!(renderer_for("WebFetch", Some(&ToolOrigin::BuiltIn), None).is_some());
+    assert!(renderer_for("WebSearch", Some(&ToolOrigin::BuiltIn), None).is_some());
+    assert!(builtin_tool_definition("Lookup").is_none());
     // A call whose origin is not known draws by its built-in name.
     assert!(renderer_for("Read", None, None).is_some());
     assert!(hinted_definition(RENDER_WEB_FETCH).is_some());

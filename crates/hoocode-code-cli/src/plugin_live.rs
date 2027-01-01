@@ -346,6 +346,42 @@ mod tests {
         assert!(source(false).mcp_hub().is_none());
     }
 
+    /// The `/settings` switches reach a running session as a plugin change does: each one moves
+    /// the generation, and the next build adds or drops its tools.
+    #[test]
+    fn the_built_in_groups_follow_their_switches() {
+        hoocode_code_plugins::set_current(hoocode_code_plugins::PluginSet::default());
+        let source = source(true);
+        let names = || -> Vec<String> {
+            let (tools, notices) = source.tools(&[]);
+            assert!(notices.is_empty(), "{notices:?}");
+            tools.iter().map(|t| t.name.clone()).collect()
+        };
+        let set = |web: bool, browser: bool| {
+            let before = source.generation();
+            let mut settings = source.settings.lock().unwrap();
+            settings.set_enable_web(web);
+            settings.set_enable_browser(browser);
+            drop(settings);
+            assert_ne!(source.generation(), before);
+        };
+        assert!(names().is_empty());
+        set(true, false);
+        assert_eq!(names(), ["WebFetch", "WebSearch"]);
+        #[cfg(unix)]
+        {
+            set(false, true);
+            assert_eq!(names().len(), 8);
+            assert!(names().iter().all(|n| n.starts_with("browser_")));
+            assert_eq!(
+                hoocode_code_permissions::native_hint_for("hoo-browser", "browser_eval"),
+                Some(hoocode_code_permissions::NativeToolHint::Dangerous)
+            );
+        }
+        set(false, false);
+        assert!(names().is_empty());
+    }
+
     /// A plugin fixture with one tier C helper: `tool_name` with `permission`,
     /// `shared` as given, served by the `echo` stdio server.
     fn write_native_plugin(dir: &std::path::Path, name: &str, shared: bool, tool_name: &str) {

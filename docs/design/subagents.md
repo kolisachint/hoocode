@@ -75,7 +75,7 @@ Rules:
 
 - A writer has Edit, Write or Shell. Writers get the worktree instruction. Read-only agents do not.
 - Entries in an agent's `tools` or `disallowedTools` are selectors, matched on tool origin (plugins.md Naming and identity). `WebFetch` and `WebSearch` are the webtools plugin's own tool names. A name does not cover other plugin tools: to keep an agent off the network, deny `plugin:*`. Built in P2 (2026-11-19).
-- Built-in tool lists: general-purpose is `Read, Shell, Edit, Write, CodeSearch, plugin:*`. explore, plan, code-review and security-review have no plugin selector (plugin tools may write later).
+- Built-in tool lists: general-purpose is `Read, Shell, Edit, Write, WebFetch, WebSearch, Image, Video, plugin:*` (the web names match only while `enableWeb` is on, and `plugin:*` covers the built-in browser). explore and plan are `Read, Shell:read-only`; code-review and security-review are `Read, Shell`. explore, plan, code-review and security-review have no plugin selector (plugin tools may write later).
 - Every body ends with the final-answer rule. Custom bodies get `BASE_GUIDELINES` appended only at depth > 0. `--system-prompt` and `--light` still replace.
 - Child prompt is one wrapper, `Task: <prompt>` (`pool::child_prompt`). Run description is the call's first line, at most 60 characters, `"` replaced by `'`.
 - Code review and security review: Shell only for `git diff`, `git log`, `git show` (text rule; SA-3).
