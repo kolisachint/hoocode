@@ -222,13 +222,13 @@ async fn progress_events_drive_roster_activity() {
     progress(
         &pool,
         "run-1",
-        json!({"type": "tool_execution_start", "toolName": "CodeSearch"}),
+        json!({"type": "tool_execution_start", "toolName": "Read"}),
     );
-    assert_eq!(activity_of("run-1").as_deref(), Some("CodeSearch"));
+    assert_eq!(activity_of("run-1").as_deref(), Some("Read"));
     progress(
         &pool,
         "run-1",
-        json!({"type": "tool_execution_end", "toolName": "CodeSearch"}),
+        json!({"type": "tool_execution_end", "toolName": "Read"}),
     );
     assert_eq!(activity_of("run-1").as_deref(), Some(""));
 
@@ -252,7 +252,7 @@ async fn progress_events_drive_roster_activity() {
     progress(
         &pool,
         "run-1",
-        json!({"type": "tool_execution_start", "toolName": "CodeSearch"}),
+        json!({"type": "tool_execution_start", "toolName": "Read"}),
     );
     progress(
         &pool,
@@ -263,14 +263,14 @@ async fn progress_events_drive_roster_activity() {
         "task_done",
         json!({"agent_type": "explore", "task_id": "run-2"}),
     );
-    assert_eq!(activity_of("run-1").as_deref(), Some("CodeSearch"));
+    assert_eq!(activity_of("run-1").as_deref(), Some("Read"));
     assert_eq!(activity_of("run-2").as_deref(), Some(""));
 
     // a run with no roster row is a no-op
     progress(
         &pool,
         "ghost-run",
-        json!({"type": "tool_execution_start", "toolName": "CodeSearch"}),
+        json!({"type": "tool_execution_start", "toolName": "Read"}),
     );
     assert!(store.agents().iter().all(|a| a.id != "ghost-run"));
     dispose_subagent_pool();

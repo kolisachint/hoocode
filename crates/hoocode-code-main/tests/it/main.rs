@@ -1,4 +1,5 @@
 mod approval_note;
+mod built_in_tools;
 mod detached_park;
 mod ext_plugin;
 mod image_tool;

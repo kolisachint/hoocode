@@ -273,8 +273,34 @@ async fn restart_budget_goes_down() {
     helper.supervisor().shutdown().await.expect("shutdown");
 }
 
-/// The ready timeout fails cleanly when the process never serves: `/bin/sleep`
-/// starts fine but creates no socket.
+/// A helper that gives up while it starts ends the wait at once, with its own last words.
+#[tokio::test]
+async fn a_helper_that_exits_early_says_why() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let entry = crate::common::shell_entry(dir.path(), "quits", "echo 'no Chromium found' >&2");
+    let supervisor = Supervisor::new(
+        dir.path().join("home"),
+        vec![entry],
+        HashMap::new(),
+        SupervisorConfig {
+            ready_timeout: Duration::from_secs(30),
+            ..SupervisorConfig::for_tests()
+        },
+    )
+    .expect("supervisor");
+    let started = std::time::Instant::now();
+    let error = supervisor.ensure("quits").await.expect_err("it exited");
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(
+        error
+            .to_string()
+            .contains("quits could not start: no Chromium found"),
+        "{error}"
+    );
+}
+
+/// The ready timeout fails cleanly when the process never serves: it starts fine but creates no
+/// socket.
 #[tokio::test]
 async fn ready_timeout_errors_cleanly() {
     let dir = tempfile::tempdir().expect("tempdir");

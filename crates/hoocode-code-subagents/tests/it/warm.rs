@@ -37,8 +37,8 @@ while IFS= read -r line; do
       n=$((n + 1)); last=$(field message)
       respond prompt ""
       echo '{"type":"agent_start"}'
-      echo '{"type":"tool_execution_start","toolName":"CodeSearch"}'
-      echo '{"type":"tool_execution_end","toolName":"CodeSearch"}'
+      echo '{"type":"tool_execution_start","toolName":"Read"}'
+      echo '{"type":"tool_execution_end","toolName":"Read"}'
       if [ "$fail" = 1 ]; then
         echo '{"type":"turn_end","message":{"usage":{"input":11,"output":7},"stopReason":"error","errorMessage":"boom"}}'
       else
@@ -144,7 +144,7 @@ async fn reports_live_tool_activity_and_clears_it_at_the_end() {
         .await
         .unwrap();
     let seen = activity.lock().unwrap().clone();
-    assert!(seen.contains(&"CodeSearch".to_string()));
+    assert!(seen.contains(&"Read".to_string()));
     assert_eq!(seen.last().map(String::as_str), Some(""));
     pool.dispose().await;
 }

@@ -188,6 +188,32 @@ fn or_list<'a>(names: impl Iterator<Item = &'a str>) -> String {
     }
 }
 
+/// A `[group]` row of the Tools list: built-in tools that are off until the user wants them.
+struct ToolGroup {
+    id: &'static str,
+    label: &'static str,
+    description: &'static str,
+    enabled: fn(&SettingsManager) -> bool,
+    set: fn(&mut SettingsManager, bool),
+}
+
+const TOOL_GROUPS: [ToolGroup; 2] = [
+    ToolGroup {
+        id: "web",
+        label: "Web",
+        description: "WebFetch and WebSearch: read web pages and search the web. Each new site asks first.",
+        enabled: SettingsManager::enable_web,
+        set: SettingsManager::set_enable_web,
+    },
+    ToolGroup {
+        id: "browser",
+        label: "Browser",
+        description: "The browser_* tools: open pages in Chromium, click, type and take screenshots. Needs Chrome or Chromium; the first use downloads a small helper.",
+        enabled: SettingsManager::enable_browser,
+        set: SettingsManager::set_enable_browser,
+    },
+];
+
 impl Mode {
     /// `showSettingsSelector`: the `/settings` pane in the editor's slot,
     /// built from the live session.
@@ -197,19 +223,15 @@ impl Mode {
         self.session.settings().reload();
         let config = {
             let settings = self.session.settings();
-            // The `Image` and `Video` rows name their models from the reloaded settings.
-            let video_model = settings
-                .scoped_models()
-                .unwrap_or_default()
-                .into_iter()
-                .find(|e| e.video.is_some())
-                .map(|e| e.model);
-            let image_model = settings
-                .scoped_models()
-                .unwrap_or_default()
-                .into_iter()
-                .find(|e| e.image.is_some())
-                .map(|e| e.model);
+            // The model each of the `Image` and `Video` rows would use now.
+            let saved = settings.scoped_models().unwrap_or_default();
+            let available = self.session.get_available_models_with_media();
+            let model_of = |tool: MediaTool| {
+                let model = tool.pick(&saved, &available).ok()?;
+                Some(format!("{}/{}", model.provider, model.id))
+            };
+            let image_model = model_of(MediaTool::Image);
+            let video_model = model_of(MediaTool::Video);
             let disabled: HashSet<String> = settings.disabled_tools().into_iter().collect();
             let all_tools = self.session.get_all_tools();
             // Union so tools disabled at startup (absent from the live
@@ -251,13 +273,16 @@ impl Mode {
             SettingsConfig {
                 auto_compact: settings.compaction_enabled(),
                 tools,
-                tool_groups: vec![ToolGroupInfo {
-                    id: "embsearch".into(),
-                    label: "Semantic search".into(),
-                    description: "Semantic index layer fused into the always-on search tool."
-                        .into(),
-                    enabled: settings.enable_semantic_index(),
-                }],
+                tool_groups: TOOL_GROUPS
+                    .iter()
+                    .filter(|group| cfg!(unix) || group.id != "browser")
+                    .map(|group| ToolGroupInfo {
+                        id: group.id.into(),
+                        label: group.label.into(),
+                        description: group.description.into(),
+                        enabled: (group.enabled)(&settings),
+                    })
+                    .collect(),
                 // Resolved fresh on every open, never downloaded.
                 // Extension flags arrive with the extension runner (12.3).
                 flags: Vec::new(),
@@ -421,10 +446,11 @@ impl Mode {
                 self.finish_media_pick(MediaTool::Video, choice)
             }
             SettingsChange::ToolGroup { id, enabled } => {
-                // These gate tool creation: next session.
-                let mut settings = self.session.settings();
-                if id.as_str() == "embsearch" {
-                    settings.set_enable_semantic_index(enabled)
+                if let Some(group) = TOOL_GROUPS.iter().find(|g| g.id == id) {
+                    (group.set)(&mut self.session.settings(), enabled);
+                    // The tools join or leave now, as after a plugin change.
+                    self.session.refresh_plugins();
+                    self.show_session_plugin_notices();
                 }
             }
             SettingsChange::ToolOutputMaxBytes(bytes) => self

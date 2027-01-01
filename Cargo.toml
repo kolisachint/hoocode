@@ -35,6 +35,7 @@ members = [
     "crates/hoocode-agent-types",
 
     # Code namespace
+    "crates/hoocode-code-browser",
     "crates/hoocode-code-capabilities",
     "crates/hoocode-code-cli",
     "crates/hoocode-code-paths",
@@ -42,7 +43,7 @@ members = [
     "crates/hoocode-code-settings",
     "crates/hoocode-code-tool-bash",
     "crates/hoocode-code-tool-image",
-    "crates/hoocode-code-tool-search",
+    "crates/hoocode-code-tool-web",
     "crates/hoocode-code-scheduler",
     "crates/hoocode-code-task-store",
     "crates/hoocode-code-tools-optin",
@@ -130,13 +131,14 @@ hoocode-agent-mcp = { path = "crates/hoocode-agent-mcp" }
 hoocode-agent-session = { path = "crates/hoocode-agent-session" }
 hoocode-agent-types = { path = "crates/hoocode-agent-types" }
 
+hoocode-code-browser = { path = "crates/hoocode-code-browser" }
 hoocode-code-cli = { path = "crates/hoocode-code-cli" }
 hoocode-code-paths = { path = "crates/hoocode-code-paths" }
 hoocode-code-update = { path = "crates/hoocode-code-update" }
 hoocode-code-settings = { path = "crates/hoocode-code-settings" }
 hoocode-code-tool-bash = { path = "crates/hoocode-code-tool-bash" }
 hoocode-code-tool-image = { path = "crates/hoocode-code-tool-image" }
-hoocode-code-tool-search = { path = "crates/hoocode-code-tool-search" }
+hoocode-code-tool-web = { path = "crates/hoocode-code-tool-web" }
 hoocode-code-scheduler = { path = "crates/hoocode-code-scheduler" }
 hoocode-code-task-store = { path = "crates/hoocode-code-task-store" }
 hoocode-code-tools-optin = { path = "crates/hoocode-code-tools-optin" }
@@ -195,9 +197,6 @@ flate2 = "1"
 futures-executor = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["async-await-macro", "sink", "std"] }
 glob = "0.3"
-grep-matcher = "0.1"
-grep-regex = "0.1"
-grep-searcher = "0.1"
 http = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
@@ -242,6 +241,9 @@ uuid = { version = "1", features = ["v4", "v7"] }
 vt100 = "0.18"
 walkdir = "2"
 webpki-roots = "1"
+webtools-core = { version = "0.7.3", default-features = false }
+webtools-fetch = { version = "0.7.3", default-features = false }
+webtools-search = { version = "0.7.3", default-features = false }
 windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
 
 # WASM extension host (the only crate that links wasmtime; see docs/design/plugins.md).

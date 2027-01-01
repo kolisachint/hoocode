@@ -2,16 +2,14 @@
 //!
 //! The default bundle: `read`, `edit`, `write` from
 //! `hoocode-code-tools-fs`, `bash` from
-//! `hoocode-code-tool-bash` and `CodeSearch` from
-//! `hoocode-code-tool-search`. The free functions below (grep, find,
-//! ls, todo) are plain helpers, not tools. Web access is the webtools
-//! plugin (`WebFetch`, `WebSearch`), not this crate.
+//! `hoocode-code-tool-bash`. Code search is the shell (`rg`, `grep`, `find`). The
+//! free functions below (grep, find, ls, todo) are plain helpers, not tools. Web
+//! access is `hoocode-code-tool-web`.
 
 use hoocode_agent_types::{AgentTool, AgentToolResult};
 use hoocode_ai_types::{Content, TextContent};
 use hoocode_code_tool_api::{wrap_tool_definitions, ToolContextFactory, ToolDefinition};
 use hoocode_code_tool_bash::{create_bash_tool_definition, BashToolOptions};
-use hoocode_code_tool_search::{create_search_tool_definition, SearchToolOptions};
 use hoocode_code_tools_fs::{
     create_edit_tool_definition, create_read_tool_definition, create_write_tool_definition,
     EditToolOptions, ReadToolOptions, WriteToolOptions,
@@ -248,8 +246,8 @@ pub fn default_tools_with(
     )
 }
 
-/// The default coding bundle (`CODING_TOOL_NAMES`): Read, Shell, Edit, Write
-/// and CodeSearch, in hoocode's order. AskUserQuestion and the other extension
+/// The default coding bundle (`CODING_TOOL_NAMES`): Read, Shell, Edit and Write, in
+/// hoocode's order. AskUserQuestion and the other extension
 /// tools are registered by the CLI, after these.
 /// TodoWrite is an opt-in tool (10.2f).
 pub fn default_tool_definitions(
@@ -262,8 +260,7 @@ pub fn default_tool_definitions(
         create_read_tool_definition(cwd.clone(), read),
         create_bash_tool_definition(cwd.clone(), bash),
         create_edit_tool_definition(cwd.clone(), EditToolOptions::default()),
-        create_write_tool_definition(cwd.clone(), WriteToolOptions::default()),
-        create_search_tool_definition(cwd, SearchToolOptions::default()),
+        create_write_tool_definition(cwd, WriteToolOptions::default()),
     ]
 }
 

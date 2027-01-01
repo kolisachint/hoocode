@@ -23,12 +23,12 @@ fn field(merged: &HooConfig, mode: &str, key: &str) -> Value {
 #[test]
 fn uses_global_enabled_tools_when_project_has_none() {
     let m = merge_configs(
-        &cfg(json!({"modes": {"plan": {"enabled_tools": ["Read", "Shell", "CodeSearch"]}}})),
+        &cfg(json!({"modes": {"plan": {"enabled_tools": ["Read", "Shell", "TodoWrite"]}}})),
         &cfg(json!({})),
     );
     assert_eq!(
         field(&m, "plan", "enabled_tools"),
-        json!(["Read", "Shell", "CodeSearch"])
+        json!(["Read", "Shell", "TodoWrite"])
     );
 }
 
@@ -36,11 +36,11 @@ fn uses_global_enabled_tools_when_project_has_none() {
 fn project_enabled_tools_overrides_global() {
     let m = merge_configs(
         &cfg(json!({"modes": {"plan": {"enabled_tools": ["Read", "Shell"]}}})),
-        &cfg(json!({"modes": {"plan": {"enabled_tools": ["Read", "CodeSearch"]}}})),
+        &cfg(json!({"modes": {"plan": {"enabled_tools": ["Read", "TodoWrite"]}}})),
     );
     assert_eq!(
         field(&m, "plan", "enabled_tools"),
-        json!(["Read", "CodeSearch"])
+        json!(["Read", "TodoWrite"])
     );
 }
 

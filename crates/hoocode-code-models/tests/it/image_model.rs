@@ -54,9 +54,20 @@ fn available() -> Vec<Model> {
 }
 
 #[test]
-fn no_image_entry_says_how_to_set_one() {
-    let err = pick_image_model(&[entry("openai-codex/gpt-6-luna")], &available()).unwrap_err();
-    assert!(err.starts_with("No image model is set"), "{err}");
+fn with_no_image_entry_the_first_verified_model_with_a_login_is_used() {
+    let picked = pick_image_model(&[entry("openai/gpt-5")], &available()).unwrap();
+    assert_eq!(
+        (&*picked.provider, &*picked.id),
+        ("openai-codex", "gpt-6-luna")
+    );
+    // With no login that can make one, the text says which to add.
+    let chat_only = [model("openai", "gpt-5")];
+    let err = pick_image_model(&[], &chat_only).unwrap_err();
+    assert!(
+        err.starts_with("No login has a model that makes images"),
+        "{err}"
+    );
+    assert!(err.contains("openai-codex"), "{err}");
 }
 
 #[test]
@@ -255,10 +266,13 @@ fn a_video_model_is_for_the_video_tool_and_not_for_chat() {
     let picked = pick_video_model(&entries, &all).unwrap();
     assert!(picked.is_video_only());
     assert!(resolve_scoped_models(&entries, &all).is_empty());
-    assert!(pick_image_model(&entries, &all).is_err());
+    let image = pick_image_model(&entries, &all).unwrap();
+    assert!(!image.is_video_only(), "{}", image.id);
 
-    let err = pick_video_model(&[entry("magic-hour/ltx-2.5")], &all).unwrap_err();
-    assert!(err.starts_with("No video model is set."), "{err}");
+    // With no video entry, a login that can make one is enough.
+    assert!(pick_video_model(&[], &all).unwrap().is_video_only());
+    let err = pick_video_model(&[], &[]).unwrap_err();
+    assert!(err.contains("Use /login for magic-hour"), "{err}");
     let err = pick_video_model(&[video_entry("openai/gpt-5")], &all).unwrap_err();
     assert!(err.contains("not verified for video"), "{err}");
 }

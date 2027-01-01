@@ -63,14 +63,13 @@ const THINKING_LEVELS: [ThinkingLevel; 5] = [
 ];
 
 /// Tools active by default, in the order the model sees them: Read, Shell,
-/// Edit, Write, CodeSearch, AskUserQuestion and the Cron tools. The
+/// Edit, Write, AskUserQuestion and the Cron tools. The
 /// rest follow.
-pub const DEFAULT_ACTIVE_TOOL_NAMES: [&str; 9] = [
+pub const DEFAULT_ACTIVE_TOOL_NAMES: [&str; 8] = [
     "Read",
     "Shell",
     "Edit",
     "Write",
-    "CodeSearch",
     "AskUserQuestion",
     "CronCreate",
     "CronList",
@@ -448,6 +447,9 @@ struct DefinitionEntry {
     source: ToolSource,
 }
 
+/// Whether `Image` or `Video` (by name) has a model it can use now.
+pub type MediaReady = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// Mutable session state (the TS private fields).
 #[derive(Default)]
 struct State {
@@ -466,6 +468,10 @@ struct State {
     subagent: bool,
     /// Plugin tools as the attached plugin source last built them (PL-4).
     plugin_tools: Vec<ToolDefinition>,
+    /// Whether `Image` or `Video` has a model (see `set_media_ready`).
+    media_ready: Option<MediaReady>,
+    /// `Image` and `Video` while they are on and asked for, but have no model.
+    media_held: Vec<String>,
     /// Tools an app-server client registered (`ToolOrigin::Client`), see `set_client_tools`.
     client_tools: Vec<ToolDefinition>,
     /// Standing instructions an app-server client gave (`developerInstructions`), see
@@ -1630,12 +1636,30 @@ impl AgentSession {
     ///
     /// Every activation passes here, so this is where the built-in `Image` and `Video`
     /// tools stay out while `enableImage` / `enableVideo` is off (they are then in neither
-    /// the schema nor the prompt). This takes the settings lock: a caller must not hold it.
+    /// the schema nor the prompt). One that is on but has no model to work with stays out too,
+    /// and joins when a login brings one (see [`set_media_ready`](Self::set_media_ready)). This
+    /// takes the settings lock: a caller must not hold it.
     pub fn set_active_tools_by_name(&self, tool_names: &[String]) {
         let (image_on, video_on) = {
             let settings = lock(&self.inner.settings);
             (settings.enable_image(), settings.enable_video())
         };
+        let (ready, waiting) = {
+            let state = lock(&self.inner.state);
+            (state.media_ready.clone(), state.media_held.clone())
+        };
+        // A caller that passes the active names on leaves out a tool that waits for a model: it
+        // keeps waiting.
+        let asked = |name: &str| tool_names.iter().chain(&waiting).any(|n| n == name);
+        let no_model = |name: &str| ready.as_ref().is_some_and(|ready| !ready(name));
+        let held: Vec<String> = [(IMAGE_TOOL, image_on), (VIDEO_TOOL, video_on)]
+            .into_iter()
+            .filter(|(name, on)| *on && asked(name) && no_model(name))
+            .map(|(name, _)| name.to_owned())
+            .collect();
+        let image_on = image_on && !held.iter().any(|n| n == IMAGE_TOOL);
+        let video_on = video_on && !held.iter().any(|n| n == VIDEO_TOOL);
+        lock(&self.inner.state).media_held = held;
         let (tools, valid_names): (Vec<AgentTool>, Vec<String>) = {
             let state = lock(&self.inner.state);
             tool_names
@@ -1658,9 +1682,29 @@ impl AgentSession {
         lock(&self.inner.state).runtime_context_dirty = true;
     }
 
-    /// Attach the session's MCP servers. With `auto_activate`, a tool that appears is
-    /// active at once; a mode that restricts the active tools passes `false`. `dispose`
-    /// shuts the hub down.
+    /// Tells the session how to know whether `Image` or `Video` (by name) has a model it can use.
+    /// Without this, a tool that is on is always active.
+    pub fn set_media_ready(&self, ready: MediaReady) {
+        lock(&self.inner.state).media_ready = Some(ready);
+        self.set_active_tools_by_name(&self.get_active_tool_names());
+    }
+
+    /// Activates `Image` or `Video` when it was waiting for a model and now has one (the user
+    /// logged in). Runs before each prompt, with the plugin refresh.
+    fn activate_ready_media(&self) {
+        let (held, ready) = {
+            let state = lock(&self.inner.state);
+            (state.media_held.clone(), state.media_ready.clone())
+        };
+        let Some(ready) = ready else { return };
+        if !held.iter().any(|name| ready(name)) {
+            return;
+        }
+        let mut active = self.get_active_tool_names();
+        active.extend(held);
+        self.set_active_tools_by_name(&active);
+    }
+
     /// Marks the session a subagent (`--task-id`, or a depth above 0). A subagent exposes no
     /// plugin MCP tool, even from a hub that has one (`docs/design/subagents.md`). Set before the
     /// hub is attached.
@@ -1668,6 +1712,9 @@ impl AgentSession {
         lock(&self.inner.state).subagent = subagent;
     }
 
+    /// Attach the session's MCP servers. With `auto_activate`, a tool that appears is
+    /// active at once; a mode that restricts the active tools passes `false`. `dispose`
+    /// shuts the hub down.
     pub fn attach_mcp(&self, hub: Arc<McpHub>, auto_activate: bool) {
         *lock(&self.inner.mcp) = Some(hub);
         lock(&self.inner.state).mcp_auto_active = auto_activate;
@@ -1714,6 +1761,7 @@ impl AgentSession {
 
     /// [`refresh_plugins`](Self::refresh_plugins), returning the new MCP hub when it built one.
     fn refresh_plugins_swapped(&self) -> Option<Arc<McpHub>> {
+        self.activate_ready_media();
         let source = lock(&self.inner.plugin_source).clone()?;
         // Read the generation before building: a change made meanwhile is built next time.
         let generation = source.generation();

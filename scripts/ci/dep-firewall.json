@@ -16,12 +16,6 @@
     "partial-json-fixer": [
       "hoocode-ai-util"
     ],
-    "grep-searcher": [
-      "hoocode-code-tool-search"
-    ],
-    "grep-regex": [
-      "hoocode-code-tool-search"
-    ],
     "process-wrap": [
       "hoocode-code-tool-bash"
     ],
@@ -83,7 +77,8 @@
       "hoocode-app-server"
     ],
     "rmcp": [
-      "hoocode-agent-mcp"
+      "hoocode-agent-mcp",
+      "hoocode-code-browser"
     ],
     "memory-stats": [
       "hoocode-runtime"

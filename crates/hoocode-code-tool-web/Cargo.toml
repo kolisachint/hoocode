@@ -1,0 +1,38 @@
+[package]
+name = "hoocode-code-tool-web"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "The WebFetch and WebSearch tools for the hoocode coding agent: read a page, search the web"
+readme = "README.md"
+
+[package.metadata.hoocode]
+publish = false
+
+[lib]
+# This crate has no doctests; skip the rustdoc test build (build-speed D4).
+doctest = false
+
+[dependencies]
+hoocode-agent-types = { workspace = true }
+hoocode-ai-types = { workspace = true }
+hoocode-ai-util = { workspace = true }
+hoocode-code-tool-api = { workspace = true }
+hoocode-runtime = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+webtools-core = { workspace = true }
+webtools-fetch = { workspace = true }
+webtools-search = { workspace = true }
+
+[dev-dependencies]
+flate2 = { workspace = true }
+
+# Byte-index slices of text are a panic risk on multi-byte input.
+[lints.clippy]
+string_slice = "warn"

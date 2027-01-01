@@ -4,7 +4,7 @@
 use crate::diagnostics::{DiagnosticType, ResourceDiagnostic};
 use crate::frontmatter::parse_frontmatter;
 use crate::js::js_string;
-use hoocode_agent_types::ToolSelector;
+use hoocode_agent_types::{upgrade_allow_list, ToolSelector, READ_ONLY_SHELL};
 use serde_json::Value;
 
 const MAX_NAME_LENGTH: usize = 64;
@@ -24,7 +24,7 @@ pub enum AgentSource {
 pub const MODEL_INHERIT: &str = "inherit";
 
 /// `HOOCODE_TOOL_NAMES`: built-in tools an agent's `tools` list is normalized against.
-pub const HOOCODE_TOOL_NAMES: &[&str] = &["Shell", "Edit", "Read", "CodeSearch", "Write"];
+pub const HOOCODE_TOOL_NAMES: &[&str] = &["Shell", "Edit", "Read", "Write"];
 
 /// `TASK_TOOL_NAME`: the subagent tool's canonical name (`Agent`).
 pub const TASK_TOOL_NAME: &str = "Agent";
@@ -40,11 +40,12 @@ pub const CLAUDE_TOOL_ALIASES: &[(&str, &str)] = &[
     ("edit", "Edit"),
     ("bash", "Shell"),
     ("shell", "Shell"),
-    ("codesearch", "CodeSearch"),
-    ("grep", "CodeSearch"),
-    ("glob", "CodeSearch"),
-    ("find", "CodeSearch"),
-    // Web access is the webtools plugin (PL-12). Its tools are named `WebFetch` and `WebSearch`.
+    // hoocode has no search tool of its own: an agent that lists one gets Shell for commands that
+    // only read, so it can search and still change nothing.
+    ("codesearch", READ_ONLY_SHELL),
+    ("grep", READ_ONLY_SHELL),
+    ("glob", READ_ONLY_SHELL),
+    ("find", READ_ONLY_SHELL),
     ("webfetch", "WebFetch"),
     ("websearch", "WebSearch"),
 ];
@@ -161,7 +162,19 @@ pub fn normalize_tools(
     value: &Value,
     file_path: Option<&str>,
 ) -> (Vec<String>, Vec<ResourceDiagnostic>) {
-    normalize(value, file_path, true)
+    let (tools, diagnostics) = normalize(value, file_path, true);
+    (upgrade_allow_list(tools), diagnostics)
+}
+
+/// An agent's `disallowedTools`: as [`normalize_tools`], without the search names. hoocode has no
+/// search tool to deny, and a read-only Shell entry here would deny the whole Shell.
+pub fn normalize_denied_tools(
+    value: &Value,
+    file_path: Option<&str>,
+) -> (Vec<String>, Vec<ResourceDiagnostic>) {
+    let (mut tools, diagnostics) = normalize(value, file_path, true);
+    tools.retain(|t| t != READ_ONLY_SHELL);
+    (tools, diagnostics)
 }
 
 /// The skills' `allowed-tools`: as [`normalize_tools`], but a name with no alias is dropped with
@@ -170,7 +183,8 @@ pub fn normalize_skill_tools(
     value: &Value,
     file_path: Option<&str>,
 ) -> (Vec<String>, Vec<ResourceDiagnostic>) {
-    normalize(value, file_path, false)
+    let (tools, diagnostics) = normalize(value, file_path, false);
+    (upgrade_allow_list(tools), diagnostics)
 }
 
 fn normalize(
@@ -192,7 +206,7 @@ fn normalize(
         if ToolSelector::parse(&raw).is_err() {
             diagnostics.push(ResourceDiagnostic::error(
                 format!(
-                    "tool \"{raw}\" is not a tool name or a selector (plugin:<p>, plugin:<p>/<Tool>, plugin:*, mcp:<s>, mcp:<s>/<tool>, mcp:*); the agent definition is rejected"
+                    "tool \"{raw}\" is not a tool name or a selector (plugin:<p>, plugin:<p>/<Tool>, plugin:*, mcp:<s>, mcp:<s>/<tool>, mcp:*, Shell:read-only); the agent definition is rejected"
                 ),
                 file_path,
             ));
@@ -202,6 +216,11 @@ fn normalize(
         // so a subagent can be given those tools. Whether any exists is decided when the session
         // starts.
         if raw.contains(':') {
+            let raw = if raw.eq_ignore_ascii_case(READ_ONLY_SHELL) {
+                READ_ONLY_SHELL.to_owned()
+            } else {
+                raw
+            };
             if !resolved.contains(&raw) {
                 resolved.push(raw);
             }
@@ -295,7 +314,7 @@ pub fn parse_agent_definition(
         .get("disallowedTools")
         .filter(|v| !v.is_null())
         .and_then(|v| {
-            let (tools, d) = normalize_tools(v, file_path);
+            let (tools, d) = normalize_denied_tools(v, file_path);
             diagnostics.extend(d);
             (!tools.is_empty()).then_some(tools)
         });

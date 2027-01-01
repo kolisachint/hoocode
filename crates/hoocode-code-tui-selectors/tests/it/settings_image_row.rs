@@ -161,7 +161,7 @@ fn the_image_detail_names_the_tagged_model() {
 }
 
 #[test]
-fn the_image_detail_says_no_model_is_set_yet() {
+fn the_image_detail_says_that_no_login_can_make_images() {
     let _g = lock();
     let pane = SettingsSelectorComponent::new(config(false, None), ignore);
     let (_handle, tools) = tools_pane(&pane);
@@ -169,7 +169,7 @@ fn the_image_detail_says_no_model_is_set_yet() {
     assert_eq!(
         description,
         "Let the model create and edit images. Each image asks first.\n\
-         No image model yet: turning this on asks for one."
+         No login can make images yet: use /login to add one."
     );
 }
 

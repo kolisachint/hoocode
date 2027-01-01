@@ -684,14 +684,14 @@ const GROUP_PREFIX: &str = "group:";
 const IMAGE_TOOL: &str = "Image";
 
 /// The `Image` row's detail: what the tool does, the model it uses or that
-/// none is set yet, then the project-pinned note (`pinned`, with its lead space).
+/// no login has one, then the project-pinned note (`pinned`, with its lead space).
 fn image_row_detail(image_model: Option<&str>, pinned: &str) -> String {
     let model = match image_model {
         Some(model) => format!(
             "Model: {model}. Change it in /scoped-models: select a model and press {}.",
             key_text("app.models.image")
         ),
-        None => "No image model yet: turning this on asks for one.".to_string(),
+        None => "No login can make images yet: use /login to add one.".to_string(),
     };
     format!("Let the model create and edit images. Each image asks first.\n{model}{pinned}")
 }
@@ -706,7 +706,7 @@ fn video_row_detail(video_model: Option<&str>, pinned: &str) -> String {
             "Model: {model}. Change it in /scoped-models: select a model and press {}.",
             key_text("app.models.video")
         ),
-        None => "No video model yet: turning this on asks for one.".to_string(),
+        None => "No login can make videos yet: use /login to add one.".to_string(),
     };
     format!(
         "Let the model create short videos. Each one costs money and asks first.\n{model}{pinned}"
@@ -724,7 +724,6 @@ pub fn tool_row_sort_key(name: &str) -> &str {
         "Edit" => "edit",
         "Read" => "read",
         "Write" => "write",
-        "CodeSearch" => "SearchCodebase",
         "AskUserQuestion" => "ask_options",
         "Agent" => "Task",
         "AgentOutput" => "TaskOutput",
@@ -764,7 +763,7 @@ fn tools_submenu(
             &id,
             &format!("[group] {}", group.label),
             format!(
-                "{} Governs whether these tools exist; applies on the next session.",
+                "{} Applies from the next message, in every session.",
                 group.description
             ),
             if group.enabled { "on" } else { "off" }.into(),
@@ -1913,7 +1912,7 @@ impl SettingsSelectorComponent {
                 Leaf::opens(
                     "tools",
                     "Tools",
-                    "Enable or disable tools and tool groups (web, semantic search), each priced by what its schema costs per turn. Changes persist across sessions.",
+                    "Enable or disable tools and tool groups (web, browser), each priced by what its schema costs per turn. Changes persist across sessions.",
                     tools_summary(&config.tools),
                     Rc::new(move |_current: &str, slot: DoneSlot| {
                         let tool_callback = callback.clone();

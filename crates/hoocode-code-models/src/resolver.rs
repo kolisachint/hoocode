@@ -401,15 +401,43 @@ pub fn resolve_scoped_models(entries: &[ScopedEntry], available: &[Model]) -> Ve
     resolved
 }
 
-/// The model the `Image` tool generates with: the entry with `image` set. It
+/// The models of `verified` (`provider`, `id`, in order of preference) that are in `available`:
+/// the first, or the text that says which login is missing.
+fn first_verified<'a>(
+    what: &str,
+    verified: impl Iterator<Item = (&'a str, &'a str)> + Clone,
+    available: &[Model],
+) -> Result<Model, String> {
+    let found = verified.clone().find_map(|(provider, id)| {
+        available
+            .iter()
+            .find(|m| m.provider == provider && m.id == id)
+    });
+    found.cloned().ok_or_else(|| {
+        let mut providers: Vec<&str> = Vec::new();
+        for (provider, _) in verified {
+            if !providers.contains(&provider) {
+                providers.push(provider);
+            }
+        }
+        format!(
+            "No login has a model that makes {what}. Use /login for {}.",
+            providers.join(" or ")
+        )
+    })
+}
+
+/// The model the `Image` tool generates with: the entry with `image` set, or with no such entry
+/// the first verified image model a login can use. A set entry
 /// must be signed in (`available` is auth-filtered) and verified for images
 /// (`hoocode_ai_models::image_model`). Each `Err` is the text the user reads.
 pub fn pick_image_model(entries: &[ScopedEntry], available: &[Model]) -> Result<Model, String> {
     let Some(entry) = entries.iter().find(|e| e.image.is_some()) else {
-        return Err(
-            "No image model is set. The user can pick one in /settings (Tools, Image) or /scoped-models."
-                .into(),
-        );
+        let verified = hoocode_ai_models::image_models();
+        let verified = verified
+            .iter()
+            .map(|m| (m.provider.as_str(), m.id.as_str()));
+        return first_verified("images", verified, available);
     };
     let (provider, id) = entry.model.split_once('/').unwrap_or(("", &entry.model));
     if provider.is_empty() {
@@ -442,15 +470,17 @@ pub fn pick_image_model(entries: &[ScopedEntry], available: &[Model]) -> Result<
     Ok(model.clone())
 }
 
-/// The model the `Video` tool generates with: the entry with `video` set. It must be signed
+/// The model the `Video` tool generates with: the entry with `video` set, or else the first
+/// verified video model a login can use, as [`pick_image_model`]. A set entry must be signed
 /// in (`available` is auth-filtered) and verified for video
 /// (`hoocode_ai_models::video_model`). Each `Err` is the text the user reads.
 pub fn pick_video_model(entries: &[ScopedEntry], available: &[Model]) -> Result<Model, String> {
     let Some(entry) = entries.iter().find(|e| e.video.is_some()) else {
-        return Err(
-            "No video model is set. The user can pick one in /settings (Tools, Video) or /scoped-models."
-                .into(),
-        );
+        let verified = hoocode_ai_models::video_models();
+        let verified = verified
+            .iter()
+            .map(|m| (m.provider.as_str(), m.id.as_str()));
+        return first_verified("videos", verified, available);
     };
     let (provider, id) = entry.model.split_once('/').unwrap_or(("", &entry.model));
     if provider.is_empty() {

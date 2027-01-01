@@ -160,10 +160,15 @@ pub fn echo_entry(dir: &Path, plugin: &str, exe: &Path) -> NativeHelperEntry {
     }
 }
 
-/// A helper entry that starts `/bin/sleep 30`: spawns fine, never serves.
+/// A helper entry that sleeps: spawns fine, never serves.
 pub fn sleep_entry(dir: &Path) -> NativeHelperEntry {
-    let mut entry = echo_entry(dir, "sleep", Path::new("/bin/sleep"));
-    entry.helper.launch.args = vec!["30".to_owned()];
+    shell_entry(dir, "sleep", "exec sleep 30")
+}
+
+/// A helper entry that runs `script` in a shell.
+pub fn shell_entry(dir: &Path, plugin: &str, script: &str) -> NativeHelperEntry {
+    let mut entry = echo_entry(dir, plugin, Path::new("/bin/sh"));
+    entry.helper.launch.args = vec!["-c".to_owned(), script.to_owned()];
     entry
 }
 

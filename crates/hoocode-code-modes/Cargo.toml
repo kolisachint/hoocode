@@ -17,6 +17,7 @@ publish = false
 doctest = false
 
 [dependencies]
+hoocode-agent-types = { workspace = true }
 hoocode-code-agent-session = { workspace = true }
 hoocode-code-paths = { workspace = true }
 serde_json = { workspace = true }

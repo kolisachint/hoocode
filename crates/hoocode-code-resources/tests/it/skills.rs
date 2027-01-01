@@ -383,14 +383,14 @@ fn ignore_files_plugin_roots_allowed_tools_and_namespaces() {
     assert_eq!(names, ["keep", "loose"]);
     assert_eq!(
         r.skills[0].allowed_tools,
-        Some(vec!["Read".to_string(), "CodeSearch".to_string()])
+        Some(vec!["Read".to_string(), "Shell:read-only".to_string()])
     );
     assert!(any_contains(
         &r.diagnostics,
         "tool \"NotebookEdit\" has no hoocode equivalent"
     ));
     let prompt = format_skills_for_prompt(&r.skills);
-    assert!(prompt.contains("    <tools>Read, CodeSearch</tools>\n"));
+    assert!(prompt.contains("    <tools>Read, Shell:read-only</tools>\n"));
 
     let mut opts = options(vec![format!("{root}/keep")], false);
     opts.namespaces

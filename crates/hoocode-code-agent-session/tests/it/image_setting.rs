@@ -4,6 +4,8 @@
 
 use crate::common::{text_result, tool, Harness, HarnessOptions};
 use hoocode_code_tool_api::ToolDefinition;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 const IMAGE_SNIPPET: &str = "Make and edit images in the background";
 
@@ -107,12 +109,34 @@ fn video_follows_enable_video() {
         custom_tools: vec![video],
         ..Default::default()
     });
-    let mut active = h.session.get_active_tool_names();
-    assert!(!active.contains(&"Video".into()), "off by default");
-    h.session.settings().set_enable_video(true);
-    active.push("Video".into());
+    let active = h.session.get_active_tool_names();
+    assert!(active.contains(&"Video".into()), "on by default");
+    h.session.settings().set_enable_video(false);
     h.session.set_active_tools_by_name(&active);
-    assert!(h.session.get_active_tool_names().contains(&"Video".into()));
+    assert!(!h.session.get_active_tool_names().contains(&"Video".into()));
+}
+
+/// With no model to use, the tool costs nothing. It joins at the next prompt after a login.
+#[test]
+fn image_waits_for_a_model() {
+    let h = image_harness(true);
+    let logged_in = Arc::new(AtomicBool::new(false));
+    let ready = logged_in.clone();
+    h.session
+        .set_media_ready(Arc::new(move |_| ready.load(Ordering::SeqCst)));
+    let active = || h.session.get_active_tool_names().contains(&"Image".into());
+    assert!(!active());
+    assert!(!image_listed_in_prompt(&h));
+    // Another change to the active tools does not lose the wait.
+    h.session
+        .set_active_tools_by_name(&h.session.get_active_tool_names());
+    h.session.refresh_plugins();
+    assert!(!active());
+
+    logged_in.store(true, Ordering::SeqCst);
+    h.session.refresh_plugins();
+    assert!(active());
+    assert!(image_listed_in_prompt(&h));
 }
 
 #[test]

@@ -6,6 +6,7 @@
 //! actual LLM-backed sessions.
 
 use crate::args::Mode;
+use crate::bundled;
 use crate::native_child;
 use crate::native_tools::{self, NativeHolder};
 use crate::plugin_live;
@@ -712,13 +713,18 @@ fn build_permission_gate(
     interactive: bool,
     cwd: &std::path::Path,
 ) -> Arc<dyn PermissionGate> {
+    let read_only_shell = args
+        .tools
+        .as_deref()
+        .is_some_and(hoocode_agent_types::shell_is_read_only);
     if !interactive && relays_clearance(args) {
         // A subagent child has no screen, so it asks its parent. Without the
         // relay (it is installed at startup) the headless channel decides.
         if let Some(relay) = hoocode_code_subagents::instance::clearance_relay() {
             return Arc::new(
                 HooPermissionGate::new(cwd.to_path_buf(), ApprovalChannel::Ui, None)
-                    .with_relay(relay),
+                    .with_relay(relay)
+                    .with_read_only_shell(read_only_shell),
             );
         }
     }
@@ -730,7 +736,10 @@ fn build_permission_gate(
     } else {
         (print_approval_channel(args), None)
     };
-    let gate = Arc::new(HooPermissionGate::new(cwd.to_path_buf(), channel, ui));
+    let gate = Arc::new(
+        HooPermissionGate::new(cwd.to_path_buf(), channel, ui)
+            .with_read_only_shell(read_only_shell),
+    );
     if channel == ApprovalChannel::Detached {
         let _ = DETACHED_PARK_GATE.set(gate.clone());
     }
@@ -1032,6 +1041,11 @@ fn assemble_session(
     auto_name: AutoNameMode,
 ) -> (AgentSession, AgentSessionServices) {
     let light = args.light.unwrap_or_else(|| settings.light());
+    // The plugins as the session uses them: the built-in browser and web tools, when on, take
+    // the place of the plugins they came from. Skills still come from the installed plugins.
+    let installed = plugins;
+    let (effective, _) = bundled::effective(installed, bundled::Switches::of(&settings));
+    let plugins = &effective;
     // The gate is built here, not at `create_agent_session`, so the plugin tools' network
     // calls can ask the same one (see `ext_tools`).
     // The app-server installs its own gate and `AskUserQuestion` host in its sessions.
@@ -1179,19 +1193,18 @@ fn assemble_session(
     );
     let settings = Arc::new(Mutex::new(settings));
     let model_registry = Arc::new(registry);
-    if image_tool_wanted(args, interactive, is_app_server, light) {
-        custom.push(image_tool(
-            &cwd,
-            model_registry.clone(),
-            auth.clone(),
-            settings.clone(),
-        ));
-        // Video follows the same rule: someone is there to approve each create.
-        custom.push(video_tool(&cwd, model_registry.clone(), auth.clone()));
+    let media = media_tools_wanted(light).then(|| MediaModels {
+        cwd: cwd.clone(),
+        registry: model_registry.clone(),
+        auth: auth.clone(),
+    });
+    if let Some(media) = &media {
+        custom.push(image_tool(media, settings.clone()));
+        custom.push(video_tool(media));
     }
     let plugin_settings = settings.clone();
     let plugin_gate = gate.clone();
-    let resources = resource_loader(args, light, &cwd, &agent_dir, &settings, plugins);
+    let resources = resource_loader(args, light, &cwd, &agent_dir, &settings, installed);
     if subagents_on {
         resources
             .loader()
@@ -1267,6 +1280,9 @@ fn assemble_session(
     if let Some(tools) = mode_tools {
         session.set_active_tools_by_name(&tools);
     }
+    if let Some(media) = media {
+        session.set_media_ready(Arc::new(move |tool| media.ready(tool)));
+    }
     // Plugin tools and the plugin MCP servers follow the plugins from here on (PL-4). Attached
     // before the MCP hub, which the source's refresh replaces only when one is attached.
     let ext = ext_tools_wanted(args, light);
@@ -1296,17 +1312,23 @@ fn assemble_session(
     }
     // A `--tools` name that matches no tool allows nothing: say so at spawn (plugins.md, Naming
     // and identity). Checked after the plugin tools attach, so a plugin tool's name matches.
+    // A built-in tool that is off says so, and only here: a subagent's list names the tools its
+    // agent can use, on or off.
     for name in session.unmatched_tool_names() {
-        diagnostics.push((
-            DiagnosticKind::Warning,
-            format!("tool \"{name}\" in the tool list matches no tool and is ignored"),
-        ));
+        let notice = match bundled::off_notice(&name) {
+            Some(_) if in_subagent => continue,
+            Some(notice) => notice,
+            None => format!("tool \"{name}\" in the tool list matches no tool and is ignored"),
+        };
+        diagnostics.push((DiagnosticKind::Warning, notice));
     }
     // A deny that names no tool denies nothing. The subagent pool adds the plugin lifecycle
     // tools to every child's deny list, and a child never registers them, so those names are
     // left out here rather than warning on every spawn.
     for name in session.unmatched_denied_tool_names() {
-        if hoocode_code_tools_optin::PLUGIN_TOOL_NAMES.contains(&name.as_str()) {
+        if hoocode_code_tools_optin::PLUGIN_TOOL_NAMES.contains(&name.as_str())
+            || bundled::off_notice(&name).is_some()
+        {
             continue;
         }
         diagnostics.push((
@@ -1326,23 +1348,58 @@ fn assemble_session(
     (session, services)
 }
 
-/// Whether this process registers the built-in `Image` and `Video` tools. They are then
-/// registered even with `enableImage` / `enableVideo` off, so the setting can turn it on live (the session keeps it out of the
-/// active set while it is off). Only the interactive TUI, a root rpc process and the app-server:
-/// never print, json, the light preset, a subagent child, a warm worker or a detached run.
-fn image_tool_wanted(args: &Args, interactive: bool, is_app_server: bool, light: bool) -> bool {
-    let in_subagent = args.task_id.is_some()
-        || hoocode_code_subagents::depth::current_subagent_depth(
-            &hoocode_code_subagents::depth::ProcessEnv,
-        ) > 0;
-    if light
-        || in_subagent
+/// Whether this process registers the built-in `Image` and `Video` tools. They are core tools:
+/// every session has them, in every mode and in subagents, except the light preset, a warm worker
+/// and a detached run, which nobody is there to answer. They are registered even with
+/// `enableImage` / `enableVideo` off, so the setting can turn one on live (the session keeps it
+/// out of the active set while it is off or has no model).
+fn media_tools_wanted(light: bool) -> bool {
+    !(light
         || env_flag(hoocode_code_permissions::WARM_WORKER_ENV)
-        || crate::detached::is_detached_run()
-    {
-        return false;
+        || crate::detached::is_detached_run())
+}
+
+/// Which models `Image` and `Video` use. The settings are read from disk for the cwd on every
+/// call (`--models` replaces the scope only in memory, so it is not read here), among the models
+/// with auth.
+#[derive(Clone)]
+struct MediaModels {
+    cwd: std::path::PathBuf,
+    registry: Arc<ModelRegistry>,
+    auth: Arc<dyn AuthLookup + Send + Sync>,
+}
+
+impl MediaModels {
+    fn entries(&self) -> Vec<ScopedEntry> {
+        SettingsManager::create_default(&self.cwd)
+            .scoped_models()
+            .unwrap_or_default()
     }
-    interactive || is_app_server || args.mode == Some(Mode::Rpc)
+
+    fn available(&self) -> Vec<Model> {
+        self.registry
+            .get_available_with_media(self.auth.as_ref())
+            .into_iter()
+            .cloned()
+            .collect()
+    }
+
+    fn image(&self) -> Result<Model, String> {
+        hoocode_code_models::pick_image_model(&self.entries(), &self.available())
+    }
+
+    fn video(&self) -> Result<Model, String> {
+        hoocode_code_models::pick_video_model(&self.entries(), &self.available())
+    }
+
+    /// Whether `tool` is worth its place in the prompt: it has a model, or the user set one that
+    /// does not work, so that the call says what is wrong.
+    fn ready(&self, tool: &str) -> bool {
+        match tool {
+            "Image" => self.image().is_ok() || self.entries().iter().any(|e| e.image.is_some()),
+            _ => self.video().is_ok() || self.entries().iter().any(|e| e.video.is_some()),
+        }
+    }
 }
 
 /// The image limits of this process, in the provider health record under a key of their own.
@@ -1367,32 +1424,14 @@ impl ImageHealth for ProviderImageHealth {
     }
 }
 
-/// The `Image` tool of this process. Its model is read from the settings on disk for the cwd on
-/// every call (`--models` replaces the scope only in memory, so it is not read here), among the
-/// models with auth. Its requests go through the session's auth, with `max_retries` as the
-/// tool asks.
-fn image_tool(
-    cwd: &std::path::Path,
-    registry: Arc<ModelRegistry>,
-    auth: Arc<dyn AuthLookup + Send + Sync>,
-    settings: Arc<Mutex<SettingsManager>>,
-) -> ToolDefinition {
-    let model_cwd = cwd.to_path_buf();
-    let resolve_registry = registry.clone();
-    let resolve_auth = auth.clone();
-    let resolve_model: ResolveImageModel = Arc::new(move || {
-        let settings = SettingsManager::create_default(&model_cwd);
-        let entries = settings.scoped_models().unwrap_or_default();
-        let available: Vec<Model> = resolve_registry
-            .get_available_with_media(resolve_auth.as_ref())
-            .into_iter()
-            .cloned()
-            .collect();
-        hoocode_code_models::pick_image_model(&entries, &available)
-    });
+/// The `Image` tool of this process. Its requests go through the session's auth, with
+/// `max_retries` as the tool asks.
+fn image_tool(media: &MediaModels, settings: Arc<Mutex<SettingsManager>>) -> ToolDefinition {
+    let models = media.clone();
+    let resolve_model: ResolveImageModel = Arc::new(move || models.image());
     let shared = hoocode_code_agent_session::services::authorized_stream_fn(
-        registry,
-        auth,
+        media.registry.clone(),
+        media.auth.clone(),
         settings,
         Arc::new(Box::new(hoocode_ai_registry::stream_simple)),
     );
@@ -1406,26 +1445,11 @@ fn image_tool(
     })
 }
 
-/// The `Video` tool of this process. As [`image_tool`], its model is read from the settings on
-/// disk for the cwd on every call; a resume uses the model its job was made with.
-fn video_tool(
-    cwd: &std::path::Path,
-    registry: Arc<ModelRegistry>,
-    auth: Arc<dyn AuthLookup + Send + Sync>,
-) -> ToolDefinition {
-    let model_cwd = cwd.to_path_buf();
-    let resolve_registry = registry.clone();
-    let resolve_auth = auth.clone();
-    let resolve_model: ResolveVideoModel = Arc::new(move || {
-        let settings = SettingsManager::create_default(&model_cwd);
-        let entries = settings.scoped_models().unwrap_or_default();
-        let available: Vec<Model> = resolve_registry
-            .get_available_with_media(resolve_auth.as_ref())
-            .into_iter()
-            .cloned()
-            .collect();
-        hoocode_code_models::pick_video_model(&entries, &available)
-    });
+/// The `Video` tool of this process. A resume uses the model its job was made with.
+fn video_tool(media: &MediaModels) -> ToolDefinition {
+    let models = media.clone();
+    let resolve_model: ResolveVideoModel = Arc::new(move || models.video());
+    let MediaModels { registry, auth, .. } = media.clone();
     let find_registry = registry.clone();
     let find_auth = auth.clone();
     let find_model: FindVideoModel = Arc::new(move |provider, id| {
@@ -2948,51 +2972,6 @@ fn resource_listing(
     listing
 }
 
-/// main.ts's semantic-index start, as far as hoocode has it: the binary is
-/// looked up (the setting, `PATH`, the agent's `bin/`) and, missing, reported
-/// unavailable on the footer. Indexing itself is deferred (12.4), so a found
-/// binary settles as skipped.
-fn start_semantic_index(args: &Args, session: &AgentSession) {
-    use hoocode_code_tui_app::embsearch_progress::{report_embsearch_progress, EmbsearchState};
-    // Only an explicit opt-in (the flag, or the key in a settings file) gets a
-    // status line: the merged default is on, but this build has no indexer, so
-    // a default start stays silent.
-    let (enabled, configured) = {
-        let settings = session.settings();
-        let explicit = args.enable_semantic_index.or_else(|| {
-            let in_file = settings
-                .global_settings()
-                .contains_key("enableSemanticIndex")
-                || settings
-                    .project_settings()
-                    .contains_key("enableSemanticIndex");
-            in_file.then(|| settings.enable_semantic_index())
-        });
-        (explicit == Some(true), settings.embsearch_binary_path())
-    };
-    if !enabled {
-        return;
-    }
-    let exe = if cfg!(windows) {
-        "embsearch.exe"
-    } else {
-        "embsearch"
-    };
-    let found = configured.is_some()
-        || std::env::var_os("PATH")
-            .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(exe).is_file()));
-    let state = if found {
-        EmbsearchState::Skipped {
-            reason: "semantic indexing is not available in this build".into(),
-        }
-    } else {
-        EmbsearchState::Unavailable {
-            reason: "embsearch binary not found (PATH or embsearchBinaryPath setting)".into(),
-        }
-    };
-    report_embsearch_progress(&state, true, &mut |_| {});
-}
-
 /// Run the interactive mode on the TUI (`InteractiveMode`).
 pub fn run_interactive_mode(
     args: &Args,
@@ -3028,7 +3007,6 @@ pub fn run_interactive_mode(
     {
         return Err(RuntimeError::Setup("invalid model options".into()));
     }
-    start_semantic_index(args, &session);
     // The version check runs on the IO runtime; the TUI polls its result.
     let update_notice = hoocode_code_update::start_startup_check(
         &async_runtime(),
@@ -3302,7 +3280,7 @@ mod tests {
     /// (AskUserQuestion is hoocode-ts's ask_options).
     #[test]
     fn no_builtin_tools_keeps_the_extension_tools() {
-        const BUILTIN: [&str; 5] = ["Read", "Shell", "Edit", "Write", "CodeSearch"];
+        const BUILTIN: [&str; 4] = ["Read", "Shell", "Edit", "Write"];
         // Interactive, where the Cron tools exist.
         let (_, default) = prompt_for_mode(&[], true);
         let (_, tools) = prompt_for_mode(&["-nbt"], true);
@@ -3379,7 +3357,6 @@ mod tests {
                 "Shell",
                 "Edit",
                 "Write",
-                "CodeSearch",
                 "AskUserQuestion",
                 "Agent",
                 "AgentOutput",
@@ -3745,7 +3722,7 @@ mod tests {
                 "role": "assistant",
                 "content": [
                     {"type": "thinking", "thinking": thinking, "thinkingSignature": ""},
-                    {"type": "toolCall", "id": id, "name": "CodeSearch", "arguments": {"query": query}},
+                    {"type": "toolCall", "id": id, "name": "Read", "arguments": {"path": query}},
                 ],
                 "api": "test-api", "provider": "test-provider", "model": "test-model",
                 "stopReason": "toolUse", "timestamp": 0,
@@ -3755,7 +3732,7 @@ mod tests {
 
         fn tool_result(id: &str, text: &str) -> AgentMessage {
             serde_json::from_value(json!({
-                "role": "toolResult", "toolCallId": id, "toolName": "CodeSearch",
+                "role": "toolResult", "toolCallId": id, "toolName": "Read",
                 "content": [{"type": "text", "text": text}], "isError": false, "timestamp": 0,
             }))
             .unwrap()
@@ -3967,7 +3944,7 @@ mod tests {
                 "role": "assistant",
                 "content": [
                     {"type": "text", "text": "SPOKEN"},
-                    {"type": "toolCall", "id": "call-2", "name": "CodeSearch", "arguments": {"query": "QUERY_TWO"}},
+                    {"type": "toolCall", "id": "call-2", "name": "Read", "arguments": {"path": "QUERY_TWO"}},
                 ],
                 "api": "test-api", "provider": "test-provider", "model": "test-model",
                 "stopReason": "toolUse", "timestamp": 0,
@@ -3983,7 +3960,7 @@ mod tests {
                 json!({}),
             );
             // Two chains of one call each, the spoken text between them: two
-            // rows (`● CodeSearch <query>`), not one row naming both calls.
+            // rows (`● Read <path>`), not one row naming both calls.
             assert!(
                 !lines
                     .iter()
@@ -4392,12 +4369,8 @@ mod run_guard_tests {
 
 #[cfg(test)]
 mod image_tool_tests {
-    use super::{image_tool_wanted, is_chat_entry, Args, ScopedEntry};
+    use super::{is_chat_entry, media_tools_wanted, ScopedEntry};
     use hoocode_code_settings::ImageUse;
-
-    fn args(argv: &[&str]) -> Args {
-        crate::args::parse_args(&argv.iter().map(|a| a.to_string()).collect::<Vec<_>>())
-    }
 
     fn entry(model: &str, image: Option<ImageUse>) -> ScopedEntry {
         ScopedEntry {
@@ -4411,40 +4384,9 @@ mod image_tool_tests {
     }
 
     #[test]
-    fn the_image_tool_is_registered_only_in_tui_rpc_and_app_server() {
-        assert!(image_tool_wanted(
-            &args(&["--mode", "rpc"]),
-            false,
-            false,
-            false
-        ));
-        assert!(image_tool_wanted(&args(&[]), true, false, false));
-        assert!(image_tool_wanted(&args(&[]), false, true, false));
-        assert!(!image_tool_wanted(
-            &args(&["-p", "start"]),
-            false,
-            false,
-            false
-        ));
-        assert!(!image_tool_wanted(
-            &args(&["--mode", "json"]),
-            false,
-            false,
-            false
-        ));
-        // Light preset, and a subagent child (a task id) of an rpc run.
-        assert!(!image_tool_wanted(
-            &args(&["--mode", "rpc"]),
-            false,
-            false,
-            true
-        ));
-        assert!(!image_tool_wanted(
-            &args(&["--mode", "rpc", "--task-id", "t1"]),
-            false,
-            false,
-            false
-        ));
+    fn media_tools_are_core_except_in_the_light_preset() {
+        assert!(media_tools_wanted(false));
+        assert!(!media_tools_wanted(true));
     }
 
     /// `image: only` is not part of the chat scope; `also` and a plain entry are.

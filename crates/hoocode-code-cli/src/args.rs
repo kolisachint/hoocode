@@ -367,7 +367,8 @@ pub fn parse_args(args: &[String]) -> Args {
                 result
                     .diagnostics
                     .extend(selector_errors("--tools", &entries));
-                result.tools = Some(entries);
+                // `CodeSearch` in an older script or agent reads as a read-only Shell.
+                result.tools = Some(hoocode_agent_types::upgrade_allow_list(entries));
             }
             "--disallowed-tools" if has_next => {
                 i += 1;

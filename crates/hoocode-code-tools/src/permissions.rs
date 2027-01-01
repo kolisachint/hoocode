@@ -29,7 +29,6 @@ pub fn is_read_only(tool_name: &str) -> bool {
     matches!(
         tool_name,
         "Read"
-            | "CodeSearch"
             | "TodoWrite"
             | "AskUserQuestion"
             | "CronList"

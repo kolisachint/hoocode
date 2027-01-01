@@ -243,7 +243,7 @@ fn mcp_needed_when_the_allowlist_is_undefined() {
 fn mcp_not_needed_for_an_mcp_free_allowlist() {
     assert!(!tool_allowlist_needs_mcp(Some(&strings(&[
         "Read",
-        "CodeSearch"
+        "Shell:read-only"
     ]))));
     assert!(!tool_allowlist_needs_mcp(Some(&[])));
     assert!(!tool_allowlist_needs_mcp(Some(&strings(&[

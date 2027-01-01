@@ -14,8 +14,8 @@ pub mod injected;
 pub use injected::{is_injected_message, parse_fallback_header, JOB_WAKE_MESSAGE};
 pub mod tool_origin;
 pub use tool_origin::{
-    collision_notices, valid_plugin_tool_name, Collision, ToolOrigin, ToolSelector,
-    ToolSelectorError,
+    collision_notices, shell_is_read_only, upgrade_allow_list, valid_plugin_tool_name, Collision,
+    ToolOrigin, ToolSelector, ToolSelectorError, READ_ONLY_SHELL,
 };
 
 // ---------------------------------------------------------------------------

@@ -63,7 +63,7 @@ fn discovers_the_project_skill() {
 #[test]
 fn injects_the_skill_card_for_a_read_capable_subagent() {
     let d = setup();
-    let prompt = subagent_prompt(&d, &["Read", "CodeSearch"]);
+    let prompt = subagent_prompt(&d, &["Read", "Shell:read-only"]);
     assert!(prompt.contains("<available_skills>"));
     assert!(prompt.contains("<name>greeting</name>"));
     assert!(prompt.contains("Say hello in a friendly, on-brand way"));
