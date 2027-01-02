@@ -69,6 +69,67 @@ pub fn parse_fallback_header(text: &str) -> Option<(&str, bool)> {
     }
 }
 
+/// How background work that reported ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundVerdict {
+    Done,
+    Failed,
+    Cancelled,
+}
+
+/// A background call's result, taken out of the message that brought it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundResult<'a> {
+    /// The tool call it answers.
+    pub call_id: &'a str,
+    pub verdict: BackgroundVerdict,
+    /// The result's own text, without the loop's header.
+    pub body: &'a str,
+}
+
+/// Reads the result of a background call out of the message the loop wrote
+/// for it, in any shape that names the call (see [`is_injected_message`]).
+pub fn parse_background_result(text: &str) -> Option<BackgroundResult<'_>> {
+    if glance_header(text) {
+        let (head, rest) = text.split_once('\n')?;
+        let (machine, body) = rest.split_once('\n').unwrap_or((rest, ""));
+        let (call_id, _) = machine
+            .trim_start()
+            .split_once(" \u{b7} resume_task_id: ")?;
+        let words = head.rsplit(" \u{b7} ");
+        let verdict = if head.starts_with("\u{203a} \u{25cf} ") {
+            BackgroundVerdict::Done
+        } else if words.take(2).any(|word| word.trim() == "cancelled") {
+            BackgroundVerdict::Cancelled
+        } else {
+            BackgroundVerdict::Failed
+        };
+        return Some(BackgroundResult {
+            call_id,
+            verdict,
+            body,
+        });
+    }
+    let rest = if fallback_header(text) {
+        text.split_once("\" (id ")?.1
+    } else if older_agent_header(text) {
+        text.split_once(" (")?.1
+    } else {
+        return None;
+    };
+    let (call_id, rest) = rest.split_once(") ")?;
+    let (word, body) = rest.split_once(':')?;
+    Some(BackgroundResult {
+        call_id,
+        verdict: if word == "failed" {
+            BackgroundVerdict::Failed
+        } else {
+            BackgroundVerdict::Done
+        },
+        body: body.trim_start_matches('\n'),
+    })
+}
+
 fn fallback_header(text: &str) -> bool {
     parse_fallback_header(text).is_some()
 }
@@ -166,6 +227,30 @@ mod tests {
             parse_fallback_header("Background tool \"Agent\" is cool"),
             None
         );
+    }
+
+    #[test]
+    fn a_background_result_names_its_call_and_its_end() {
+        let result = parse_background_result(GLANCE).expect("a result");
+        assert_eq!(result.call_id, "toolu_01Hx7");
+        assert_eq!(result.verdict, BackgroundVerdict::Done);
+        assert!(result.body.starts_with("explore#4 (\"Audit"));
+
+        let text = "› ⊗ explore#1  Look · cancelled · haiku-5-5\n  toolu_09 · resume_task_id: explore#1 · full result below\nexplore#1 cancelled ⊗";
+        let result = parse_background_result(text).expect("a result");
+        assert_eq!(result.verdict, BackgroundVerdict::Cancelled);
+
+        let text = "Background tool \"Video\" (id call-7) failed:\nvideo-1 failed: no credit";
+        assert_eq!(
+            parse_background_result(text),
+            Some(BackgroundResult {
+                call_id: "call-7",
+                verdict: BackgroundVerdict::Failed,
+                body: "video-1 failed: no credit",
+            })
+        );
+        assert_eq!(parse_background_result("run the tests"), None);
+        assert_eq!(parse_background_result(JOB_WAKE_MESSAGE), None);
     }
 
     #[test]

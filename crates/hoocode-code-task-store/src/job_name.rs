@@ -29,10 +29,10 @@ pub fn job_name(command: &str) -> String {
     let program = base(program);
     let named: Vec<String> = if RUNNERS.contains(&program.as_str()) {
         match rest.iter().position(|w| w == "-m") {
-            Some(at) => rest[at + 1..].to_vec(),
+            Some(at) => without_flags(rest[at + 1..].iter()),
             None => {
                 let args = rest.iter().skip_while(|w| w.starts_with('-'));
-                let mut named: Vec<String> = args.cloned().collect();
+                let mut named = without_flags(args);
                 if let Some(first) = named.first_mut() {
                     *first = base(first);
                 }
@@ -41,7 +41,7 @@ pub fn job_name(command: &str) -> String {
         }
     } else {
         std::iter::once(program.clone())
-            .chain(rest.iter().cloned())
+            .chain(without_flags(rest.iter()))
             .collect()
     };
     let named = if named.is_empty() {
@@ -50,6 +50,22 @@ pub fn job_name(command: &str) -> String {
         named
     };
     shorten(&named)
+}
+
+/// The words that say what runs: up to the first long flag, without the short
+/// ones. A file that a flag names is its last part.
+fn without_flags<'a>(words: impl Iterator<Item = &'a String>) -> Vec<String> {
+    words
+        .take_while(|word| !word.starts_with("--"))
+        .filter(|word| !word.starts_with('-'))
+        .map(|word| {
+            if word.starts_with('/') || word.starts_with("./") || word.starts_with("../") {
+                base(word)
+            } else {
+                word.clone()
+            }
+        })
+        .collect()
 }
 
 /// The words that fit in a name, whole.
@@ -174,12 +190,18 @@ mod tests {
             ),
             ("python3 -m http.server 8306", "http.server 8306"),
             ("npm run dev", "npm run dev"),
-            ("NODE_ENV=test npx jest --watch", "jest --watch"),
-            ("./target/debug/hoocode --print hi", "hoocode --print hi"),
+            ("NODE_ENV=test npx jest --watch", "jest"),
+            ("./target/debug/hoocode --print hi", "hoocode"),
             ("sleep 30 &", "sleep 30"),
             ("bash", "bash"),
+            (
+                "docker compose -f ./docker/dev.yml up --build",
+                "docker compose dev.yml up",
+            ),
+            ("npx jest --runInBand --coverage", "jest"),
+            ("python3 --version", "python3"),
             ("cd x", "cd x"),
-            ("tail -f 'my log.txt' | grep error", "tail -f my log.txt"),
+            ("tail -f 'my log.txt' | grep error", "tail my log.txt"),
             ("", ""),
         ] {
             assert_eq!(job_name(command), name, "{command}");

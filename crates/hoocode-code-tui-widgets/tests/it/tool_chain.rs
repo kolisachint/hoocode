@@ -498,10 +498,9 @@ fn a_background_call_lists_its_job_while_it_runs() {
     set_job_row("j1", None);
     assert!(
         rows.iter()
-            .any(|r| r.starts_with(" ● ") && r.contains("Shell npm run")),
+            .any(|r| r.starts_with(" ◉ Shell npm run dev  background")),
         "{rows:?}"
     );
-    assert!(rows.iter().any(|r| r.contains("background j1")), "{rows:?}");
 }
 
 #[test]

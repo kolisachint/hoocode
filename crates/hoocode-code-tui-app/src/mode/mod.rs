@@ -565,6 +565,8 @@ struct Mode {
     task_panel: Rc<RefCell<TaskPanelComponent>>,
     /// The shell jobs' last lines are being read.
     job_lines_reading: bool,
+    /// The task store's version the chat's work rows were last read at.
+    work_rows_seen: u64,
     /// The next user message drawn is an agent's brief: one row that opens.
     fold_next_user_message: bool,
     /// Whether Up on the prompt's first line may hand the keyboard to the task
@@ -1054,6 +1056,7 @@ impl Mode {
             compaction_queue: Vec::new(),
             task_panel,
             job_lines_reading: false,
+            work_rows_seen: 0,
             fold_next_user_message: false,
             panel_takes_up,
             history_search: None,
@@ -1774,7 +1777,15 @@ impl Mode {
             self.pump_kitty_images();
             // Input and resizes this pass, and anything else that changed, render once here.
             self.sync_task_panel();
+            let work = task_store().version();
+            let work_changed = std::mem::replace(&mut self.work_rows_seen, work) != work;
+            if work_changed {
+                self.sync_work_rows();
+            }
             self.show_attached();
+            if work_changed && self.attached.is_some() {
+                self.sync_work_rows();
+            }
             self.refresh_status_line();
             // The band joins the task pane's colour while the pane is drawn above it.
             let joined = self.task_panel.borrow_mut().is_drawn();

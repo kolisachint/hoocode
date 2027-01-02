@@ -204,6 +204,7 @@ fn place_nodes(
                     parent_task_id: Some(parent),
                     reported_by: Some((run_id.to_string(), id)),
                     started_at: node.get("startedAt").and_then(Value::as_u64),
+                    call: text(node, "call"),
                     ..Default::default()
                 },
             ),

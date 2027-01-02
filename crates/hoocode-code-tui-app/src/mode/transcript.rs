@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use crate::status_line::{TurnOutcome, TurnResult};
-use hoocode_agent_types::{AgentMessage, ToolOrigin};
+use hoocode_agent_types::{AgentMessage, BackgroundVerdict, ToolOrigin};
 use hoocode_ai_types::{
     AssistantMessage, Content, ImageContent, StopReason, UserContent, UserMessage,
 };
@@ -32,7 +32,9 @@ use hoocode_code_tui_widgets::outline::{FlightItem, FlightMark, FlightStats};
 use hoocode_code_tui_widgets::skill_block::SkillBlockComponent;
 use hoocode_code_tui_widgets::tool_chain::ChainState;
 use hoocode_code_tui_widgets::tool_chain::{speaking_ends_chain, ToolChainComponent};
-use hoocode_code_tui_widgets::tool_execution::{ToolExecutionComponent, ToolExecutionOptions};
+use hoocode_code_tui_widgets::tool_execution::{
+    ToolExecutionComponent, ToolExecutionOptions, WorkEnd,
+};
 
 use hoocode_code_tui_widgets::brief::BriefComponent;
 use hoocode_code_tui_widgets::tool_signal::ToolResult;
@@ -849,6 +851,77 @@ impl Mode {
         self.add_to_chat(row);
     }
 
+    /// Puts the result that `text` brings into the row of its call: the
+    /// newest one with its id that still waits, since some providers use an
+    /// id again. The wake for finished shell jobs needs no row of its own
+    /// when the jobs have theirs. Returns whether the message is shown so.
+    fn settle_work_row(&mut self, text: &str, user: &UserMessage) -> bool {
+        if text.trim() == hoocode_agent_types::JOB_WAKE_MESSAGE {
+            return self
+                .tool_blocks()
+                .iter()
+                .any(|block| block.borrow().is_background_job());
+        }
+        let Some(result) = hoocode_agent_types::parse_background_result(text) else {
+            return false;
+        };
+        let Some(block) = self.tool_blocks().into_iter().rev().find(|block| {
+            let block = block.borrow();
+            block.tool_call_id() == result.call_id && block.awaits_result()
+        }) else {
+            return false;
+        };
+        let end = match result.verdict {
+            BackgroundVerdict::Done => WorkEnd::Done,
+            BackgroundVerdict::Failed => WorkEnd::Failed,
+            BackgroundVerdict::Cancelled => WorkEnd::Stopped,
+        };
+        let blocks = user.content.blocks();
+        let images = blocks
+            .iter()
+            .filter(|content| matches!(content, Content::Image(_)))
+            .cloned();
+        // An agent's message opens with lines for the model; the row takes the
+        // answer, and what ran it.
+        let (body, ran_as) = match parse_background_notice(text) {
+            Some(notice) => {
+                let parts = [Some(notice.label), notice.model, notice.effort];
+                let parts: Vec<String> = parts.into_iter().flatten().collect();
+                let body = if notice.already_read {
+                    "Its answer is in the AgentOutput row.".to_string()
+                } else if notice.body.is_empty() {
+                    notice.summary
+                } else {
+                    notice.body
+                };
+                (body, Some(parts.join(" \u{b7} ")))
+            }
+            None => (result.body.to_string(), None),
+        };
+        let content = std::iter::once(Content::text(body)).chain(images).collect();
+        block.borrow_mut().settle_background(
+            ToolResult {
+                content,
+                details: serde_json::json!({ "ranAs": ran_as }),
+                is_error: end == WorkEnd::Failed,
+            },
+            end,
+        );
+        self.dirty.set(true);
+        true
+    }
+
+    /// Reads how the background work of the rows in the chat stands.
+    pub(super) fn sync_work_rows(&mut self) {
+        let mut changed = false;
+        for block in self.tool_blocks() {
+            changed |= block.borrow_mut().sync_background();
+        }
+        if changed {
+            self.dirty.set(true);
+        }
+    }
+
     /// Draws an injected message's row. Mid-run it folds into the running turn;
     /// idle it opens a headerless turn for the run it starts.
     fn add_injected_row(&mut self, row: InjectedRowComponent) {
@@ -962,6 +1035,14 @@ impl Mode {
                             handle(SkillBlockComponent::new(&skill.name, &skill.content));
                         self.transcript.skill_blocks.push(component.clone());
                         self.add_to_chat(as_component(&component));
+                    }
+                    // The answer goes into the row of the call that asked for
+                    // it. It opens a turn without a row when none runs.
+                    None if self.settle_work_row(&text, user) => {
+                        in_history = false;
+                        if !self.turn_running() {
+                            self.add_silent_mission();
+                        }
                     }
                     None => match parse_background_notice(&text) {
                         Some(notice) if notice.already_read => {
@@ -1077,6 +1158,13 @@ impl Mode {
     ) {
         let was_replaying = std::mem::replace(&mut self.replaying, true);
         self.replay_session_messages(messages, populate_history);
+        // Work of an earlier process that never reported has stopped. In a
+        // run that still works, its report may be on the way.
+        if !self.drawing_running_agent() {
+            for block in self.tool_blocks() {
+                block.borrow_mut().stop_lost_background();
+            }
+        }
         self.replaying = was_replaying;
     }
 
@@ -1641,6 +1729,14 @@ impl Mode {
         self.attached
             .as_ref()
             .is_some_and(super::attach::Attached::shows_run)
+    }
+
+    /// Whether the transcript is that of an agent that still works.
+    fn drawing_running_agent(&self) -> bool {
+        self.attached
+            .as_ref()
+            .filter(|attached| attached.shows_run())
+            .is_some_and(|attached| attached.is_running())
     }
 
     /// Records how the turn that just settled ended, for the status line's

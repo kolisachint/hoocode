@@ -543,9 +543,98 @@ pub struct ToolExecutionComponent {
     /// stops it. Rebuilt history settles at once, so its span reads ~0.
     started: Instant,
     settled_at: Option<Instant>,
+    /// How the work stands that the call started in the background; `None`
+    /// for a call that waited for its result.
+    background: Option<Background>,
     /// New whenever the block's state changes: every mutator goes through
     /// `update_display`, `freeze` or `capture_frozen` (the render stamp).
     rev: u64,
+}
+
+/// How work that a call started in the background stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Background {
+    Running,
+    Ended {
+        end: WorkEnd,
+        secs: Option<u64>,
+        /// The store's word for the end (`exit 1`).
+        note: Option<String>,
+        /// The result is in the row, or none will come.
+        answered: bool,
+    },
+}
+
+/// How background work ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkEnd {
+    Done,
+    Failed,
+    /// A person stopped it.
+    Stopped,
+}
+
+impl WorkEnd {
+    fn of(status: hoocode_code_task_store::TaskStatus) -> Option<Self> {
+        use hoocode_code_task_store::TaskStatus;
+        match status {
+            TaskStatus::Pending | TaskStatus::InProgress => None,
+            TaskStatus::Done => Some(Self::Done),
+            TaskStatus::Failed => Some(Self::Failed),
+            TaskStatus::Cancelled => Some(Self::Stopped),
+        }
+    }
+
+    fn mark(self) -> Mark {
+        match self {
+            Self::Done => Mark::Done,
+            Self::Failed => Mark::Failed,
+            Self::Stopped => Mark::Stopped,
+        }
+    }
+}
+
+/// The reason in a failed work's result, as a person reads it: without the
+/// id in front and the sentences that tell the model what to do.
+fn why_it_failed(text: &str) -> Option<String> {
+    let first = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let why = match first.split_once("failed \u{2297}") {
+        Some((_, rest)) => rest.trim_start_matches([' ', '\u{2014}']),
+        None => match first.split_once(" failed: ") {
+            Some((id, rest)) if !id.contains(' ') => rest,
+            _ => first,
+        },
+    };
+    let why = why.split(" [model: ").next().unwrap_or(why);
+    let for_the_model = |s: &str| {
+        [
+            "cancelled.",
+            "stopped.",
+            "Do not ",
+            "Not retried",
+            "Ask the user",
+            "Tell the user",
+            "Read it once",
+        ]
+        .iter()
+        .any(|start| s.starts_with(start))
+    };
+    let kept: Vec<&str> = why
+        .split_inclusive(". ")
+        .filter(|sentence| !for_the_model(sentence.trim()))
+        .collect();
+    let why = kept.concat();
+    let mut letters = why.trim().chars();
+    let first = letters.next()?;
+    Some(first.to_uppercase().chain(letters).collect())
+}
+
+/// Whether a failure is one that another model would not have.
+fn names_a_model_problem(why: &str) -> bool {
+    let why = why.to_lowercase();
+    ["model", "quota", "403", "404", "rate limit", "credit"]
+        .iter()
+        .any(|word| why.contains(word))
 }
 
 /// The tone of one fact segment: plain text, a dim fact, a green
@@ -591,6 +680,8 @@ pub type FactRun = Vec<FactSegment>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowSnapshot {
     pub mark: Mark,
+    /// The lines under the closed row (see [`ToolExecutionComponent::notes`]).
+    pub notes: Vec<String>,
     pub tool: String,
     pub target: String,
     /// Facts the cut order never drops (`exit 1`, `+2 −2`).
@@ -678,6 +769,7 @@ impl ToolExecutionComponent {
             frozen_reason: None,
             started: Instant::now(),
             settled_at: None,
+            background: None,
             rev: fresh_stamp(),
         };
         if this.has_renderer_definition() {
@@ -861,6 +953,12 @@ impl ToolExecutionComponent {
 
     pub fn update_result(&mut self, result: ToolResult, is_partial: bool) {
         let holder = ResultHolder::new(result);
+        let started_work = !holder.is_error
+            && holder.details.get("background").and_then(Value::as_bool) == Some(true)
+            && holder.details.get("status").and_then(Value::as_str) == Some("running");
+        if started_work && self.background.is_none() {
+            self.background = Some(Background::Running);
+        }
         if let Some(store) = &self.kitty_images {
             holder.memo.set_store(store.clone());
         }
@@ -869,6 +967,7 @@ impl ToolExecutionComponent {
         if !is_partial && self.settled_at.is_none() {
             self.settled_at = Some(Instant::now());
         }
+        self.sync_background();
         self.update_display();
     }
 
@@ -899,7 +998,7 @@ impl ToolExecutionComponent {
             tool: self.tool_name.clone(),
             subject: chain_subject(&self.tool_name, &self.args, &self.cwd),
             is_error: self.is_error(),
-            is_partial: self.result.is_none() || self.is_partial || self.is_live_background_job(),
+            is_partial: self.result.is_none() || self.is_partial || self.works_in_background(),
             output_lines: if crate::is_blank(&output) {
                 0
             } else {
@@ -914,25 +1013,256 @@ impl ToolExecutionComponent {
         }
     }
 
-    /// A background shell job returns its id at once, and the call stays
-    /// running in its chain while the job does. Only a live, tracked job reads
-    /// running: its row in the task store is in progress. A replayed history
-    /// has no such row, so its launch reads done; a job that has ended, or
-    /// was killed, reads done too.
-    pub fn is_live_background_job(&self) -> bool {
+    /// Whether the call started work that still runs after the call returned.
+    pub fn works_in_background(&self) -> bool {
+        self.background == Some(Background::Running)
+    }
+
+    /// Whether the call started a shell job.
+    pub fn is_background_job(&self) -> bool {
+        self.job_id().is_some()
+    }
+
+    /// The id of the shell job the call started.
+    fn job_id(&self) -> Option<String> {
         if self.tool_name != "Shell" {
+            return None;
+        }
+        let result = self.result.as_ref().filter(|r| !r.is_error)?;
+        let id = result.details.get("jobId")?;
+        Some(id.as_str().map_or_else(|| id.to_string(), str::to_owned))
+    }
+
+    /// The row of the work in the task store.
+    fn work_row(&self) -> Option<hoocode_code_task_store::Task> {
+        let store = hoocode_code_task_store::task_store();
+        match self.job_id() {
+            Some(id) => store.find_keyed(&hoocode_code_tool_bash::jobs::row_key(&id)),
+            None => store.find_call(&self.tool_call_id),
+        }
+    }
+
+    /// Reads how the background work stands from the task store. The end is
+    /// kept here, since the store drops an ended row with the next message.
+    /// Returns whether the row changed.
+    pub fn sync_background(&mut self) -> bool {
+        if self.frozen || matches!(self.background, Some(Background::Ended { .. })) {
             return false;
         }
-        let Some(result) = self.result.as_ref().filter(|r| !r.is_error) else {
+        // A shell job has no result to wait for: only its row tells.
+        let is_job = self.job_id().is_some();
+        if !is_job && self.background.is_none() {
+            return false;
+        }
+        let Some(row) = self.work_row() else {
             return false;
         };
-        let Some(id) = result.result().details.get("jobId") else {
-            return false;
+        let now = match WorkEnd::of(row.status) {
+            None => Background::Running,
+            Some(end) => Background::Ended {
+                end,
+                secs: Some(row.updated_at.saturating_sub(row.created_at) / 1000),
+                note: row.note,
+                answered: is_job,
+            },
         };
-        let job_id = id.as_str().map_or_else(|| id.to_string(), str::to_owned);
-        hoocode_code_task_store::task_store()
-            .find_keyed(&hoocode_code_tool_bash::jobs::row_key(&job_id))
-            .is_some_and(|task| task.status == hoocode_code_task_store::TaskStatus::InProgress)
+        if self.background.as_ref() == Some(&now) {
+            return false;
+        }
+        self.background = Some(now);
+        self.update_display();
+        true
+    }
+
+    /// Whether the call's result has yet to arrive in a later message.
+    pub fn awaits_result(&self) -> bool {
+        match &self.background {
+            Some(Background::Running) => self.job_id().is_none(),
+            Some(Background::Ended { answered, .. }) => !answered,
+            None => false,
+        }
+    }
+
+    /// The result of background work, which arrived in a message of its own.
+    /// It takes the place of the call's placeholder.
+    pub fn settle_background(&mut self, result: ToolResult, end: WorkEnd) {
+        self.sync_background();
+        // A tool that was stopped reports a failure; the task knows better.
+        let (end, secs, note) = match self.background.take() {
+            Some(Background::Ended {
+                end: WorkEnd::Stopped,
+                secs,
+                note,
+                ..
+            }) => (WorkEnd::Stopped, secs, note),
+            Some(Background::Ended { secs, note, .. }) => (end, secs, note),
+            _ => (end, None, None),
+        };
+        self.background = Some(Background::Ended {
+            end,
+            secs,
+            note,
+            answered: true,
+        });
+        self.update_result(result, false);
+    }
+
+    /// The work of a rebuilt history that no longer runs and never reported.
+    pub fn stop_lost_background(&mut self) {
+        if self.awaits_result() && !self.sync_background() && self.work_row().is_none() {
+            self.background = Some(Background::Ended {
+                end: WorkEnd::Stopped,
+                secs: None,
+                note: None,
+                answered: true,
+            });
+            self.update_display();
+        }
+    }
+
+    /// The facts of a call that stands for work: an agent, a picture or clip,
+    /// a background job. `None` for any other call.
+    fn work_facts(&self) -> Option<Vec<String>> {
+        use crate::tool_row::short_dur;
+        let makes_media = matches!(self.tool_name.as_str(), "Image" | "Video");
+        let end = match &self.background {
+            Some(Background::Running) => {
+                if self.is_agent() {
+                    return Some(Vec::new());
+                }
+                let what = if makes_media {
+                    self.work_row()
+                        .and_then(|row| row.subagent_mode)
+                        .map(|model| model.rsplit('/').next().unwrap_or(&model).to_string())
+                } else {
+                    Some("background".to_string())
+                };
+                let secs = self.block_elapsed_secs().filter(|s| *s >= 1);
+                let facts = what.into_iter().chain(secs.map(short_dur));
+                return Some(facts.filter(|fact| !fact.is_empty()).collect());
+            }
+            Some(Background::Ended {
+                end, secs, note, ..
+            }) => {
+                let word = match end {
+                    WorkEnd::Done => "done".to_string(),
+                    WorkEnd::Failed if makes_media => "not made".to_string(),
+                    WorkEnd::Failed => note.clone().unwrap_or_else(|| "failed".to_string()),
+                    WorkEnd::Stopped if makes_media => "you stopped it".to_string(),
+                    WorkEnd::Stopped => "stopped".to_string(),
+                };
+                return Some(match (end, secs) {
+                    (WorkEnd::Done, Some(secs)) if *secs > 0 => vec![word, short_dur(*secs)],
+                    (WorkEnd::Failed, Some(secs)) if *secs > 0 && self.job_id().is_some() => {
+                        vec![word, short_dur(*secs)]
+                    }
+                    _ => vec![word],
+                });
+            }
+            None if self.is_agent() => self.mark(),
+            None => return None,
+        };
+        Some(match end {
+            Mark::Done => std::iter::once("done".to_string())
+                .chain(self.result_duration())
+                .collect(),
+            Mark::Failed => vec!["failed".to_string()],
+            Mark::Stopped => vec!["stopped".to_string()],
+            _ => Vec::new(),
+        })
+    }
+
+    /// The lines under a closed row that stands for work: why it failed, or
+    /// the file it made.
+    pub fn notes(&self) -> Vec<String> {
+        if let Some(snapshot) = self.snapshot.as_ref().filter(|_| self.frozen) {
+            return snapshot.notes.clone();
+        }
+        let media = matches!(self.tool_name.as_str(), "Image" | "Video");
+        if !(self.is_agent() || media) || self.awaits_result() {
+            return Vec::new();
+        }
+        if let Some(path) = self.saved_file() {
+            let near = hoocode_code_paths::cwd_relative_path(
+                std::path::Path::new(&path),
+                std::path::Path::new(&self.cwd),
+            );
+            return vec![near.map_or(path, |p| p.to_string_lossy().into_owned())];
+        }
+        // A stopped picture may still have cost something.
+        let stopped = media && self.mark() == Mark::Stopped;
+        if !self.is_error() && !stopped {
+            return Vec::new();
+        }
+        let Some(why) = why_it_failed(&self.text_output()) else {
+            return Vec::new();
+        };
+        let mut notes = vec![why];
+        if self.is_agent() && names_a_model_problem(&notes[0]) {
+            notes.push("/model to pick another".to_string());
+        }
+        notes
+    }
+
+    /// The picture or clip the call saved.
+    pub fn saved_file(&self) -> Option<String> {
+        if !matches!(self.tool_name.as_str(), "Image" | "Video") || self.is_error() {
+            return None;
+        }
+        let result = self.result.as_ref()?;
+        if let Some(path) = result.details.get("path").and_then(Value::as_str) {
+            return Some(path.to_string());
+        }
+        let text = self.text_output();
+        let (_, rest) = text.split_once(" Saved to ")?;
+        rest.split_once(" (").map(|(path, _)| path.to_string())
+    }
+
+    /// Puts the saved picture into the result, to draw it in the open row.
+    fn read_saved_picture(&mut self) {
+        use base64::Engine;
+        const MOST_BYTES: u64 = 20 * 1024 * 1024;
+        let Some(path) = self.saved_file().filter(|_| self.tool_name == "Image") else {
+            return;
+        };
+        let Some(result) = self.result.as_ref() else {
+            return;
+        };
+        if result
+            .content
+            .iter()
+            .any(|c| matches!(c, Content::Image(_)))
+        {
+            return;
+        }
+        let small = std::fs::metadata(&path).is_ok_and(|meta| meta.len() <= MOST_BYTES);
+        let Some(bytes) = small.then(|| std::fs::read(&path).ok()).flatten() else {
+            return;
+        };
+        let media_type = match path.rsplit('.').next() {
+            Some("jpg" | "jpeg") => "image/jpeg",
+            Some("webp") => "image/webp",
+            _ => "image/png",
+        };
+        let mut shown = result.result().clone();
+        shown
+            .content
+            .push(Content::Image(hoocode_ai_types::ImageContent {
+                data: base64::engine::general_purpose::STANDARD.encode(&bytes),
+                media_type: media_type.to_string(),
+            }));
+        let holder = ResultHolder::new(shown);
+        if let Some(store) = &self.kitty_images {
+            holder.memo.set_store(store.clone());
+        }
+        self.result = Some(Rc::new(holder));
+    }
+
+    /// A background job's name: its program, not its whole command.
+    fn background_job_name(&self) -> Option<String> {
+        self.job_id()?;
+        let command = self.args.get("command").and_then(Value::as_str)?;
+        Some(hoocode_code_task_store::job_name(command))
     }
 
     /// Whether the settled result is an error (M4: the step shows the HIT
@@ -943,6 +1273,9 @@ impl ToolExecutionComponent {
         // at freeze.
         if self.frozen {
             return self.snapshot.as_ref().is_some_and(|s| s.is_error);
+        }
+        if let Some(Background::Ended { end, .. }) = &self.background {
+            return *end == WorkEnd::Failed;
         }
         !self.interrupted && self.result.as_ref().is_some_and(|r| r.is_error)
     }
@@ -975,20 +1308,6 @@ impl ToolExecutionComponent {
         self.agent_run_id()
             .map(|run| hoocode_code_subagents::live::settled_steps(&run))
             .unwrap_or_default()
-    }
-
-    /// The background job id, while its job is still live (M4: the step
-    /// shows the satellite row `⌁ sat job-1 · in orbit 4s`).
-    pub fn background_job_id(&self) -> Option<String> {
-        if !self.is_live_background_job() {
-            return None;
-        }
-        self.result
-            .as_ref()?
-            .details
-            .get("jobId")?
-            .as_str()
-            .map(str::to_string)
     }
 
     /// Whether the call is parked waiting for user clearance: the permission
@@ -1056,6 +1375,12 @@ impl ToolExecutionComponent {
                 return snapshot.mark;
             }
         }
+        if let Some(background) = &self.background {
+            return match background {
+                Background::Running => Mark::Running,
+                Background::Ended { end, .. } => end.mark(),
+            };
+        }
         if self.interrupted {
             Mark::Stopped
         } else if self.result.as_ref().is_some_and(|r| r.is_error) {
@@ -1094,26 +1419,12 @@ impl ToolExecutionComponent {
     /// chain's cut order can treat it apart. Read-only: fact content is
     /// unchanged, for live and frozen rows alike.
     pub fn header_parts(&self) -> (String, Vec<String>, Vec<String>, Option<String>) {
-        // The Agent row names the subtype, as the call line does
-        // (`Agent explore · Trace escaped quotes`): the `Agent` word comes
-        // from the tool name, the rest is the label.
-        let target = if self.is_agent() {
-            let subtype = self
-                .args
-                .get("subagent_type")
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or("agent")
-                .to_string();
-            let resume = if self.args.get("resume_task_id").is_some() {
-                "resume "
-            } else {
-                ""
-            };
-            match self.agent_label() {
-                Some((_, summary)) => format!("{resume}{subtype} · {summary}"),
-                None => format!("{resume}{subtype}"),
-            }
+        // What the work is, not what runs it: an agent reads as its task, a
+        // background job as its program.
+        let target = if let Some((_, task)) = self.agent_label() {
+            task
+        } else if let Some(name) = self.background_job_name() {
+            name
         } else {
             chain_subject(&self.tool_name, &self.args, &self.cwd)
         };
@@ -1163,7 +1474,7 @@ impl ToolExecutionComponent {
     /// order) and the secondary ones (dropped first). [`Self::facts`] styles
     /// them; [`Self::row_snapshot`] keeps them for frozen rows.
     fn fact_runs(&self) -> (Vec<FactRun>, Vec<FactRun>) {
-        use crate::tool_row::{lines_fact, short_dur};
+        use crate::tool_row::lines_fact;
         let dim_run = |text: String| -> Option<FactRun> {
             (!text.is_empty()).then(|| {
                 vec![FactSegment {
@@ -1177,6 +1488,9 @@ impl ToolExecutionComponent {
                 dim_run("stopped".to_string()).into_iter().collect(),
                 Vec::new(),
             );
+        }
+        if let Some(facts) = self.work_facts() {
+            return (facts.into_iter().filter_map(dim_run).collect(), Vec::new());
         }
         if self.is_error() {
             let mut primary = Vec::new();
@@ -1205,13 +1519,6 @@ impl ToolExecutionComponent {
                 secondary.push(dur);
             }
             return (primary, secondary);
-        }
-        if let Some(job) = self.background_job_id() {
-            let mut text = format!("background {job}");
-            if let Some(secs) = self.block_elapsed_secs().filter(|s| *s >= 1) {
-                text.push_str(&format!(" · {}", short_dur(secs)));
-            }
-            return (dim_run(text).into_iter().collect(), Vec::new());
         }
         let settled = self.result.is_some() && !self.is_partial;
         match self.tool_name.as_str() {
@@ -1342,48 +1649,6 @@ impl ToolExecutionComponent {
                     )
                 }
             }
-            "Agent" => {
-                if settled {
-                    // `3 calls · 1 failed`: the run's own calls, failed only
-                    // when any failed. Empty while the run is unknown.
-                    let mut primary = Vec::new();
-                    let steps = self.settled_sub_steps();
-                    if !steps.is_empty() {
-                        let calls = match steps.len() {
-                            1 => "1 call".to_string(),
-                            n => format!("{n} calls"),
-                        };
-                        primary.push(vec![FactSegment {
-                            text: calls,
-                            tone: FactTone::Dim,
-                        }]);
-                        let failed = steps.iter().filter(|s| s.failure.is_some()).count();
-                        if failed > 0 {
-                            primary.push(vec![FactSegment {
-                                text: format!("{failed} failed"),
-                                tone: FactTone::Dim,
-                            }]);
-                        }
-                    }
-                    return (
-                        primary,
-                        dim_run(self.result_duration().unwrap_or_default())
-                            .into_iter()
-                            .collect(),
-                    );
-                }
-                (
-                    dim_run(
-                        self.block_elapsed_secs()
-                            .filter(|s| *s >= 1)
-                            .map(short_dur)
-                            .unwrap_or_default(),
-                    )
-                    .into_iter()
-                    .collect(),
-                    Vec::new(),
-                )
-            }
             // The plan the call landed, as the header shows it.
             "TodoWrite" if settled => {
                 let todos: &[Value] = self
@@ -1438,6 +1703,7 @@ impl ToolExecutionComponent {
         let (primary, secondary) = self.fact_runs();
         RowSnapshot {
             mark: self.mark(),
+            notes: self.notes(),
             tool: self.tool_name.clone(),
             target: crate::tool_signal::chain_subject(&self.tool_name, &self.args, &self.cwd),
             primary,
@@ -1461,10 +1727,10 @@ impl ToolExecutionComponent {
     /// Seconds since the block opened (settled at `update_result`).
     /// Rebuilt history settles at once, so its span reads ~0.
     pub(crate) fn block_elapsed_secs(&self) -> Option<u64> {
-        // A live background job outlives its start (which returns at once):
+        // Background work outlives its start (which returns at once):
         // its clock keeps running until the job exits.
         let end = match self.settled_at {
-            Some(settled) if !self.is_live_background_job() => settled,
+            Some(settled) if !self.works_in_background() => settled,
             _ => Instant::now(),
         };
         end.duration_since(self.started).as_secs().into()
@@ -1497,6 +1763,9 @@ impl ToolExecutionComponent {
             return;
         }
         self.expanded = expanded;
+        if expanded {
+            self.read_saved_picture();
+        }
         self.rev = fresh_stamp();
         if !self.frozen {
             self.update_display();
@@ -1531,6 +1800,10 @@ impl ToolExecutionComponent {
                     .is_some_and(|frozen| has_rows(&frozen.parts));
         }
         if self.interrupted {
+            return false;
+        }
+        // A picture or clip on its way has only a note to the model.
+        if matches!(self.tool_name.as_str(), "Image" | "Video") && self.awaits_result() {
             return false;
         }
         if self.is_agent() && !self.settled_sub_steps().is_empty() {
@@ -1574,7 +1847,9 @@ impl ToolExecutionComponent {
         if self.expanded() {
             return true;
         }
-        self.result.is_none() || self.is_partial || self.is_live_background_job()
+        // An agent and background work are one row: what they do now is in
+        // the task list.
+        !self.is_agent() && self.background.is_none() && (self.result.is_none() || self.is_partial)
     }
 
     /// Whether this block draws its own blank row above itself.
@@ -1614,10 +1889,12 @@ impl ToolExecutionComponent {
         let Some(result) = self.result.as_ref() else {
             return false;
         };
+        let waits = self.works_in_background() || self.awaits_result();
         let has_job = self.tool_name == "Shell" && result.result().details.get("jobId").is_some();
         !self.is_partial
             && self.settled_at.is_some()
             && !has_job
+            && !waits
             && !self.is_ticking()
             && !self
                 .renderer_state
@@ -1694,6 +1971,8 @@ impl ToolExecutionComponent {
             && !self.is_partial
             && !self.hide_component
             && self.result.is_some()
+            && !self.works_in_background()
+            && !self.awaits_result()
             && !self
                 .renderer_state
                 .contains_key(crate::tools::subagent::LIVE_KEY)
@@ -1804,7 +2083,7 @@ impl ToolExecutionComponent {
         let t = theme();
         let (glyph, color) = match self.mark() {
             Mark::Done => (hoocode_tui_glyphs::status::DONE_STR, "success"),
-            Mark::Running => (hoocode_tui_glyphs::status::DONE_STR, "dim"),
+            Mark::Running => (hoocode_tui_glyphs::status::RUNNING_STR, "accent"),
             Mark::Failed => (hoocode_tui_glyphs::status::FAILED_STR, "error"),
             Mark::Stopped => (hoocode_tui_glyphs::status::FAILED_STR, "dim"),
         };
@@ -1961,7 +2240,9 @@ impl ToolExecutionComponent {
             self.children.retain(|c| !Rc::ptr_eq(c, &image));
         }
 
-        if let Some(result) = &self.result {
+        // A picture that was made opens with its row, not in the closed one.
+        let shows_pictures = self.tool_name != "Image" || self.expanded;
+        if let Some(result) = self.result.as_ref().filter(|_| shows_pictures) {
             {
                 let caps = get_capabilities();
                 let keys = result.memo.image_keys(&result.content);

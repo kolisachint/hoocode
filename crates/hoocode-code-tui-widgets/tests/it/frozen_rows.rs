@@ -207,10 +207,9 @@ fn frozen_rows_keep_their_marks_and_facts() {
             "done Shell keeps exit 0 · size · duration in order:\n{out}"
         );
         assert!(
-            out.lines().any(|r| {
-                r.starts_with(" ● Agent ") && r.contains("2 calls") && r.contains("1 failed")
-            }),
-            "Agent keeps N calls · M failed:\n{out}"
+            out.lines()
+                .any(|r| { r.starts_with(" ● Agent ") && r.contains("  done") }),
+            "Agent keeps how it ended:\n{out}"
         );
         assert!(
             out.lines()
@@ -248,8 +247,7 @@ fn frozen_rows_survive_a_theme_change() {
         light.contains("exit 1")
             && light.contains("error: could not compile")
             && light.contains("exit 0 · 40 lines · 8.2s")
-            && light.contains("2 calls")
-            && light.contains("1 failed")
+            && light.contains("  done")
             && light.contains("5 items · 2 done")
             && light.contains("~8.1k tokens")
             && light.contains("~2.5k tokens")
