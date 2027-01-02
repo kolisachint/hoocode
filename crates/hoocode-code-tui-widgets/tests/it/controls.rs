@@ -44,7 +44,7 @@ fn check_look(name: &str, width: u16, variant: Look) {
         "Block focused (pinned, prompt empty)",
         "Picker or pane, empty filter",
         "Blocking dialog, empty reply",
-        "Task panel focused",
+        "Task pane open",
     ] {
         assert!(
             text.lines()

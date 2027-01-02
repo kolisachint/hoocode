@@ -24,7 +24,7 @@ use hoocode_code_task_store::{
 };
 use hoocode_code_tool_api::ToolContext;
 use hoocode_code_tui_theme::init_theme;
-use hoocode_code_tui_widgets::task_panel::{TaskPanelComponent, TaskPanelView};
+use hoocode_code_tui_widgets::task_panel::TaskPanelComponent;
 use hoocode_tui_render::Component;
 use serde_json::json;
 
@@ -273,12 +273,9 @@ fn advances_a_running_delegated_tasks_elapsed_time_from_the_wall_clock() {
 }
 
 #[test]
-fn renders_orphaned_children_as_roots_so_the_tab_count_matches_the_rows() {
+fn an_agent_whose_parent_row_is_gone_is_listed_and_counted() {
     let _g = lock();
     let mut panel = TaskPanelComponent::new();
-    panel.set_view(TaskPanelView::Subagents);
-    // A main task keeps a second lens alive, so the tab strip renders.
-    task_store().create("plan the work", CreateTaskOptions::default());
     let parent = task_store().create("parent run", sub("explore"));
     let child = task_store().create(
         "orphaned child",
@@ -290,7 +287,7 @@ fn renders_orphaned_children_as_roots_so_the_tab_count_matches_the_rows() {
     update(
         child.id,
         TaskPatch {
-            status: Some(TaskStatus::Done),
+            status: Some(TaskStatus::InProgress),
             ..Default::default()
         },
     );
@@ -300,8 +297,7 @@ fn renders_orphaned_children_as_roots_so_the_tab_count_matches_the_rows() {
         lines.iter().any(|l| l.contains("orphaned child")),
         "{lines:#?}"
     );
-    // The tab strip is on the console's top edge.
-    assert!(lines[0].contains("agents 1/1"), "{}", lines[0]);
+    assert!(lines[0].contains("1 agent"), "{}", lines[0]);
     panel.dispose();
 }
 
@@ -309,7 +305,6 @@ fn renders_orphaned_children_as_roots_so_the_tab_count_matches_the_rows() {
 fn terminates_on_a_parent_task_id_cycle_instead_of_walking_forever() {
     let _g = lock();
     let mut panel = TaskPanelComponent::new();
-    panel.set_view(TaskPanelView::Subagents);
     let a = task_store().create("node a", sub("explore"));
     let b = task_store().create(
         "node b",
@@ -346,7 +341,6 @@ fn clears_a_task_note_when_the_next_update_omits_it_explicitly() {
             ..Default::default()
         },
     );
-    panel.set_view(TaskPanelView::Subagents);
     assert!(plain(&mut panel)
         .join("\n")
         .contains("ran on inherited model"));
@@ -360,7 +354,9 @@ fn clears_a_task_note_when_the_next_update_omits_it_explicitly() {
             ..Default::default()
         },
     );
-    assert!(!plain(&mut panel).join("\n").contains('⚠'));
+    assert!(!plain(&mut panel)
+        .join("\n")
+        .contains("ran on inherited model"));
     panel.dispose();
 }
 
@@ -368,11 +364,11 @@ fn clears_a_task_note_when_the_next_update_omits_it_explicitly() {
 fn re_renders_rows_after_a_store_mutation() {
     let _g = lock();
     let mut panel = TaskPanelComponent::new();
-    let task = task_store().create("stable row", CreateTaskOptions::default());
+    let task = task_store().create("stable row", sub("explore"));
     update(
         task.id,
         TaskPatch {
-            status: Some(TaskStatus::Done),
+            status: Some(TaskStatus::InProgress),
             ..Default::default()
         },
     );

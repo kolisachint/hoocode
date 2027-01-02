@@ -130,15 +130,17 @@ enum Place {
     Picker,
     Dialog,
     Panel,
+    Inside,
 }
 
 impl Place {
-    const ALL: [Place; 5] = [
+    const ALL: [Place; 6] = [
         Place::Prompt,
         Place::Block,
         Place::Picker,
         Place::Dialog,
         Place::Panel,
+        Place::Inside,
     ];
 
     /// The row's name, as the table writes it.
@@ -148,7 +150,8 @@ impl Place {
             Place::Block => "Block focused (pinned, prompt empty)",
             Place::Picker => "Picker or pane, empty filter",
             Place::Dialog => "Blocking dialog, empty reply",
-            Place::Panel => "Task panel focused",
+            Place::Panel => "Task pane open",
+            Place::Inside => "Inside an agent or a shell job",
         }
     }
 }
@@ -165,6 +168,7 @@ fn place_of(entry: &KeybindingEntry) -> Place {
         Context::Scroll => Place::Block,
         Context::Picker | Context::Subagent | Context::Tree | Context::Models => Place::Picker,
         Context::Panel => Place::Panel,
+        Context::Inside => Place::Inside,
         Context::Dialog => Place::Dialog,
     }
 }

@@ -1065,6 +1065,8 @@ impl AgentSession {
     /// Shutdown step: drop listeners, disconnect from the agent and release the
     /// session's provider resources.
     pub fn release(&self) {
+        // Nobody would read what this session's agents report after it is gone.
+        self.inner.agent.abort_background();
         self.disconnect_from_agent();
         lock(&self.inner.listeners).clear();
         let _ = hoocode_ai_registry::session_resources::cleanup_session_resources(Some(

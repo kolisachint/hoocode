@@ -216,7 +216,7 @@ fn hard_rules_apply_without_a_ui_and_everything_else_runs() {
 }
 
 #[test]
-fn ungated_tools_are_never_prompted_and_bash_is_described_collapsed() {
+fn ungated_tools_are_never_prompted_and_the_whole_command_is_described() {
     let d = cwd();
     assert_eq!(
         run(json!({}), d.path(), "Read", json!({"path": "a"})).0,
@@ -228,7 +228,7 @@ fn ungated_tools_are_never_prompted_and_bash_is_described_collapsed() {
         "Shell",
         json!({"command": "  ls\n  -la  "}),
     );
-    assert_eq!(prompt.as_deref(), Some("Allow: $  ls -la "));
+    assert_eq!(prompt.as_deref(), Some("Allow: $ ls\n  -la"));
     assert_eq!(
         describe_tool("WebSearch", &json!({"query": "rust"})),
         "WebSearch \"rust\""

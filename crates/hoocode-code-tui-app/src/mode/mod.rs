@@ -291,9 +291,7 @@ enum AppEvent {
     /// The attached run's transcript was read (or failed), with its run id.
     AttachLoaded(String, Result<attach::LoadedRun, String>),
     /// `/agents`'s runs were listed (or failed).
-    AgentRunsListed(Result<Vec<attach::RunRow>, String>),
-    /// The `/agents` picker answered: the run to attach to, if one was chosen.
-    AttachPicked(Option<attach::RunRow>),
+    AgentRunsListed(Result<Vec<attach::EarlierRun>, String>),
     /// A session operation run off the UI thread ended (`session_op.rs`).
     SessionOp(Box<session_op::SessionOpDone>),
     /// A parked call of a detached run was answered (`parked.rs`).
@@ -333,6 +331,8 @@ enum AppEvent {
         entry_id: String,
         outcome: Box<Result<NavigateTreeResult, String>>,
     },
+    /// The last output line of each running shell job, by its task's id.
+    JobLines(HashMap<u64, String>),
     /// A read of the attached shell job's output (T5.3): its row key, the byte
     /// offset the read started from (`None`: the tail), and the result.
     ShellTail(
@@ -563,6 +563,10 @@ struct Mode {
     compaction_loader: Option<Rc<RefCell<Loader>>>,
     compaction_queue: Vec<(String, StreamingBehavior)>,
     task_panel: Rc<RefCell<TaskPanelComponent>>,
+    /// The shell jobs' last lines are being read.
+    job_lines_reading: bool,
+    /// The next user message drawn is an agent's brief: one row that opens.
+    fold_next_user_message: bool,
     /// Whether Up on the prompt's first line may hand the keyboard to the task
     /// panel (shown, with rows, not pinned). Kept current by
     /// `refresh_panel_takes_up`, read by `CustomEditor`.
@@ -1049,6 +1053,8 @@ impl Mode {
             compaction_loader: None,
             compaction_queue: Vec::new(),
             task_panel,
+            job_lines_reading: false,
+            fold_next_user_message: false,
             panel_takes_up,
             history_search: None,
             keybinding_problems,
@@ -1343,14 +1349,14 @@ impl Mode {
         }
     }
 
-    /// Ctrl+C aborts the turn from the input thread, without waiting for this
-    /// loop; an exit by signal answers the open tool calls first. Set again
+    /// Ctrl+C stops the reply from the input thread, without waiting for this
+    /// loop (what the reply started goes on); an exit by signal answers the open tool calls first. Set again
     /// on a session switch, so they reach the current session.
     fn install_interrupt_hook(&self) {
         let session = self.session.clone();
         hoocode_tui_terminal::interrupt::set_hook(Some(Arc::new(move || {
             session.abort_retry();
-            session.agent().abort();
+            session.agent().abort_reply();
         })));
         let session = self.session.clone();
         hoocode_tui_terminal::interrupt::set_exit_hook(Some(Arc::new(move || {
@@ -1648,11 +1654,7 @@ impl Mode {
                         png,
                     } => self.kitty_conversion_done(generation, key, png),
                     AppEvent::AgentRunsListed(result) => self.agent_runs_listed(result),
-                    AppEvent::AttachPicked(row) => {
-                        if let Some(row) = row {
-                            self.attach_run(row.run_id, Some((row.agent_type, row.description)));
-                        }
-                    }
+                    AppEvent::JobLines(lines) => self.job_lines_read(lines),
                     AppEvent::SessionOp(done) => self.finish_session_op(*done),
                     AppEvent::CompactionQueueFailed(queued, error) => {
                         self.session.clear_queue();
@@ -1720,6 +1722,7 @@ impl Mode {
                 }
                 // The attached job's output is followed once a second, off the UI thread.
                 self.poll_shell_tail();
+                self.poll_job_lines();
                 self.tick_detached();
                 for block in self.transcript.pending_tools.values() {
                     if block.borrow().is_ticking() {
@@ -1770,9 +1773,7 @@ impl Mode {
             // off the UI thread); finished jobs arrive as events above.
             self.pump_kitty_images();
             // Input and resizes this pass, and anything else that changed, render once here.
-            self.task_panel
-                .borrow_mut()
-                .set_screen_rows(self.size.get().1);
+            self.sync_task_panel();
             self.show_attached();
             self.refresh_status_line();
             // The band joins the task pane's colour while the pane is drawn above it.

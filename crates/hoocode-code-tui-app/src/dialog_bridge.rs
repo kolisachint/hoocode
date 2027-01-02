@@ -135,6 +135,7 @@ fn ask_clearance(id: u64, info: ClearanceInfo, cancelled: Option<&AtomicBool>) -
 struct RelayedUi {
     id: u64,
     via: String,
+    run: Option<String>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -150,6 +151,7 @@ impl PermissionUi for RelayedUi {
     fn select_clearance(&self, info: &ClearanceInfo) -> ClearanceChoice {
         let mut info = info.clone();
         info.from = Some(self.via.clone());
+        info.run = self.run.clone();
         ask_clearance(self.id, info, Some(&self.cancelled))
     }
 }
@@ -174,6 +176,7 @@ impl ClearanceRelay for TuiClearanceRelay {
         let ui = RelayedUi {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             via: request.via.clone().unwrap_or_else(|| "subagent".into()),
+            run: request.run.clone(),
             cancelled: request.cancelled.clone(),
         };
         HooPermissionGate::new(self.cwd.clone(), ApprovalChannel::Ui, Some(Arc::new(ui)))

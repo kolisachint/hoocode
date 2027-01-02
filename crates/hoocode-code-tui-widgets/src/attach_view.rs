@@ -1,124 +1,242 @@
-//! The attached view's two rows (T3.3). While the screen shows a subagent
-//! run's transcript, the header row sits above it (`› explore ·
-//! <description> · <state> · esc back`), and the prompt's place at the
-//! bottom shows a hint: the view is read-only, and Esc goes back to the
-//! session. The prompt's stand-in takes the keyboard, so typed text goes
-//! nowhere.
+//! The view inside a task: an agent's own transcript, or a shell job's output,
+//! in place of the chat.
+//!
+//! Two rows stand above it, the path (`main › Review cart and tax › Review
+//! src/cart.js`) and the task's state, and for a shell job the command. Where
+//! the prompt was stands a row with the keys ([`AttachPrompt`]), which holds
+//! the keyboard: esc goes up one level, tab to the next task beside this one,
+//! `x` twice stops it, and `ctrl+x` with a number goes further in.
 
-use hoocode_code_tui_keybindings::{key_display_label, key_hint_text};
-use hoocode_code_tui_theme::theme;
+use hoocode_code_tui_keybindings::key_hint_text;
 use hoocode_tui_keys::{get_keybindings, is_key_release};
+use hoocode_tui_ratatui::{Line, Modifier, Span};
 use hoocode_tui_render::Component;
-use hoocode_tui_util::{truncate_to_width, visible_width};
+use hoocode_tui_util::{truncate_at_word, visible_width};
 
-/// The header row: the run's type, what it was asked, and its state.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+use crate::pane::{fit_hint_line, wrap_text, Pane, PaneStyle};
+use crate::task_list::{state_spans, ItemState};
+
+/// The rows above the view.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttachHeader {
-    agent_type: String,
-    description: String,
-    state: String,
+    /// The titles from the top task down to this one.
+    path: Vec<String>,
+    state: ItemState,
+    /// What the state row says after its dot (`1 of 2 done · 36s`).
+    facts: String,
+    /// A shell job's whole command.
+    command: Option<String>,
 }
 
 impl AttachHeader {
-    pub fn new(agent_type: &str, description: &str, state: &str) -> Self {
+    pub fn new(path: Vec<String>) -> Self {
         Self {
-            agent_type: agent_type.to_string(),
-            description: description.to_string(),
-            state: state.to_string(),
+            path,
+            state: ItemState::Waiting,
+            facts: "loading".to_string(),
+            command: None,
         }
     }
 
-    /// Replaces the state word (`running`, `complete`, `interrupted`, ...).
-    pub fn set_state(&mut self, state: &str) {
-        self.state = state.to_string();
+    pub fn set_path(&mut self, path: Vec<String>) {
+        self.path = path;
     }
 
-    /// The row's text at `width`, unstyled. The description gives way first,
-    /// so the state and `esc back` stay on screen. The `›` marker is the
-    /// attached view's own (spec §4 c3); the parent mission and step number
-    /// are not threaded yet, so the state word stays.
-    pub fn text(&self, width: usize) -> String {
-        let back = key_hint_text("app.subagent.detach");
-        let fixed = format!("› {} ·  · {} · {back} back", self.agent_type, self.state);
-        let room = width.saturating_sub(visible_width(&fixed));
-        let description = truncate_to_width(&self.description, room, "…", false);
-        let line = format!(
-            "› {} · {} · {} · {back} back",
-            self.agent_type, description, self.state
-        );
-        // A row too narrow for the fixed parts still fits the screen.
-        truncate_to_width(&line, width, "…", false)
+    pub fn set_state(&mut self, state: ItemState, facts: &str) {
+        self.state = state;
+        self.facts = facts.to_string();
+    }
+
+    pub fn set_command(&mut self, command: &str) {
+        self.command = Some(command.to_string());
+    }
+
+    /// The path in `width` columns. This task's title stays whole as long as
+    /// it can; the tasks between it and the top one give way first.
+    fn path_line(&self, width: usize) -> Line<'static> {
+        let st = PaneStyle::current();
+        let Some((last, above)) = self.path.split_last() else {
+            return Line::from(Span::styled("main", st.dim_style()));
+        };
+        let whole = |above: &[String]| -> String {
+            std::iter::once("main")
+                .chain(above.iter().map(String::as_str))
+                .map(|name| format!("{name} › "))
+                .collect()
+        };
+        let mut lead = whole(above);
+        let mut hidden = 0;
+        while visible_width(&lead) + visible_width(last) > width && hidden < above.len() {
+            hidden += 1;
+            let mut short = vec!["…".to_string()];
+            short.extend_from_slice(&above[hidden..]);
+            lead = whole(&short);
+        }
+        let room = width.saturating_sub(visible_width(&lead));
+        Line::from(vec![
+            Span::styled(lead, st.dim_style()),
+            Span::styled(
+                truncate_at_word(last, room.max(8)),
+                st.text_style().add_modifier(Modifier::BOLD),
+            ),
+        ])
     }
 }
 
 impl Component for AttachHeader {
     fn render(&mut self, width: u16) -> Vec<String> {
-        let line = self.text(width as usize);
-        vec![theme().bold(&line)]
+        let width = usize::from(width);
+        let inner = width.saturating_sub(2);
+        let st = PaneStyle::current();
+        let mut pane = Pane::new("");
+        pane.top.push(self.path_line(inner));
+        let mut state = state_spans(self.state);
+        state.push(Span::styled(
+            truncate_at_word(&self.facts, inner.saturating_sub(2)),
+            st.dim_style(),
+        ));
+        pane.top.push(Line::from(state));
+        if let Some(command) = &self.command {
+            let lines = command
+                .lines()
+                .flat_map(|line| wrap_text(line, inner.saturating_sub(4)));
+            for (n, line) in lines.enumerate() {
+                let lead = if n == 0 { "  $ " } else { "    " };
+                pane.top.push(Line::from(vec![
+                    Span::styled(lead, st.dim_style()),
+                    Span::styled(line, st.text_style()),
+                ]));
+            }
+        }
+        pane.style = Some(st);
+        pane.render(width)
     }
 }
 
-/// The prompt's place while attached: a hint, and the keyboard for the view.
+/// What a key inside a task asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InsideKey {
+    /// One level up.
+    Up,
+    /// All the way back to the main chat.
+    Main,
+    /// The next task beside this one.
+    Next,
+    Stop,
+    /// Copy a shell job's output.
+    Copy,
+}
+
+/// The prompt's place while the view is inside a task: its keys.
 #[derive(Debug, Default)]
 pub struct AttachPrompt {
-    detach: bool,
-    /// The view shows a shell job's output, not a subagent's transcript.
+    asked: Vec<InsideKey>,
+    /// A shell job's output, which can be copied.
     output: bool,
+    /// What can be done now, set by the app each pass.
+    can_stop: bool,
+    has_next: bool,
+    /// How many numbered tasks there are to go into.
+    inside: usize,
+    /// One `x` was pressed.
+    confirming: bool,
 }
 
 impl AttachPrompt {
-    /// The hint for a subagent run's transcript.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The hint for a shell job's output (T5.3).
+    /// The keys of a shell job's output.
     pub fn for_output() -> Self {
         Self {
-            detach: false,
             output: true,
+            ..Self::default()
         }
     }
 
-    /// True once when Esc was pressed (the app goes back to the session).
-    pub fn take_detach(&mut self) -> bool {
-        std::mem::take(&mut self.detach)
+    /// What the task allows now.
+    pub fn set_choices(&mut self, can_stop: bool, has_next: bool, inside: usize) {
+        self.can_stop = can_stop;
+        self.has_next = has_next;
+        self.inside = inside;
+        self.confirming &= can_stop;
     }
 
-    /// The hint's text (spec §4 c3): the view is read-only over the agent's
-    /// own log. The key is the binding's label, so a rebound key shows.
-    pub fn hint(&self) -> String {
-        let what = if self.output {
-            "this job's output"
-        } else {
-            "this agent's own log"
-        };
-        format!(
-            "▸ READ-ONLY · {what} · {} back to the session",
-            key_display_label("app.subagent.detach")
-        )
+    /// The keys pressed since the last call, in order.
+    pub fn take_asked(&mut self) -> Vec<InsideKey> {
+        std::mem::take(&mut self.asked)
+    }
+
+    fn hints(&self) -> Vec<(String, &'static str)> {
+        if self.confirming {
+            return vec![(key_hint_text("app.inside.stop"), "again to stop it")];
+        }
+        let mut hints = vec![(key_hint_text("app.inside.up"), "up")];
+        if self.has_next {
+            hints.push((key_hint_text("app.inside.next"), "next one"));
+        }
+        if self.inside > 0 {
+            let first = key_hint_text("app.tasks.go1");
+            let keys = match (self.inside, first.strip_suffix('1')) {
+                (1, _) | (_, None) => first.clone(),
+                (n, Some(leader)) => format!("{leader}1-{}", n.min(9)),
+            };
+            hints.push((keys, "go in"));
+        }
+        if self.output {
+            hints.push((key_hint_text("app.inside.copy"), "copy output"));
+        }
+        if self.can_stop {
+            let what = if self.output {
+                "stop it"
+            } else {
+                "stop this one"
+            };
+            hints.push((key_hint_text("app.inside.stop"), what));
+        }
+        hints
     }
 }
 
 impl Component for AttachPrompt {
     fn render(&mut self, width: u16) -> Vec<String> {
-        let line = truncate_to_width(&self.hint(), width as usize, "…", false);
-        vec![theme().fg("dim", &line)]
+        let width = usize::from(width);
+        let hints = self.hints();
+        let refs: Vec<(&str, &str)> = hints.iter().map(|(k, a)| (k.as_str(), *a)).collect();
+        let mut pane = Pane::new("");
+        pane.hint = fit_hint_line(&refs, false, width);
+        pane.style = Some(PaneStyle::current());
+        pane.render(width)
     }
 
-    /// Esc goes back (`app.subagent.detach`). The session's clear and exit keys
-    /// (Ctrl+C, Ctrl+D) go back too: this view takes the keyboard, so they would
-    /// otherwise do nothing. Back in the session, they act as they always do.
+    /// The session's clear and exit keys (ctrl+c, ctrl+d) go back to the main
+    /// chat: this view has the keyboard, so they would do nothing here.
     fn handle_input(&mut self, data: &str) {
         if is_key_release(data) {
             return;
         }
         let kb = get_keybindings();
-        if ["app.subagent.detach", "app.clear", "app.exit"]
-            .iter()
-            .any(|id| kb.matches(data, id))
-        {
-            self.detach = true;
+        let confirmed = std::mem::take(&mut self.confirming);
+        let pressed = [
+            ("app.inside.up", InsideKey::Up),
+            ("app.inside.next", InsideKey::Next),
+            ("app.inside.copy", InsideKey::Copy),
+            ("app.inside.stop", InsideKey::Stop),
+            ("app.clear", InsideKey::Main),
+            ("app.exit", InsideKey::Main),
+        ]
+        .into_iter()
+        .find(|(id, _)| kb.matches(data, id))
+        .map(|(_, key)| key);
+        match pressed {
+            // Esc takes the question back first.
+            Some(InsideKey::Up) if confirmed => {}
+            Some(InsideKey::Stop) if !self.can_stop => {}
+            Some(InsideKey::Stop) if !confirmed => self.confirming = true,
+            Some(InsideKey::Copy) if !self.output => {}
+            Some(key) => self.asked.push(key),
+            None => {}
         }
     }
 

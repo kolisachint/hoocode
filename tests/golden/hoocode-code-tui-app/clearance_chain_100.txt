@@ -1,0 +1,43 @@
+  Allow Shell?
+   $  rm -rf coverage
+   && mkdir -p coverage
+   && npm test > coverage/out.txt 2>&1
+   ;  git status --short
+   writes coverage/out.txt
+ › 1  yes
+   2  no, tell it why
+ ▏ or type a reply
+ 1–2 pick · e edit first · esc no
+--- styles ---
+r0 c0 fg=#e5e5e7 bg=#303043
+r0 c1-14 fg=#14141c bg=#f0c674 bold
+r0 c15-99 fg=#e5e5e7 bg=#303043
+r1 c0-2 fg=#e5e5e7 bg=#303043
+r1 c3-5 fg=#a7a7a7 bg=#303043
+r1 c6-99 fg=#e5e5e7 bg=#303043
+r2 c0-2 fg=#e5e5e7 bg=#303043
+r2 c3-5 fg=#a7a7a7 bg=#303043
+r2 c6-99 fg=#e5e5e7 bg=#303043
+r3 c0-2 fg=#e5e5e7 bg=#303043
+r3 c3-5 fg=#a7a7a7 bg=#303043
+r3 c6-99 fg=#e5e5e7 bg=#303043
+r4 c0-2 fg=#e5e5e7 bg=#303043
+r4 c3-5 fg=#a7a7a7 bg=#303043
+r4 c6-99 fg=#e5e5e7 bg=#303043
+r5 c0-2 fg=#e5e5e7 bg=#303043
+r5 c3-25 fg=#a7a7a7 bg=#303043
+r5 c26-99 fg=#e5e5e7 bg=#303043
+r6 c0 fg=#e5e5e7 bg=#2c3f47
+r6 c1 fg=#5cc8bb bg=#2c3f47
+r6 c2-99 fg=#e5e5e7 bg=#2c3f47
+r7 c0-99 fg=#e5e5e7 bg=#303043
+r8 c0-1 fg=#e5e5e7 bg=#393949
+r8 c2-17 fg=#a7a7a7 bg=#393949
+r8 c18-99 fg=#e5e5e7 bg=#393949
+r9 c0-3 fg=#e5e5e7 bg=#303043
+r9 c4-11 fg=#a7a7a7 bg=#303043
+r9 c12 fg=#e5e5e7 bg=#303043
+r9 c13-26 fg=#a7a7a7 bg=#303043
+r9 c27-29 fg=#e5e5e7 bg=#303043
+r9 c30-32 fg=#a7a7a7 bg=#303043
+r9 c33-99 fg=#e5e5e7 bg=#303043

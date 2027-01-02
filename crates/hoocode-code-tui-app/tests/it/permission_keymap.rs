@@ -43,6 +43,7 @@ fn shell_info(detail: &str) -> ClearanceInfo {
         step: None,
         reach: reach_for("Shell", &input),
         from: None,
+        run: None,
     }
 }
 

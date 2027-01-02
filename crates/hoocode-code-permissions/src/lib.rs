@@ -1,5 +1,7 @@
 //! The per-mode tool policy and the approval prompt, as a [`PermissionGate`].
 
+mod command_parts;
+pub use command_parts::{command_parts, visible_text, CommandPart};
 mod safe_shell;
 pub use safe_shell::is_safe_shell_command;
 
@@ -498,14 +500,19 @@ fn shell_reach(command: &str) -> Reach {
         }
     }
     let programs = segments.len();
+    // `2>&1` and `/dev/null` write no file.
+    let written: Vec<String> = redirects
+        .into_iter()
+        .filter(|target| !redirects_are_harmless("", std::slice::from_ref(target)))
+        .collect();
     Reach {
         read: ReachCell {
             on: read.is_some(),
             qualifier: read,
         },
         write: ReachCell {
-            on: !redirects.is_empty(),
-            qualifier: redirects.into_iter().next(),
+            on: !written.is_empty(),
+            qualifier: (!written.is_empty()).then(|| written.join(", ")),
         },
         network: ReachCell {
             on: network,
@@ -535,6 +542,8 @@ pub struct ClearanceInfo {
     /// The subagent the call comes from, when the gate that asks is not the
     /// one that holds the call (`explore`). `None` for the host's own calls.
     pub from: Option<String>,
+    /// That subagent's run, so the card can name the task and open it.
+    pub run: Option<String>,
 }
 
 /// The clearance card's answer.
@@ -593,6 +602,8 @@ pub struct RelayRequest {
     /// The subagent the call comes from (`explore`), when it did not
     /// start in the asking process. `None` for the process's own calls.
     pub via: Option<String>,
+    /// The run that asks, when it is a subagent's: its pool task id.
+    pub run: Option<String>,
     pub tool: String,
     /// Where the tool comes from; the asking process gates on it, not on the name.
     pub origin: ToolOrigin,
@@ -1062,23 +1073,9 @@ fn describe_tool_inner(tool_name: &str, input: &Value) -> String {
         // Without the mode and checkout, only the brief; the gate adds the rest.
         "SessionSpawn" => field("brief"),
         "Shell" => {
-            // `command.replace(/\s+/g, " ").slice(0, 100)` (UTF-16 units).
+            // The whole command: what the card shows is what runs.
             let command = input.get("command").and_then(Value::as_str).unwrap_or("");
-            let mut collapsed = String::new();
-            let mut in_space = false;
-            for c in command.chars() {
-                if c.is_whitespace() || c == '\u{feff}' {
-                    if !in_space {
-                        collapsed.push(' ');
-                    }
-                    in_space = true;
-                } else {
-                    collapsed.push(c);
-                    in_space = false;
-                }
-            }
-            let units: Vec<u16> = collapsed.encode_utf16().take(100).collect();
-            format!("$ {}", String::from_utf16_lossy(&units))
+            format!("$ {}", visible_text(command.trim()))
         }
         "Edit" | "Write" => format!(
             "{tool_name} {}",
@@ -1212,12 +1209,16 @@ fn describe_video(input: &Value) -> String {
     }
     if let Some(seconds) = input.get("seconds").and_then(Value::as_u64) {
         let resolution = field("resolution").unwrap_or_default();
-        lines.push(format!("Length  {seconds} s, {resolution}, no sound"));
-    }
-    match field("aspect_ratio") {
-        Some(shape) => lines.push(format!("Shape   {shape}")),
-        None if source.is_some() => lines.push("Shape   follows the source".to_string()),
-        None => {}
+        let shape = match field("aspect_ratio") {
+            Some(shape) => Some(shape),
+            None => source.as_ref().map(|_| "the source's shape".to_string()),
+        };
+        let facts: Vec<String> = [Some(format!("{seconds} s")), Some(resolution), shape]
+            .into_iter()
+            .flatten()
+            .filter(|fact| !fact.is_empty())
+            .collect();
+        lines.push(format!("Made    {}, no sound", facts.join(", ")));
     }
     lines.push(match field("estimate") {
         Some(cost) => format!("Cost    about {cost} (the provider's estimate)"),
@@ -1656,6 +1657,7 @@ impl HooPermissionGate {
                 if let Some(relay) = self.relay.as_ref() {
                     return relay.ask(&RelayRequest {
                         via: None,
+                        run: None,
                         tool: tool_name.to_string(),
                         origin: origin.clone(),
                         input: input.clone(),
@@ -1676,6 +1678,7 @@ impl HooPermissionGate {
                     step: None,
                     reach: reach_for(tool_name, input),
                     from: None,
+                    run: None,
                 };
                 match ui.select_clearance(&info) {
                     ClearanceChoice::Once => None,

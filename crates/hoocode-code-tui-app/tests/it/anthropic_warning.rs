@@ -10,7 +10,7 @@ use std::cell::Cell;
 
 use hoocode_code_tui_app::mode::claim_anthropic_subscription_warning;
 use hoocode_code_tui_app::status_line::{
-    status_line_text, LeftSlot, NoticeLevel, StatusLineData, StatusNotice,
+    status_line_text, LeftSlot, NoticeLevel, StatusLineData, StatusNotice, TurnOutcome, TurnResult,
 };
 use hoocode_tui_ratatui::Palette;
 
@@ -58,7 +58,7 @@ fn extra_usage_is_a_dim_row_with_the_settings_off_switch() {
 }
 
 #[test]
-fn extra_usage_yields_to_a_live_notice_and_outranks_signed_out() {
+fn extra_usage_yields_to_a_notice_and_to_not_signed_in() {
     let mut data = StatusLineData {
         extra_usage: true,
         signed_out: true,
@@ -67,24 +67,37 @@ fn extra_usage_yields_to_a_live_notice_and_outranks_signed_out() {
     };
     assert!(matches!(data.left_slot(), LeftSlot::Notice(_)));
     data.notice = None;
-    assert_eq!(data.left_slot(), LeftSlot::ExtraUsage);
-    data.extra_usage = false;
     assert_eq!(data.left_slot(), LeftSlot::NotSignedIn);
+    data.signed_out = false;
+    assert_eq!(data.left_slot(), LeftSlot::ExtraUsage);
 }
 
 #[test]
-fn skip_permissions_sits_below_extra_usage_and_above_signed_out() {
-    let mut data = StatusLineData {
+fn a_result_keeps_the_left_slot_and_extra_usage_goes_right() {
+    let data = StatusLineData {
+        extra_usage: true,
+        last_turn: Some(TurnResult {
+            outcome: TurnOutcome::Done,
+            elapsed: std::time::Duration::from_secs(106),
+            tokens: 92_000,
+            failed_calls: 0,
+        }),
+        ..StatusLineData::default()
+    };
+    let row = text(&data);
+    assert!(row.contains("● done · 1m 46s · 92k tokens"), "{row}");
+    assert!(row.trim_end().ends_with("extra usage"), "{row}");
+}
+
+#[test]
+fn not_signed_in_shows_while_permissions_are_off() {
+    let data = StatusLineData {
         skip_permissions: true,
         signed_out: true,
         ..StatusLineData::default()
     };
-    assert_eq!(data.left_slot(), LeftSlot::SkipPermissions);
-    let row = text(&data);
-    assert!(row.contains("skip perms · mode rules apply"), "{row}");
-    data.extra_usage = true;
-    assert_eq!(data.left_slot(), LeftSlot::ExtraUsage);
-    data.extra_usage = false;
-    data.skip_permissions = false;
     assert_eq!(data.left_slot(), LeftSlot::NotSignedIn);
+    let row = text(&data);
+    assert!(row.contains("⊗ not signed in  /login"), "{row}");
+    assert!(row.trim_end().ends_with("no asking"), "{row}");
 }

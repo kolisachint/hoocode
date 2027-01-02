@@ -86,6 +86,7 @@ impl Mode {
             step: None,
             reach: reach_for(&call.tool_name, &call.input),
             from: None,
+            run: None,
         };
         let on_done = self.actions.clone();
         let on_detach = self.actions.clone();

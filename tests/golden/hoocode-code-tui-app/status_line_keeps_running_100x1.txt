@@ -1,0 +1,5 @@
+ ◉ 19 agents keep running · ctrl+x x stops them       amber-harbor · claude-haiku-5-5 · 42% context
+--- styles ---
+r0 c1 fg=#5cc8bb
+r0 c2-46 fg=#a7a7a7
+r0 c54-98 fg=#a7a7a7

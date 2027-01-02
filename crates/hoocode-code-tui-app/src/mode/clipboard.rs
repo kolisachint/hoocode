@@ -101,6 +101,25 @@ impl Mode {
         });
     }
 
+    /// `y` inside a shell job: its output as plain text.
+    pub(super) fn copy_job_output(&mut self, text: String) {
+        if text.trim().is_empty() {
+            self.show_status("No output to copy yet.");
+            return;
+        }
+        let tx = self.tx.clone();
+        hoocode_runtime::spawn_thread("hoocode-ui-task", move || {
+            let host = SystemClipboardHost {
+                native: native_clipboard_writer(),
+            };
+            let message = match hoocode_code_media::clipboard::copy_to_clipboard(&host, &text) {
+                Ok(()) => "Copied the output.".to_string(),
+                Err(reason) => format!("Could not copy the output: {reason}"),
+            };
+            let _ = tx.send(AppEvent::Status(message));
+        });
+    }
+
     /// The end of a `/copy`: name the flavour that landed, since "copied"
     /// meaning markdown on one machine and formatted text on another is how
     /// this gets reported as broken.

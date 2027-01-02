@@ -1,27 +1,40 @@
-   ● image  a fox in the snow, painted in soft ink and…
-   ⊗ image  a lighthouse at dusk  quota or rate limit
-   ⊗ image  a city map in gold leaf  cancelled · gpt-6-luna
+ Tasks  1 done · 1 failed · 1 stopped                ↑ open
+   1 ● a fox in the snow,…       done                    0s
+   2 ⊗ a lighthouse at dusk      quota or rate limit     0s
+   3 ⊗ a city map in gold leaf   stopped                 0s
 --- styles ---
-r0 c0-2 fg=#e5e5e7 bg=#303043
-r0 c3 fg=#a7a7a7 bg=#303043
-r0 c4 fg=#e5e5e7 bg=#303043
-r0 c5-9 fg=#a7a7a7 bg=#303043
-r0 c10-11 fg=#e5e5e7 bg=#303043
-r0 c12-54 fg=#a7a7a7 bg=#303043
-r0 c55-59 fg=#e5e5e7 bg=#303043
+r0 c0 fg=#e5e5e7 bg=#303043
+r0 c1-5 fg=#e5e5e7 bg=#303043 bold
+r0 c6-7 fg=#e5e5e7 bg=#303043
+r0 c8-36 fg=#a7a7a7 bg=#303043
+r0 c37-53 fg=#e5e5e7 bg=#303043
+r0 c54-58 fg=#a7a7a7 bg=#303043
+r0 c59 fg=#e5e5e7 bg=#303043
 r1 c0-2 fg=#e5e5e7 bg=#303043
-r1 c3 fg=#dc9494 bg=#303043
-r1 c4 fg=#e5e5e7 bg=#303043
-r1 c5-9 fg=#a7a7a7 bg=#303043
-r1 c10-33 fg=#e5e5e7 bg=#303043
-r1 c34-52 fg=#dc9494 bg=#303043
-r1 c53-59 fg=#e5e5e7 bg=#303043
+r1 c3-5 fg=#a7a7a7 bg=#303043
+r1 c6 fg=#e5e5e7 bg=#303043
+r1 c7-25 fg=#a7a7a7 bg=#303043
+r1 c26-32 fg=#e5e5e7 bg=#303043
+r1 c33-36 fg=#a7a7a7 bg=#303043
+r1 c37-56 fg=#e5e5e7 bg=#303043
+r1 c57-58 fg=#a7a7a7 bg=#303043
+r1 c59 fg=#e5e5e7 bg=#303043
 r2 c0-2 fg=#e5e5e7 bg=#303043
-r2 c3 fg=#a7a7a7 bg=#303043
-r2 c4 fg=#e5e5e7 bg=#303043
-r2 c5-9 fg=#a7a7a7 bg=#303043
-r2 c10-11 fg=#e5e5e7 bg=#303043
-r2 c12-34 fg=#a7a7a7 bg=#303043
-r2 c35-36 fg=#e5e5e7 bg=#303043
-r2 c37-58 fg=#a7a7a7 bg=#303043
+r2 c3-4 fg=#a7a7a7 bg=#303043
+r2 c5 fg=#dc9494 bg=#303043
+r2 c6 fg=#e5e5e7 bg=#303043
+r2 c7-26 fg=#a7a7a7 bg=#303043
+r2 c27-32 fg=#e5e5e7 bg=#303043
+r2 c33-51 fg=#dc9494 bg=#303043
+r2 c52-56 fg=#e5e5e7 bg=#303043
+r2 c57-58 fg=#a7a7a7 bg=#303043
 r2 c59 fg=#e5e5e7 bg=#303043
+r3 c0-2 fg=#e5e5e7 bg=#303043
+r3 c3-5 fg=#a7a7a7 bg=#303043
+r3 c6 fg=#e5e5e7 bg=#303043
+r3 c7-29 fg=#a7a7a7 bg=#303043
+r3 c30-32 fg=#e5e5e7 bg=#303043
+r3 c33-39 fg=#a7a7a7 bg=#303043
+r3 c40-56 fg=#e5e5e7 bg=#303043
+r3 c57-58 fg=#a7a7a7 bg=#303043
+r3 c59 fg=#e5e5e7 bg=#303043

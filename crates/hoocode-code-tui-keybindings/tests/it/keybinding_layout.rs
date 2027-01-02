@@ -9,7 +9,6 @@ use regex::Regex;
 /// Live while the prompt editor has focus — the main editor plus every global
 /// action.
 const GLOBAL_SCOPE: &[&str] = &[
-    "app.subagent.attach",
     "tui.editor.cursorUp",
     "tui.editor.cursorDown",
     "tui.editor.historyPrevious",
@@ -51,8 +50,17 @@ const GLOBAL_SCOPE: &[&str] = &[
     "app.scroll.previousMessage",
     "app.scroll.nextMessage",
     "app.scroll.search",
-    "app.tasks.cycleForward",
-    "app.tasks.cycleBackward",
+    "app.tasks.go1",
+    "app.tasks.go2",
+    "app.tasks.go3",
+    "app.tasks.go4",
+    "app.tasks.go5",
+    "app.tasks.go6",
+    "app.tasks.go7",
+    "app.tasks.go8",
+    "app.tasks.go9",
+    "app.tasks.main",
+    "app.tasks.stopAll",
     "app.panel.focus",
     "app.editor.external",
     "app.input.voiceTranscribe",
@@ -159,8 +167,8 @@ const DIALOG_SCOPE: &[&str] = &[
 /// shares with the prompt (`tab`, `up`, `enter`) are fine here.
 const PANEL_SCOPE: &[&str] = &[
     "app.panel.focus",
-    "app.panel.nextTab",
-    "app.panel.prevTab",
+    "app.panel.unfold",
+    "app.panel.fold",
     "app.panel.up",
     "app.panel.down",
     "app.panel.open",
@@ -168,8 +176,13 @@ const PANEL_SCOPE: &[&str] = &[
     "app.panel.exit",
 ];
 
-/// The attached subagent view (T3.3): Esc goes back, nothing else is live.
-const ATTACHED_SCOPE: &[&str] = &["app.subagent.detach"];
+/// The view inside a task: its keys take the prompt's place.
+const INSIDE_SCOPE: &[&str] = &[
+    "app.inside.up",
+    "app.inside.next",
+    "app.inside.stop",
+    "app.inside.copy",
+];
 
 const OPTIONS_SCOPE: &[&str] = &[
     "tui.select.up",
@@ -198,6 +211,7 @@ const PERMISSION_SCOPE: &[&str] = &[
     "app.permission.pick1",
     "app.permission.pick2",
     "app.permission.pick3",
+    "app.permission.open",
     "app.permission.detach",
 ];
 
@@ -240,7 +254,7 @@ const SCOPES: &[(&str, &[&str])] = &[
     ("session tree", TREE_SCOPE),
     ("dialog selector", DIALOG_SCOPE),
     ("task panel", PANEL_SCOPE),
-    ("attached view", ATTACHED_SCOPE),
+    ("inside a task", INSIDE_SCOPE),
     ("options pane", OPTIONS_SCOPE),
     ("interrupted run choice", INTERRUPTED_RUN_SCOPE),
     ("permission card", PERMISSION_SCOPE),
@@ -505,15 +519,16 @@ fn matches_the_plans_default_keymap() {
         ("app.thinking.cycleForward", vec!["ctrl+x t"]),
         ("app.thinking.cycleBackward", vec!["ctrl+x T"]),
         ("app.thinking.toggle", vec!["ctrl+x b"]),
-        ("app.tasks.cycleForward", vec!["ctrl+x l"]),
-        ("app.tasks.cycleBackward", vec!["ctrl+x L"]),
+        ("app.tasks.go1", vec!["ctrl+x 1"]),
+        ("app.tasks.go9", vec!["ctrl+x 9"]),
+        ("app.tasks.main", vec!["ctrl+x 0"]),
+        ("app.tasks.stopAll", vec!["ctrl+x x"]),
         ("app.panel.focus", vec!["ctrl+x g"]),
         ("app.scroll.search", vec!["ctrl+x /"]),
         ("app.session.resume", vec!["ctrl+x h"]),
         ("app.session.changeDirectory", vec!["ctrl+x w"]),
         ("app.settings.open", vec!["ctrl+x s"]),
         ("app.hotkeys.open", vec!["ctrl+x ?", "ctrl+x k"]),
-        ("app.subagent.attach", vec!["ctrl+x n"]),
         ("tui.editor.cursorWordLeft", vec!["ctrl+left"]),
         ("tui.editor.cursorWordRight", vec!["ctrl+right"]),
         ("tui.editor.jumpBackward", vec![]),
@@ -598,11 +613,6 @@ const DIALS: &[(&str, &str, &str)] = &[
         "thinking level",
         "app.thinking.cycleForward",
         "app.thinking.cycleBackward",
-    ),
-    (
-        "task ledger",
-        "app.tasks.cycleForward",
-        "app.tasks.cycleBackward",
     ),
 ];
 
@@ -696,7 +706,7 @@ fn families() -> Vec<(&'static str, Regex)> {
         ("Go", r"^app\.(session\.(resume|tree|new|fork|changeDirectory)|settings\.open|hotkeys)"),
         (
             "Overlays",
-            r"^app\.(options\.|subagent\.(attach|detach|view|resume)$|settings\.toggle$|panel\.(nextTab|prevTab|up|down|open|cancel|exit)$|scroll\.(lineUp|lineDown|exit|searchInView|searchNext|searchPrevious|focusPrevious|focusNext|expandFocused|copyFocused|focusNewest|toggleAll)|session\.(toggle|rename|delete)|models\.|tree\.)",
+            r"^app\.(options\.|inside\.|subagent\.(view|resume)$|settings\.toggle$|panel\.(unfold|fold|up|down|open|cancel|exit)$|scroll\.(lineUp|lineDown|exit|searchInView|searchNext|searchPrevious|focusPrevious|focusNext|expandFocused|copyFocused|focusNewest|toggleAll)|session\.(toggle|rename|delete)|models\.|tree\.)",
         ),
         ("Lists", r"^app\.list\."),
         ("Dialogs", r"^app\.dialog\."),
@@ -750,7 +760,10 @@ fn declares_the_families_in_order_contiguously() {
 #[test]
 fn keeps_every_learned_family_small_enough_to_hold() {
     let m = manager();
-    let exempt = ["Overlays", "Scroll"];
+    // A permission card shows its own keys, so they need no learning.
+    let exempt = ["Overlays", "Scroll", "Permission"];
+    // Nine numbers are one thing to learn.
+    let number = Regex::new(r"^app\.tasks\.go\d$").unwrap();
     let dial_suffix = Regex::new(r"\.cycle(Forward|Backward)$").unwrap();
     let clipboard = Regex::new(r"^app\.clipboard\..*").unwrap();
     let oversized: Vec<(&str, usize)> = families()
@@ -762,6 +775,7 @@ fn keeps_every_learned_family_small_enough_to_hold() {
                 .filter(|id| re.is_match(id) && !m.get_keys(id).is_empty())
                 .map(|id| {
                     let s = dial_suffix.replace(id, "").to_string();
+                    let s = number.replace(&s, "app.tasks.go").to_string();
                     clipboard.replace(&s, "app.clipboard").to_string()
                 })
                 .collect();

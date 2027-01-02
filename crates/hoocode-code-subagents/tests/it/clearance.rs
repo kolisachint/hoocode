@@ -101,6 +101,7 @@ fn ask_on_thread(
 fn shell(command: &str) -> RelayRequest {
     RelayRequest {
         via: None,
+        run: None,
         tool: "Shell".into(),
         origin: hoocode_agent_types::ToolOrigin::BuiltIn,
         input: json!({"command": command}),
@@ -117,13 +118,14 @@ fn the_wire_format_round_trips() {
         &builtin,
         &json!({"command": "ls"}),
         Some("explore t1"),
+        Some("t1"),
     );
     let v: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(
         v,
         json!({"type": "clearance_request", "id": 7, "tool": "Shell",
                "origin": {"kind": "builtIn"},
-               "input": {"command": "ls"}, "via": "explore t1"})
+               "input": {"command": "ls"}, "via": "explore t1", "run": "t1"})
     );
     // An MCP tool's origin goes on the wire whole: the parent gates on it, not on the name.
     let mcp = hoocode_agent_types::ToolOrigin::Mcp {
@@ -131,14 +133,21 @@ fn the_wire_format_round_trips() {
         tool: "read".into(),
         plugin: None,
     };
-    let wire: Value =
-        serde_json::from_str(&request_line(2, "mcp__fs__read", &mcp, &json!({}), None)).unwrap();
+    let wire: Value = serde_json::from_str(&request_line(
+        2,
+        "mcp__fs__read",
+        &mcp,
+        &json!({}),
+        None,
+        None,
+    ))
+    .unwrap();
     assert_eq!(
         wire["origin"],
         json!({"kind": "mcp", "server": "fs", "tool": "read", "plugin": null})
     );
     let no_via: Value =
-        serde_json::from_str(&request_line(1, "Edit", &builtin, &json!({}), None)).unwrap();
+        serde_json::from_str(&request_line(1, "Edit", &builtin, &json!({}), None, None)).unwrap();
     assert!(no_via.get("via").is_none());
 
     assert_eq!(parse_response(&response_line(7, &None)), Some((7, None)));
@@ -314,6 +323,7 @@ fn child_asking(id: u64) -> ScriptedRunner {
         "Shell",
         &hoocode_agent_types::ToolOrigin::BuiltIn,
         &json!({"command": "rm -rf x"}),
+        None,
         None,
     );
     ScriptedRunner::new(vec![ScriptedStep {

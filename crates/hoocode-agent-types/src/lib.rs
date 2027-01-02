@@ -846,6 +846,9 @@ pub struct AgentLoopConfig {
         Option<Box<dyn Fn(AgentToolCall) -> Option<String> + Send + Sync>>,
     /// Shared so detached background tasks can report when they settle.
     pub on_background_task_count_change: Option<std::sync::Arc<dyn Fn(usize) + Send + Sync>>,
+    /// Called with `true` when a run has nothing left to do but wait for its
+    /// background calls, and with `false` when it goes on.
+    pub on_background_wait: Option<std::sync::Arc<dyn Fn(bool) + Send + Sync>>,
     /// Woken when a steering or follow-up message is queued. A run idling on
     /// background work wakes on it, so a user prompt does not wait for a
     /// background subagent or job to finish.
@@ -931,6 +934,7 @@ impl AgentLoopConfig {
             create_background_result_message: None,
             create_background_placeholder: None,
             on_background_task_count_change: None,
+            on_background_wait: None,
             message_queued: None,
             before_tool_call: None,
             after_tool_call: None,

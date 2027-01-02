@@ -6,10 +6,11 @@
 use std::time::Duration;
 
 use hoocode_code_tui_app::status_line::{
-    format_cost, format_took, status_line_component, status_line_spans, status_line_text, KeyHint,
-    LeftSlot, NoticeLevel, ScrollInfo, SearchInfo, StatusLineData, StatusNotice, TurnOutcome,
-    TurnResult,
+    format_cost, format_took, status_line_component, status_line_spans, status_line_text,
+    InsideTask, KeyHint, LeftSlot, NoticeLevel, ScrollInfo, SearchInfo, StatusLineData,
+    StatusNotice, TurnOutcome, TurnResult,
 };
+use hoocode_code_tui_widgets::task_list::ItemState;
 use hoocode_tui_ratatui::core::style::Modifier;
 use hoocode_tui_ratatui::{spans_width, Palette};
 use hoocode_tui_render::assert_golden;
@@ -170,14 +171,53 @@ fn extra_usage_is_a_dim_row_with_the_settings_off_switch() {
 }
 
 #[test]
-fn skip_permissions_is_a_dim_row_below_extra_usage() {
+fn permissions_off_is_said_on_the_right_and_never_hides_the_result() {
     let mut data = base();
-    data.extra_usage = true;
     data.skip_permissions = true;
-    assert_eq!(data.left_slot(), LeftSlot::ExtraUsage);
-    data.extra_usage = false;
-    assert_eq!(data.left_slot(), LeftSlot::SkipPermissions);
-    golden("status_line_skip_permissions_100x1", data, 100);
+    data.last_turn = Some(done());
+    assert!(matches!(data.left_slot(), LeftSlot::Turn(..)));
+    golden("status_line_no_asking_100x1", data.clone(), 100);
+    // It changes what a call may do, so it stays at every width.
+    for width in [40, 60, 80] {
+        assert!(text(&data, width).trim_end().ends_with("no asking"));
+    }
+}
+
+#[test]
+fn a_reply_that_only_waits_has_nothing_to_stop() {
+    let mut data = base();
+    data.working = Some(secs(44.0));
+    data.waiting = Some("21 agents".into());
+    golden("status_line_waiting_100x1", data.clone(), 100);
+    assert!(!text(&data, 100).contains("stop"));
+}
+
+#[test]
+fn a_stop_says_what_goes_on() {
+    let mut data = base();
+    data.last_turn = Some(done());
+    data.keeps_running = Some("19 agents keep running · ctrl+x x stops them".into());
+    golden("status_line_keeps_running_100x1", data, 100);
+}
+
+#[test]
+fn inside_a_task_the_line_speaks_of_that_task() {
+    let mut data = base();
+    data.working = Some(secs(44.0));
+    data.inside = Some(InsideTask {
+        state: ItemState::Working,
+        words: "this agent waits for 1 · 36s".into(),
+    });
+    golden("status_line_inside_100x1", data, 100);
+}
+
+#[test]
+fn the_result_names_the_jobs_that_still_run_where_there_is_room() {
+    let mut data = base();
+    data.last_turn = Some(done());
+    data.jobs_running = 2;
+    assert!(text(&data, 100).contains("2 jobs still run"));
+    assert!(!text(&data, 60).contains("jobs"));
 }
 
 #[test]
@@ -191,7 +231,7 @@ fn notices_time_out_but_actions_do_not() {
     assert!(info.expired());
     data.notice = Some(info);
     // An expired notice yields to the last turn's result.
-    assert!(matches!(data.left_slot(), LeftSlot::Turn(_)));
+    assert!(matches!(data.left_slot(), LeftSlot::Turn(..)));
 
     let mut warn = StatusNotice::new(NoticeLevel::Warning, "careful");
     warn.age = Duration::from_secs(7);

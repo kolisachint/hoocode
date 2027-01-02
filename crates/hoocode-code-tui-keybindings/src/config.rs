@@ -49,6 +49,9 @@ pub enum Context {
     /// has its own group, because `r` is the rename key in `Picker`.
     Subagent,
     Panel,
+    /// Inside a task: the keys where the prompt was. Its own group, because
+    /// `tab` completes at the prompt and `esc` leaves the pane.
+    Inside,
     Dialog,
     Tree,
     Models,
@@ -56,7 +59,7 @@ pub enum Context {
 
 impl Context {
     /// Every context, in the order the docs list them.
-    pub const ALL: [Context; 10] = [
+    pub const ALL: [Context; 11] = [
         Context::Global,
         Context::Prompt,
         Context::Leader,
@@ -64,6 +67,7 @@ impl Context {
         Context::Picker,
         Context::Subagent,
         Context::Panel,
+        Context::Inside,
         Context::Dialog,
         Context::Tree,
         Context::Models,
@@ -79,6 +83,7 @@ impl Context {
             Context::Picker => "Picker",
             Context::Subagent => "Subagent",
             Context::Panel => "Panel",
+            Context::Inside => "Inside",
             Context::Dialog => "Dialog",
             Context::Tree => "Tree",
             Context::Models => "Models",

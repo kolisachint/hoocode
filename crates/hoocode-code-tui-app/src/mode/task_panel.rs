@@ -3,11 +3,17 @@
 //! its keys are the `app.panel.*` bindings.
 
 use hoocode_code_permissions::PermissionUi as _;
-use hoocode_code_subagents::instance::get_subagent_pool;
-use hoocode_code_task_store::{task_store, ActionNotifier, RowAction, TaskKind};
-use hoocode_code_tui_widgets::task_panel::{PanelEvent, TaskPanelView};
+use std::collections::HashMap;
+use std::path::PathBuf;
 
-use crate::end_shift::{EndShiftChoice, EndShiftJobsChoice, ShiftDebrief, ShiftJob};
+use hoocode_code_subagents::instance::peek_subagent_pool;
+use hoocode_code_subagents::run_request::{self, RunRequest};
+use hoocode_code_task_store::{task_store, ActionNotifier, RowAction, TaskKind, TaskStatus};
+use hoocode_code_tui_keybindings::key_hint_text;
+use hoocode_code_tui_widgets::task_list::{Counts, Place, TaskList};
+use hoocode_code_tui_widgets::task_panel::PanelEvent;
+
+use crate::end_shift::{EndShiftChoice, EndShiftJobsChoice, ShiftDebrief};
 
 use super::*;
 
@@ -50,7 +56,7 @@ enum QuitNext {
 fn quit_next(
     quit_jobs: QuitJobs,
     end_shift: EndShift,
-    running_jobs: usize,
+    running: usize,
     user_quit: bool,
 ) -> QuitNext {
     if !user_quit {
@@ -63,7 +69,7 @@ fn quit_next(
             EndShift::Decided => QuitNext::Exit,
             EndShift::Asking => QuitNext::Wait,
             EndShift::Unasked => {
-                if running_jobs > 0 {
+                if running > 0 {
                     QuitNext::JobsCard
                 } else {
                     QuitNext::EndShiftCard
@@ -124,15 +130,139 @@ fn panel_focus_is_stale(focused: bool, shown: bool, has_rows: bool) -> bool {
 impl Mode {
     /// `app.panel.focus` (ctrl+x g): shows or hides the task panel in this view.
     /// The keyboard stays where it is; a hidden panel gives it back from inside.
-    /// With no rows there is nothing to show, so the toggle stays as it is and
-    /// the status line says so.
+    /// A pane that lists only what has ended draws nothing at rest, so it opens
+    /// instead. With no rows at all the status line says so.
     pub(super) fn toggle_task_panel(&mut self) {
         if !self.task_panel.borrow_mut().can_focus() {
             self.show_status("No tasks to show.");
             return;
         }
+        if self.task_panel.borrow_mut().holds_only_ended() {
+            self.open_task_pane();
+            return;
+        }
         self.task_panel.borrow_mut().toggle_shown();
         self.dirty.set(true);
+    }
+
+    /// Opens the pane on its first row, with what has ended. `false` when
+    /// there is nothing to list.
+    pub(super) fn open_task_pane(&mut self) -> bool {
+        if !self.task_panel.borrow_mut().enter_from_above() {
+            return false;
+        }
+        self.tui.set_focus(Some(as_component(&self.task_panel)));
+        self.dirty.set(true);
+        true
+    }
+
+    /// What the pane needs from the app before each frame: the screen's
+    /// height, whether the reply goes on, and the task the view is inside.
+    pub(super) fn sync_task_panel(&mut self) {
+        let busy = self.session.is_streaming() || self.session.is_retrying() || self.prompt_pending;
+        {
+            let mut panel = self.task_panel.borrow_mut();
+            panel.set_screen_rows(self.size.get().1);
+            panel.set_reply_open(busy);
+        }
+        self.refresh_inside();
+    }
+
+    /// Reads the last output line of each running shell job, for its row.
+    /// Called once a second; the reads are off the UI thread.
+    pub(super) fn poll_job_lines(&mut self) {
+        if self.job_lines_reading {
+            return;
+        }
+        let jobs: Vec<(u64, PathBuf)> = task_store()
+            .list()
+            .into_iter()
+            .filter(|task| task.kind() == TaskKind::Shell && task.status == TaskStatus::InProgress)
+            .filter_map(|task| task.log_path.clone().map(|path| (task.id, path)))
+            .collect();
+        if jobs.is_empty() {
+            return;
+        }
+        self.job_lines_reading = true;
+        self.off_ui_thread(
+            move || {
+                jobs.into_iter()
+                    .filter_map(|(id, path)| {
+                        hoocode_code_tool_bash::jobs::last_log_line(&path).map(|line| (id, line))
+                    })
+                    .collect::<HashMap<u64, String>>()
+            },
+            AppEvent::JobLines,
+        );
+    }
+
+    pub(super) fn job_lines_read(&mut self, lines: HashMap<u64, String>) {
+        self.job_lines_reading = false;
+        self.task_panel.borrow_mut().set_job_lines(lines);
+        self.dirty.set(true);
+    }
+
+    /// How much runs, at every level below the main chat.
+    pub(super) fn running_work(&self) -> Counts {
+        self.task_panel.borrow_mut().list().counts(Place::Main)
+    }
+
+    /// `ctrl+x` and a number: into the row that has it.
+    pub(super) fn go_to_task(&mut self, number: usize) {
+        let task = self.task_panel.borrow_mut().task_at(number);
+        match task {
+            Some(id) => self.open_task(id),
+            None => self.show_status(&format!("No task has the number {number}.")),
+        }
+    }
+
+    /// `19 agents keep running · ctrl+x x stops them`, after the reply was
+    /// stopped or while it only waits.
+    pub(super) fn agents_keep_running(&self) -> String {
+        let counts = self.running_work();
+        let (verb, them) = if counts.stoppable() == 1 {
+            ("keeps", "it")
+        } else {
+            ("keep", "them")
+        };
+        format!(
+            "{} {verb} running · {} stops {them}",
+            counts.stoppable_words(),
+            key_hint_text("app.tasks.stopAll")
+        )
+    }
+
+    /// `ctrl+x x`: every agent, picture and clip of this session stops, at
+    /// every level. Shell jobs go on; each has its own stop.
+    pub(super) fn stop_all_agents(&mut self) {
+        let counts = self.running_work();
+        if counts.stoppable() == 0 {
+            self.show_status("No agents to stop.");
+            return;
+        }
+        self.session.agent().abort_background();
+        // Agents that no reply waits for any more are the pool's alone.
+        self.runtime.spawn(async move {
+            if let Some(pool) = peek_subagent_pool() {
+                pool.cancel_all();
+            }
+        });
+        self.show_status(&format!("Stopped {}.", counts.stoppable_words()));
+    }
+
+    /// Stops one task: `x` twice on its row, or inside it.
+    pub(super) fn stop_task(&mut self, task_id: u64) {
+        let task = self.task_panel.borrow_mut().list().task(task_id).cloned();
+        let Some(task) = task else {
+            return;
+        };
+        match (task.kind(), task.agent) {
+            (TaskKind::Subagent, Some(run_id)) => self.cancel_subagent_run(&run_id),
+            _ if task.action == Some(RowAction::Abort) => {
+                self.perform_task_panel_row(task_id, RowAction::Abort)
+            }
+            _ => {}
+        }
     }
 
     /// Keeps the prompt's "panel can take Up" flag current: the panel is shown
@@ -224,7 +354,7 @@ impl Mode {
         let events = self.task_panel.borrow_mut().take_events();
         for event in events {
             match event {
-                PanelEvent::Open { view, task_id } => self.open_task_panel_row(view, task_id),
+                PanelEvent::Open { task_id } => self.open_task(task_id),
                 PanelEvent::Perform { task_id, action } => {
                     self.perform_task_panel_row(task_id, action)
                 }
@@ -235,54 +365,19 @@ impl Mode {
         }
     }
 
-    /// Enter on a row. A subagent row attaches to its run (T3.3), a shell row
-    /// to its job's output (T5.3). Other rows have nothing to open, so Enter
-    /// does nothing there.
-    fn open_task_panel_row(&mut self, _view: TaskPanelView, task_id: u64) {
-        let Some(task) = task_store().list().into_iter().find(|t| t.id == task_id) else {
-            return;
-        };
-        match task.kind() {
-            TaskKind::Subagent => {
-                if let Some(run_id) = task.agent.clone() {
-                    let shown = (
-                        task.subagent_mode
-                            .clone()
-                            .unwrap_or_else(|| "subagent".into()),
-                        task.title.clone(),
-                    );
-                    self.attach_run(run_id, Some(shown));
-                }
-            }
-            TaskKind::Shell => {
-                if let Some(key) = task.key.clone() {
-                    self.attach_job(key);
-                }
-            }
-            TaskKind::Plan
-            | TaskKind::Schedule
-            | TaskKind::Mcp
-            | TaskKind::Detached
-            | TaskKind::Image
-            | TaskKind::Video => {}
-        }
-    }
-
     /// A user-initiated quit (`/quit`, ctrl+c twice, ctrl+d): the loop
-    /// shows the end-of-shift card (or the satellites card) instead of
+    /// asks first (with what still runs, when something does) instead of
     /// leaving at once. Session errors exit without asking.
     pub(super) fn request_user_quit(&mut self) {
         self.exit_requested = true;
         self.user_quit = true;
     }
 
-    /// Whether the event loop ends. A quit while shell jobs run shows the
-    /// satellites card (T5.3, spec §4 c8): `k` brings every job down (the
-    /// old default), `l` leaves them. A user-initiated quit with nothing
-    /// running shows the end-of-shift card with the shift's debrief (M6,
-    /// spec §6.2): `enter` ends, `esc` stays. A fatal session error leaves
-    /// at once, jobs or not. Esc keeps the app open, and the next quit
-    /// asks again. A quit asked again while a card is up changes nothing.
+    /// Whether the event loop ends. A quit while agents, pictures or shell jobs
+    /// run asks what becomes of them; one with nothing running shows the
+    /// session's totals. A fatal session error leaves at once. Esc keeps the
+    /// app open, and the next quit asks again. A quit asked again while a card
+    /// is up changes nothing.
     pub(super) fn ready_to_quit(&mut self) -> bool {
         if !self.exit_requested {
             return false;
@@ -290,7 +385,7 @@ impl Mode {
         match quit_next(
             self.quit_jobs,
             self.end_shift,
-            hoocode_code_tool_bash::jobs::running_job_count(),
+            TaskList::read(task_store()).counts(Place::Main).running(),
             self.user_quit,
         ) {
             QuitNext::Exit => true,
@@ -301,20 +396,7 @@ impl Mode {
             QuitNext::JobsCard => {
                 self.exit_requested = false;
                 self.quit_jobs = QuitJobs::Asking;
-                let jobs = hoocode_code_tool_bash::jobs::running_jobs()
-                    .into_iter()
-                    .map(|info| ShiftJob {
-                        id: info.id,
-                        command: info.command,
-                        running: info.state.is_running(),
-                        // The registry keeps no orbit clock, so the card
-                        // shows none; the log path tells where its output stays.
-                        elapsed_secs: None,
-                        total_secs: None,
-                        log_path: Some(info.log_path.display().to_string()),
-                    })
-                    .collect();
-                self.show_end_shift_jobs(jobs);
+                self.show_end_shift_jobs();
                 false
             }
             QuitNext::EndShiftCard => {
@@ -352,9 +434,9 @@ impl Mode {
         self.dirty.set(true);
     }
 
-    /// The satellites card's answer. "Bring it down" stops every job's
-    /// process group before the app exits (the old default); "leave it"
-    /// exits and leaves them. Esc stays in the app (and clears the quit).
+    /// The answer to the quit question: "stop all" ends every job's process
+    /// group before the app exits, "keep shell jobs" leaves them. Agents end
+    /// with the app either way. Esc stays in the app (and clears the quit).
     pub(super) fn close_end_shift_jobs(&mut self, choice: EndShiftJobsChoice) {
         self.end_shift_jobs_card = None;
         self.restore_editor();
@@ -380,24 +462,16 @@ impl Mode {
         }
     }
 
-    /// `x` twice on a running subagent row: stop that run through the pool,
-    /// as `/subagent-cancel` does.
+    /// Stops one agent, at whatever level it runs, with all it started.
     fn cancel_subagent_run(&mut self, run_id: &str) {
-        // Reading the models and making the pool may do I/O: both happen on
-        // the tools pool, and the outcome comes back as a status line.
-        let cwd = self.session.cwd().to_path_buf();
-        let session = self.session.clone();
+        // Finding the process that holds the run takes the pool's lock: that,
+        // and the write to a child, happen on the tools pool.
         let tx = self.tx.clone();
         let run_id = run_id.to_string();
         self.runtime.spawn(async move {
-            let models = session.get_available_models();
-            let pool = get_subagent_pool(&cwd, &models);
-            let message = if pool.cancel(&run_id) {
-                format!("Cancelling subagent {run_id}…")
-            } else {
-                "That subagent has already ended.".to_string()
-            };
-            let _ = tx.send(AppEvent::Status(message));
+            if !run_request::send(&run_id, RunRequest::Stop) {
+                let _ = tx.send(AppEvent::Status("That agent has already ended.".into()));
+            }
         });
     }
 }
@@ -504,7 +578,7 @@ mod tests {
 #[cfg(test)]
 mod typed_key_tests {
     use super::super::test_support::test_mode;
-    use hoocode_code_task_store::{task_store, CreateTaskOptions};
+    use hoocode_code_task_store::{task_store, CreateTaskOptions, TaskSource};
     use hoocode_tui_render::Component;
 
     /// A printable key the focused panel does not use goes back to the prompt
@@ -512,7 +586,13 @@ mod typed_key_tests {
     #[test]
     fn a_typed_key_with_the_panel_focused_returns_to_the_prompt_and_is_typed() {
         let mut mode = test_mode(None);
-        task_store().create("row a", CreateTaskOptions::default());
+        task_store().create(
+            "row a",
+            CreateTaskOptions {
+                source: Some(TaskSource::Subagent),
+                ..CreateTaskOptions::default()
+            },
+        );
         mode.enter_task_panel_from_prompt("\x1b[A");
         assert!(
             mode.task_panel.borrow().is_focused(),

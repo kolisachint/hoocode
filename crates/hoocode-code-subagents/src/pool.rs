@@ -488,6 +488,8 @@ struct PoolInner {
     listeners: Mutex<Vec<Listener>>,
     clearance: Mutex<Option<Arc<dyn ClearanceRelay>>>,
     native_host: Mutex<Option<Arc<dyn NativeChildHost>>>,
+    /// Each running child's stdin, by task id.
+    children: Mutex<HashMap<String, mpsc::Sender<String>>>,
 }
 
 /// What the stdout reader of one child needs to answer it.
@@ -656,6 +658,7 @@ impl SubagentPool {
             listeners: Mutex::new(Vec::new()),
             clearance: Mutex::new(options.clearance),
             native_host: Mutex::new(options.native_host),
+            children: Mutex::default(),
         });
         let weak: Weak<PoolInner> = Arc::downgrade(&inner);
         lifeguard.on_event(move |event| {
@@ -955,6 +958,29 @@ impl SubagentPool {
     /// live before its child has written a pid (a queued one has none yet).
     pub fn is_live(&self, task_id: &str) -> bool {
         self.inner.is_live_task(task_id)
+    }
+
+    /// Writes `line` to the stdin of every running child. `false` with none.
+    pub fn tell_children(&self, line: &str) -> bool {
+        let children: Vec<mpsc::Sender<String>> = self.inner.children().values().cloned().collect();
+        let mut told = false;
+        for stdin in children {
+            told |= stdin.try_send(line.to_string()).is_ok();
+        }
+        told
+    }
+
+    /// Stops every run that is running or queued. Returns how many it stopped.
+    pub fn cancel_all(&self) -> usize {
+        let ids: Vec<String> = {
+            let state = self.inner.state();
+            let queued = state.queue.iter().map(|t| t.task_id.clone());
+            queued
+                .chain(state.starting.iter().cloned())
+                .chain(state.slots.keys().cloned())
+                .collect()
+        };
+        ids.iter().filter(|id| self.cancel(id)).count()
     }
 
     pub fn queued_count(&self) -> usize {
@@ -1653,6 +1679,10 @@ impl PoolInner {
         env
     }
 
+    fn children(&self) -> MutexGuard<'_, HashMap<String, mpsc::Sender<String>>> {
+        self.children.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// The session's tier C native host, if one is installed.
     fn native_host(&self) -> Option<Arc<dyn NativeChildHost>> {
         self.native_host
@@ -1819,6 +1849,9 @@ impl PoolInner {
             stdin: handle.take_stdin(),
             gone: Arc::new(AtomicBool::new(false)),
         };
+        if let Some(stdin) = &link.stdin {
+            self.children().insert(task.task_id.clone(), stdin.clone());
+        }
         let gone = link.gone.clone();
         let captured = Arc::new(Mutex::new((String::new(), String::new())));
 
@@ -1868,6 +1901,7 @@ impl PoolInner {
             let status = handle.wait().await;
             // Requests the child left unanswered stop waiting (and are denied).
             gone.store(true, Ordering::SeqCst);
+            inner.children().remove(&task.task_id);
             // Stdio may stay open in grandchildren: wait briefly for it.
             let _ = tokio::time::timeout(EXIT_STDIO_GRACE, async {
                 let _ = out_task.await;
@@ -2000,6 +2034,11 @@ impl PoolInner {
             Some(deeper) => format!("{label} › {deeper}"),
             None => label,
         };
+        // The run that asks: the deepest one, which the child names when it relays.
+        let run = request
+            .get("run")
+            .and_then(Value::as_str)
+            .map_or_else(|| task_id.to_string(), str::to_string);
         let subject = crate::live::subject_of(&input);
         let (inner, link_for_thread, task) = (self.clone(), link.clone(), task_id.to_string());
         let agent = agent_type.to_string();
@@ -2019,6 +2058,7 @@ impl PoolInner {
             inner.emit("task_clearance", held(true));
             let verdict = relay.ask(&RelayRequest {
                 via: Some(via),
+                run: Some(run),
                 tool: tool.clone(),
                 origin,
                 input,

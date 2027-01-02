@@ -282,7 +282,9 @@ fn wire_progress_to_task_store(pool: &SubagentPool) {
             "task_clearance" => TaskAgentPatch {
                 activity: Some(
                     if event.data.get("held").and_then(Value::as_bool) == Some(true) {
-                        live_tree::WAITING_FOR_PERMISSION.to_string()
+                        live_tree::ask_words(
+                            event.data.get("tool").and_then(Value::as_str).unwrap_or(""),
+                        )
                     } else {
                         "working".to_string()
                     },

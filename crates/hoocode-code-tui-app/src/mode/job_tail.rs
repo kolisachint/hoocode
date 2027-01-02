@@ -7,7 +7,6 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use hoocode_code_task_store::{Task, TaskStatus};
 use hoocode_code_tool_bash::jobs::JobRead;
 use hoocode_tui_components::Text;
 use hoocode_tui_render::ComponentHandle;
@@ -56,6 +55,11 @@ impl JobTail {
     /// The component that shows the output, for the chat.
     pub(super) fn component(&self) -> ComponentHandle {
         as_component(&self.view)
+    }
+
+    /// The output as it is on screen, for a copy.
+    pub(super) fn text(&self) -> String {
+        self.text.clone()
     }
 
     /// The `since` of the next read: `None` for the first, which is the tail.
@@ -124,18 +128,6 @@ impl JobTail {
 /// The output as the view shows it: escape sequences and carriage returns dropped.
 fn plain(text: &str) -> String {
     strip_vt_control_characters(text).replace('\r', "")
-}
-
-/// The header's state word for a job's row: `running`, `done`, the failure
-/// (`exit 101`), `killed`.
-pub(super) fn state_word(task: &Task) -> String {
-    match task.status {
-        TaskStatus::Pending => "pending".into(),
-        TaskStatus::InProgress => "running".into(),
-        TaskStatus::Done => "done".into(),
-        TaskStatus::Failed => task.note.clone().unwrap_or_else(|| "failed".into()),
-        TaskStatus::Cancelled => "killed".into(),
-    }
 }
 
 #[cfg(test)]
@@ -248,36 +240,5 @@ mod tests {
         let shown = view.shown();
         assert!(shown.len() <= KEEP_BYTES, "{}", shown.len());
         assert!(shown.chars().all(|c| c == 'é'), "no split character");
-    }
-
-    #[test]
-    fn the_header_word_follows_the_row() {
-        let row = |status: TaskStatus, note: Option<&str>| Task {
-            id: 1,
-            title: "cargo test".into(),
-            status,
-            source: None,
-            subagent_mode: None,
-            agent: None,
-            parent_task_id: None,
-            linked_task_id: None,
-            note: note.map(str::to_owned),
-            todo_content: None,
-            created_at: 0,
-            updated_at: 0,
-            usage: None,
-            key: None,
-            next_at: None,
-            action: None,
-            log_path: None,
-            reported_by: None,
-        };
-        assert_eq!(state_word(&row(TaskStatus::InProgress, None)), "running");
-        assert_eq!(state_word(&row(TaskStatus::Done, None)), "done");
-        assert_eq!(
-            state_word(&row(TaskStatus::Failed, Some("exit 101"))),
-            "exit 101"
-        );
-        assert_eq!(state_word(&row(TaskStatus::Cancelled, None)), "killed");
     }
 }

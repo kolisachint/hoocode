@@ -16,8 +16,8 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 use hoocode_code_task_store::{
-    task_store, CreateTaskOptions, Task, TaskAgent, TaskAgentKind, TaskAgentPatch, TaskAgentState,
-    TaskPatch, TaskSource, TaskStatus, TaskStore,
+    job_name, task_store, CreateTaskOptions, Task, TaskAgent, TaskAgentKind, TaskAgentPatch,
+    TaskAgentState, TaskPatch, TaskSource, TaskStatus, TaskStore,
 };
 use serde_json::{json, Value};
 
@@ -27,8 +27,22 @@ use crate::tools::{parse_status, usage_of};
 /// The event a child reports its tree with.
 pub const EVENT: &str = "task_tree";
 
-/// What an agent's activity says while a call of its own waits for the person.
-pub const WAITING_FOR_PERMISSION: &str = "waiting for permission";
+/// How an agent's activity starts while a call of its own waits for the person.
+pub const ASKS: &str = "asks: ";
+
+/// What the person is asked for, for the row of the agent that asks.
+pub fn ask_words(tool: &str) -> String {
+    let what = match tool {
+        "Shell" => "run a command",
+        "Edit" | "Write" => "change a file",
+        "WebFetch" => "open a page",
+        "WebSearch" => "search the web",
+        "Image" => "make a picture",
+        "Video" => "make a clip",
+        _ => return format!("{ASKS}use {tool}"),
+    };
+    format!("{ASKS}{what}")
+}
 
 /// The shortest gap between two reports of one child.
 const REPORT_EVERY: Duration = Duration::from_millis(200);
@@ -305,7 +319,11 @@ pub fn activity_words(tool: &str, subject: &str) -> String {
         "Edit" | "Write" => "editing",
         "Grep" | "Glob" | "WebSearch" => "searching",
         "WebFetch" => "opening",
-        "Shell" => "running",
+        "Shell" => {
+            return format!("running {}", job_name(subject))
+                .trim_end()
+                .to_string()
+        }
         "Agent" => "starting an agent",
         "AgentOutput" => "waiting for its agents",
         "Image" => "making a picture",
