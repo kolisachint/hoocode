@@ -295,6 +295,7 @@ fn task(id: u64, source: Option<TaskSource>, mode: Option<&str>, parent: Option<
         next_at: None,
         action: None,
         log_path: None,
+        reported_by: None,
     }
 }
 

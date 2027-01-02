@@ -31,7 +31,53 @@ pub struct SubagentTaskNode {
     pub source: Option<TaskSource>,
     pub subagent_mode: Option<String>,
     pub usage: Option<SubagentUsage>,
+    /// When the work began (epoch ms).
+    pub started_at: Option<u64>,
+    /// The run behind the node, for a subagent.
+    pub run: Option<RunFacts>,
     pub children: Vec<SubagentTaskNode>,
+}
+
+/// What a parent needs to draw and open a run that is not its own.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RunFacts {
+    /// The run's pool task id, which its transcript is found by.
+    pub id: String,
+    /// Its label (`explore#2`).
+    pub name: String,
+    pub model: Option<String>,
+    /// What it does now, and since when (epoch ms).
+    pub activity: Option<String>,
+    pub activity_at: Option<u64>,
+}
+
+impl RunFacts {
+    fn to_json(&self) -> Value {
+        let mut map = Map::new();
+        map.insert("id".into(), Value::from(self.id.clone()));
+        map.insert("name".into(), Value::from(self.name.clone()));
+        if let Some(model) = &self.model {
+            map.insert("model".into(), Value::from(model.clone()));
+        }
+        if let Some(activity) = self.activity.as_ref().filter(|a| !a.is_empty()) {
+            map.insert("activity".into(), Value::from(activity.clone()));
+        }
+        if let Some(at) = self.activity_at {
+            map.insert("activityAt".into(), Value::from(at));
+        }
+        Value::Object(map)
+    }
+
+    pub fn from_json(value: &Value) -> Option<Self> {
+        let text = |key: &str| value.get(key).and_then(Value::as_str).map(String::from);
+        Some(Self {
+            id: text("id").filter(|id| !id.is_empty())?,
+            name: text("name").unwrap_or_default(),
+            model: text("model"),
+            activity: text("activity"),
+            activity_at: value.get("activityAt").and_then(Value::as_u64),
+        })
+    }
 }
 
 /// `status` of a result file.
@@ -112,6 +158,12 @@ impl SubagentTaskNode {
         if let Some(usage) = &self.usage {
             map.insert("usage".into(), usage_json(usage));
         }
+        if let Some(at) = self.started_at {
+            map.insert("startedAt".into(), Value::from(at));
+        }
+        if let Some(run) = &self.run {
+            map.insert("run".into(), run.to_json());
+        }
         map.insert(
             "children".into(),
             Value::Array(self.children.iter().map(Self::to_json).collect()),
@@ -160,6 +212,8 @@ pub fn build_task_forest(tasks: &[Task]) -> Vec<SubagentTaskNode> {
             source: task.source,
             subagent_mode: task.subagent_mode.clone(),
             usage: task.usage,
+            started_at: None,
+            run: None,
             children: children
                 .get(&task.id)
                 .map(|kids| kids.iter().map(|k| to_node(k, children)).collect())

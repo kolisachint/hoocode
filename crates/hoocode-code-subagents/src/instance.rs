@@ -18,6 +18,7 @@ use serde_json::Value;
 use crate::depth::{pool_concurrency_for_depth, ProcessEnv};
 use crate::limits::SubagentLimitSettings;
 use crate::live::{LiveForwarder, LiveSink};
+use crate::live_tree;
 use crate::model_categories::CategorySettings;
 use crate::pool::{SubagentPool, SubagentPoolOptions};
 
@@ -238,6 +239,11 @@ fn wire_progress_to_task_store(pool: &SubagentPool) {
         let Some(task_id) = event.data.get("task_id").and_then(Value::as_str) else {
             return;
         };
+        let inner = &event.data["event"];
+        if inner.get("type").and_then(Value::as_str) == Some(live_tree::EVENT) {
+            live_tree::place(task_id, inner.get("tree"));
+            return;
+        }
         let patch = match event.name {
             "task_started" => TaskAgentPatch {
                 activity: Some("starting".into()),
@@ -257,14 +263,14 @@ fn wire_progress_to_task_store(pool: &SubagentPool) {
                 ..Default::default()
             },
             "task_progress" => {
-                let activity = match event.data["event"].get("type").and_then(Value::as_str) {
-                    Some("tool_execution_start") => event.data["event"]
-                        .get("toolName")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string(),
+                // What the agent does stays until it does something else, so its
+                // row does not blink between two calls.
+                let activity = match inner.get("type").and_then(Value::as_str) {
+                    Some("tool_execution_start") => live_tree::activity_words(
+                        inner.get("toolName").and_then(Value::as_str).unwrap_or(""),
+                        &crate::live::tool_subject(inner.get("args")),
+                    ),
                     Some("turn_end") => "thinking".to_string(),
-                    Some("tool_execution_end") => String::new(),
                     _ => return,
                 };
                 TaskAgentPatch {
@@ -276,9 +282,9 @@ fn wire_progress_to_task_store(pool: &SubagentPool) {
             "task_clearance" => TaskAgentPatch {
                 activity: Some(
                     if event.data.get("held").and_then(Value::as_bool) == Some(true) {
-                        "waiting for permission".to_string()
+                        live_tree::WAITING_FOR_PERMISSION.to_string()
                     } else {
-                        String::new()
+                        "working".to_string()
                     },
                 ),
                 ..Default::default()

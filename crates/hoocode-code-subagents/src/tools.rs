@@ -259,6 +259,7 @@ fn mark_dispatch_failed(task_id: u64, run_id: &str) {
     }
     set_status(task_id, TaskStatus::Failed);
     patch_agent_state(run_id, TaskAgentState::Failed);
+    crate::live_tree::close(run_id);
 }
 
 fn create_dispatch_task(summary: &str, subagent_type: &str, run_id: &str) -> u64 {
@@ -293,7 +294,7 @@ pub fn resolve_fork_session_file(
         .map(Path::to_path_buf)
 }
 
-fn usage_of(value: Option<&Value>) -> Option<TaskUsage> {
+pub(crate) fn usage_of(value: Option<&Value>) -> Option<TaskUsage> {
     let usage = value?.as_object()?;
     let num = |k: &str| usage.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     Some(TaskUsage {
@@ -305,7 +306,7 @@ fn usage_of(value: Option<&Value>) -> Option<TaskUsage> {
     })
 }
 
-fn parse_status(status: &str) -> Option<TaskStatus> {
+pub(crate) fn parse_status(status: &str) -> Option<TaskStatus> {
     Some(match status {
         "pending" => TaskStatus::Pending,
         "in_progress" => TaskStatus::InProgress,
@@ -314,46 +315,6 @@ fn parse_status(status: &str) -> Option<TaskStatus> {
         "cancelled" => TaskStatus::Cancelled,
         _ => return None,
     })
-}
-
-/// Merge a child's task subtree under the dispatching task.
-fn merge_child_task_tree(nodes: Option<&Value>, parent_task_id: u64) {
-    let Some(nodes) = nodes.and_then(Value::as_array) else {
-        return;
-    };
-    let store = task_store();
-    store.batch(|store| {
-        for node in nodes {
-            let created = store.create(
-                node.get("title").and_then(Value::as_str).unwrap_or(""),
-                CreateTaskOptions {
-                    source: match node.get("source").and_then(Value::as_str) {
-                        Some("subagent") => Some(TaskSource::Subagent),
-                        Some("mcp") => Some(TaskSource::Mcp),
-                        _ => None,
-                    },
-                    subagent_mode: node
-                        .get("subagentMode")
-                        .and_then(Value::as_str)
-                        .map(String::from),
-                    parent_task_id: Some(parent_task_id),
-                    ..Default::default()
-                },
-            );
-            store.update(
-                created.id,
-                TaskPatch {
-                    status: node
-                        .get("status")
-                        .and_then(Value::as_str)
-                        .and_then(parse_status),
-                    usage: usage_of(node.get("usage")),
-                    ..Default::default()
-                },
-            );
-            merge_child_task_tree(node.get("children"), created.id);
-        }
-    });
 }
 
 /// A warm run as the TaskResult the shared finish path consumes.
@@ -514,7 +475,8 @@ fn finalize_dispatch_result(
     };
     let data = result.and_then(|r| r.result_data.as_ref());
     let usage = usage_of(data.and_then(|d| d.get("usage")));
-    merge_child_task_tree(data.and_then(|d| d.get("task_tree")), task_id);
+    crate::live_tree::place(run_id, data.and_then(|d| d.get("task_tree")));
+    crate::live_tree::close(run_id);
     if let Some(usage) = &usage {
         task_store().add_agent_stats(
             run_id,

@@ -270,6 +270,7 @@ mod tests {
             next_at: None,
             action: None,
             log_path: None,
+            reported_by: None,
         };
         assert_eq!(state_word(&row(TaskStatus::InProgress, None)), "running");
         assert_eq!(state_word(&row(TaskStatus::Done, None)), "done");
