@@ -644,8 +644,6 @@ fn system_prompt_lists_scoped_models_only_when_the_agent_tool_is_active() {
     });
     let one = h.faux.get_model_by_id("faux-1").unwrap();
     let two = h.faux.get_model_by_id("faux-2").unwrap();
-    let one_ref = format!("{}/{}", one.provider, one.id);
-    let two_ref = format!("{}/{}", two.provider, two.id);
     h.session.set_resolved_scoped_models(vec![
         ResolvedScoped {
             model: one,
@@ -661,28 +659,19 @@ fn system_prompt_lists_scoped_models_only_when_the_agent_tool_is_active() {
         },
     ]);
     let prompt = h.session.system_prompt();
-    assert!(prompt.contains("## Scoped models"), "{prompt}");
-    // The intro tells the main model what the names are for (the shipped string).
-    assert!(
-        prompt.contains(
-            "The user scoped these models. For subagent work, pass one of these names, or a category, as the Agent tool's `model` parameter."
-        ),
-        "{prompt}"
-    );
-    assert!(
-        prompt.contains(&format!(
-            "- big ({one_ref}), effort: high, category: capable"
-        )),
-        "{prompt}"
-    );
-    assert!(
-        prompt.contains(&format!("- {two_ref}, category: cheap")),
-        "{prompt}"
-    );
+    let section = prompt.split("## Models").nth(1).expect("a Models section");
+    for line in [
+        "look-up   faux-2        Reading and searching. No edits.",
+        "hard      faux-1, high  Design, review, or after two failed tries.",
+        "Pass `look-up` or `hard` as the Agent tool's `model` only for a task of another kind.",
+    ] {
+        assert!(section.contains(line), "{section}");
+    }
+    assert!(!section.contains("build "), "only what is set: {section}");
 
     // An empty scope removes the section again.
     h.session.set_resolved_scoped_models(Vec::new());
-    assert!(!h.session.system_prompt().contains("## Scoped models"));
+    assert!(!h.session.system_prompt().contains("## Models"));
 }
 
 #[test]
@@ -694,5 +683,5 @@ fn system_prompt_omits_scoped_models_without_the_agent_tool() {
     let one = h.faux.get_model_by_id("faux-1").unwrap();
     h.session
         .set_resolved_scoped_models(vec![resolved(one, None)]);
-    assert!(!h.session.system_prompt().contains("## Scoped models"));
+    assert!(!h.session.system_prompt().contains("## Models"));
 }

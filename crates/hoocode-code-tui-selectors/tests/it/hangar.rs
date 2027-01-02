@@ -22,26 +22,22 @@ fn model(provider: &str, id: &str, name: &str) -> Model {
     .unwrap()
 }
 
-/// The current ship plus two more, the first two scoped: the console opens on
-/// the scoped tab counting two ships.
-fn fixture() -> (Vec<Model>, Vec<Model>) {
-    let models = vec![
+/// The current model plus two more.
+fn fixture() -> Vec<Model> {
+    vec![
         model("mock", "mock-large", "Mock Large"),
         model("mock", "mock-fast", "Mock Fast"),
         model("ollama", "mock-local", "Mock Local"),
-    ];
-    let scoped = vec![models[0].clone(), models[1].clone()];
-    (models, scoped)
+    ]
 }
 
 fn check(name: &str, width: u16) {
-    let (models, scoped) = fixture();
-    let mut selector =
-        ModelSelectorComponent::new(Some(models[0].clone()), Ok(models), None, scoped, None);
+    let models = fixture();
+    let mut selector = ModelSelectorComponent::new(Some(models[0].clone()), Ok(models), None, None);
     let rendered = render_golden(&mut selector, width);
     let text = rendered.split("--- styles ---").next().unwrap_or_default();
     assert!(
-        has_title(text, "Models  /model  showing scoped · 2 models"),
+        has_title(text, "Models  /model  3 models"),
         "{name}: missing title in\n{text}"
     );
     assert!(
@@ -77,14 +73,13 @@ fn hangar_80() {
 #[test]
 fn hangar_search_counts_the_match() {
     let _g = lock();
-    let (models, scoped) = fixture();
-    let mut selector =
-        ModelSelectorComponent::new(Some(models[0].clone()), Ok(models), None, scoped, None);
+    let models = fixture();
+    let mut selector = ModelSelectorComponent::new(Some(models[0].clone()), Ok(models), None, None);
     selector.handle_input("fast");
     let rendered = render_golden(&mut selector, 100);
     let text = rendered.split("--- styles ---").next().unwrap_or_default();
     assert!(
-        text.contains("1 model of 2"),
+        text.contains("1 model of 3"),
         "missing filtered count in\n{text}"
     );
     assert!(

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use hoocode_code_tools::light::{
     create_light_tools, measure_prompt_surface, measure_tool_schema_tokens, PromptSurface,
 };
+use hoocode_code_tui_selectors::models_pane::Work;
 use hoocode_code_tui_selectors::settings_selector::{
     submenu_list, DoneSlot, SettingsChange, SettingsConfig, SettingsSelectorComponent,
     ToolToggleInfo,
@@ -333,7 +334,10 @@ fn the_models_row_asks_the_host_to_open_the_scoped_models_picker() {
         pane.handle_input("\x1b[B");
     }
     pane.handle_input("\r");
-    assert_eq!(*changes.borrow(), vec![SettingsChange::OpenScopedModels]);
+    assert_eq!(
+        *changes.borrow(),
+        vec![SettingsChange::OpenModels(Work::Main)]
+    );
 }
 
 #[test]

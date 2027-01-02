@@ -1,6 +1,5 @@
 //! The picker keys that are in the keymap: the interrupted-run row's `v` and
-//! `r` (session picker), Space in settings, and the scoped models category
-//! key. Each test rebinds one key, checks that it acts and that the hint shows
+//! `r` (session picker), Space in settings, and the effort key of `/model`. Each test rebinds one key, checks that it acts and that the hint shows
 //! its new name. The keymap is process-wide, so each test takes the lock and
 //! restores the default on drop.
 
@@ -10,14 +9,13 @@ use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard};
 
 use chrono::{DateTime, Utc};
-use hoocode_ai_types::Model;
 use hoocode_code_resources::package_resolve::{PathMetadata, ResolvedPaths, ResolvedResource};
 use hoocode_code_resources::{SourceOrigin, SourceScope};
 use hoocode_code_session::{SessionInfo, SubagentRun, SubagentState};
-use hoocode_code_settings::{ScopedModel, SettingsManager};
+use hoocode_code_settings::SettingsManager;
 use hoocode_code_tui_keybindings::AppKeybindingsManager;
 use hoocode_code_tui_selectors::config_selector::ConfigSelectorComponent;
-use hoocode_code_tui_selectors::scoped_models_selector::ScopedModelsSelectorComponent;
+use hoocode_code_tui_selectors::models_pane::{ModelsPane, ModelsPaneEvent, RowModel, Work};
 use hoocode_code_tui_selectors::session_selector::{
     ListEvent, LoadSink, SessionSelectorComponent, SessionSelectorOptions, SessionsLoader,
     SubagentRunRef,
@@ -273,36 +271,23 @@ fn space_with_a_non_empty_query_types_a_space_and_does_not_toggle() {
     );
 }
 
-// ---- scoped models: the category key ------------------------------------------
-
-fn model(provider: &str, id: &str) -> Model {
-    serde_json::from_value(json!({
-        "id": id, "name": id, "api": "openai-completions", "provider": provider,
-        "baseUrl": "https://example.test", "reasoning": true, "input": ["text"],
-        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
-        "contextWindow": 128000, "maxTokens": 8192,
-    }))
-    .unwrap()
-}
+// ---- models: the effort key ---------------------------------------------------
 
 #[test]
-fn rebound_category_key_cycles_the_category_and_the_hint_shows_it() {
-    // `x` is clear-all by default, so the category moves to `t`.
-    let _k = rebind(r#"{"app.models.category": "t"}"#);
-    let scoped = vec![ScopedModel {
-        model: "openai/gpt-5-mini".into(),
-        effort: None,
-        category: None,
-        alias: None,
-        image: None,
-        video: None,
-    }];
-    let mut selector =
-        ScopedModelsSelectorComponent::new(vec![model("openai", "gpt-5-mini")], Some(scoped));
-    let before = plain(selector.render(100));
-    assert!(before.contains("t category"), "{before}");
-    assert!(!before.contains("cheap"), "{before}");
-    selector.handle_input("t");
-    let after = plain(selector.render(100));
-    assert!(after.contains("cheap"), "{after}");
+fn rebound_effort_key_asks_for_the_next_effort_and_the_hint_shows_it() {
+    let _k = rebind(r#"{"app.models.effort": "t"}"#);
+    let row = RowModel::Set {
+        id: "gpt-5-mini".into(),
+        effort: Some("low".into()),
+    };
+    let mut pane = ModelsPane::new(vec![(Work::Main, row)], Work::Main);
+    let shown = plain(pane.render(100));
+    assert!(shown.contains("t effort"), "{shown}");
+    pane.handle_input("e");
+    assert!(pane.take_events().is_empty(), "the old key does nothing");
+    pane.handle_input("t");
+    assert_eq!(
+        pane.take_events(),
+        vec![ModelsPaneEvent::Effort(Work::Main)]
+    );
 }

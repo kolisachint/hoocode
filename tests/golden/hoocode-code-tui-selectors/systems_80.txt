@@ -1,7 +1,7 @@
   Settings  /settings  4,140 tokens per turn · prompt 1,430 · tools 2,710
  › Tools          1 on
    Tool output    200 lines · 8 KB
-   Models         all models
+   Models         1 for all work
    Context        3 settings
    Behavior       6 settings
    Interface      8 settings
@@ -34,8 +34,8 @@ r2 c0-17 fg=#e5e5e7 bg=#303043
 r2 c18-33 fg=#a7a7a7 bg=#303043
 r2 c34-79 fg=#e5e5e7 bg=#303043
 r3 c0-17 fg=#e5e5e7 bg=#303043
-r3 c18-27 fg=#a7a7a7 bg=#303043
-r3 c28-79 fg=#e5e5e7 bg=#303043
+r3 c18-31 fg=#a7a7a7 bg=#303043
+r3 c32-79 fg=#e5e5e7 bg=#303043
 r4 c0-17 fg=#e5e5e7 bg=#303043
 r4 c18-27 fg=#a7a7a7 bg=#303043
 r4 c28-79 fg=#e5e5e7 bg=#303043

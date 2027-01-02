@@ -29,8 +29,9 @@ pub(super) enum ActivePicker {
     /// The session tree, and the leaf it opened on.
     Tree(Rc<RefCell<TreeSelectorComponent>>, Option<String>),
     Fork(Rc<RefCell<UserMessageSelectorComponent>>),
-    Model(Rc<RefCell<ModelSelectorComponent>>),
-    ScopedModels(Rc<RefCell<ScopedModelsSelectorComponent>>),
+    /// A model picker, and the `/model` row it is for.
+    Model(Rc<RefCell<ModelSelectorComponent>>, Option<Work>),
+    Models(Rc<RefCell<ModelsPane>>),
     Settings(Rc<RefCell<SettingsSelectorComponent>>),
     /// The Keys pane: the layer's bindings grouped as prompt, transcript and app.
     Controls(Rc<RefCell<ControlsComponent>>),

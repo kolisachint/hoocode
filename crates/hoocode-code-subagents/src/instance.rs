@@ -11,7 +11,7 @@ use std::time::Instant;
 use hoocode_ai_types::Model;
 use hoocode_code_models::{resolve_scoped_models, ResolvedScoped};
 use hoocode_code_permissions::ClearanceRelay;
-use hoocode_code_settings::{deep_merge_settings, ScopedModel, SettingsManager};
+use hoocode_code_settings::{ScopedModel, SettingsManager};
 use hoocode_code_task_store::{task_store, TaskAgentPatch};
 use serde_json::Value;
 
@@ -19,7 +19,6 @@ use crate::depth::{pool_concurrency_for_depth, ProcessEnv};
 use crate::limits::SubagentLimitSettings;
 use crate::live::{LiveForwarder, LiveSink};
 use crate::live_tree;
-use crate::model_categories::CategorySettings;
 use crate::pool::{SubagentPool, SubagentPoolOptions};
 
 #[derive(Default)]
@@ -181,8 +180,6 @@ fn create_pool(
     scope: Vec<ResolvedScoped>,
 ) -> SubagentPool {
     let manager = SettingsManager::create(cwd, hoocode_code_paths::agent_dir());
-    // One-level deep merge, the same rule the rest of the codebase uses.
-    let settings = deep_merge_settings(&manager.global_settings(), &manager.project_settings());
     let pool = SubagentPool::new(SubagentPoolOptions {
         limits: SubagentLimitSettings::from_manager(&manager),
         executable: spawn_command(),
@@ -194,7 +191,6 @@ fn create_pool(
             Some(manager.nested_subagent_concurrency() as f64),
             &ProcessEnv,
         ) as usize),
-        settings: Some(CategorySettings::from_settings(&settings)),
         available_models: available_models.to_vec(),
         scope,
         clearance: clearance_relay(),

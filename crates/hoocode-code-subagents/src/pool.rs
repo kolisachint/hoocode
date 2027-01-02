@@ -47,7 +47,7 @@ use crate::lifeguard::{
     tool_limit_from_start, LifeguardEvent, SubagentLifeguard, ToolLimit, SHELL_DEFAULT_TIMEOUT_ENV,
 };
 use crate::limits::{SubagentLimitSettings, SubagentLimits};
-use crate::model_categories::{select_model, CategorySettings, ModelRequest, ModelSelection};
+use crate::model_categories::{select_model, ModelRequest, ModelSelection};
 use crate::output_verifier::OutputVerifier;
 use crate::result::write_file_atomic;
 use crate::runner::{ProcessRunner, RunSpec, Runner, RunnerHandle};
@@ -331,7 +331,6 @@ pub struct SubagentPoolOptions {
     pub limits: SubagentLimitSettings,
     /// Non-default skill paths forwarded to every child via `--skill`.
     pub skill_paths: Vec<String>,
-    pub settings: Option<CategorySettings>,
     /// Available models for deriving model-category defaults (snapshot).
     pub available_models: Vec<Model>,
     /// The scoped models subagents may use (`scopedModels`, resolved). Empty:
@@ -480,7 +479,6 @@ struct PoolInner {
     env: HashMap<String, String>,
     /// The resolved limits (env, then setting, then default).
     limits: SubagentLimits,
-    settings: Option<CategorySettings>,
     available_models: Vec<Model>,
     verifier: OutputVerifier,
     lifeguard: Arc<SubagentLifeguard>,
@@ -645,7 +643,6 @@ impl SubagentPool {
             max_completed: options.max_completed.unwrap_or(MAX_COMPLETED),
             env,
             limits,
-            settings: options.settings,
             available_models: options.available_models,
             verifier: OutputVerifier::new(cwd.clone()),
             lifeguard: lifeguard.clone(),
@@ -1290,7 +1287,6 @@ impl PoolInner {
                 tier_base: inherited_tier_base(&self.env),
                 ..request
             },
-            self.settings.as_ref(),
             &self.available_models,
             &scope,
         )
@@ -2886,7 +2882,6 @@ mod child_env_tests {
             max_completed: None,
             limits: SubagentLimitSettings::default(),
             skill_paths: Vec::new(),
-            settings: None,
             available_models: Vec::new(),
             scope: Vec::new(),
             clearance: None,

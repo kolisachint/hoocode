@@ -193,7 +193,7 @@ pub fn tips() -> Vec<Tip> {
             .rows(&["/copy gives you real markdown — /copy all, or /copy <turns>."])
             .note("/copy"),
         Tip::new("models", "Swap models mid-session")
-            .rows(&["/model picks one. /scoped-models chooses which ones the cycle key walks."])
+            .rows(&["/model sets one for the chat, and one for each kind of work agents do."])
             .note("/model"),
         Tip::new("cd", "Move without leaving")
             .rows(&["/cd <path> starts a session there. Bare /cd goes home, /cd - goes back."])

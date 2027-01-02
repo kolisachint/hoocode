@@ -33,7 +33,7 @@ pub(super) enum MediaTool {
 
 impl MediaTool {
     /// The tool's name in the tool list (`hoocode-code-tool-image`).
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             MediaTool::Image => "Image",
             MediaTool::Video => "Video",
@@ -54,7 +54,7 @@ impl MediaTool {
     }
 
     /// The merged `enableImage` / `enableVideo`.
-    fn enabled(self, settings: &SettingsManager) -> bool {
+    pub(super) fn enabled(self, settings: &SettingsManager) -> bool {
         match self {
             MediaTool::Image => settings.enable_image(),
             MediaTool::Video => settings.enable_video(),
@@ -62,7 +62,7 @@ impl MediaTool {
     }
 
     /// The saved tag names a model that can be used now.
-    fn pick(self, saved: &[ScopedModel], available: &[Model]) -> Result<Model, String> {
+    pub(super) fn pick(self, saved: &[ScopedModel], available: &[Model]) -> Result<Model, String> {
         match self {
             MediaTool::Image => pick_image_model(saved, available),
             MediaTool::Video => pick_video_model(saved, available),
@@ -74,6 +74,58 @@ impl MediaTool {
         match self {
             MediaTool::Image => image_model_rows(available),
             MediaTool::Video => video_model_rows(available),
+        }
+    }
+
+    /// What it makes, as a title names it.
+    pub(super) fn makes(self) -> &'static str {
+        match self {
+            MediaTool::Image => "pictures",
+            MediaTool::Video => "video",
+        }
+    }
+
+    /// The tool of a `/model` row; the chat rows have none, and read as `Image`.
+    pub(super) fn for_work(work: Work) -> Self {
+        match work {
+            Work::Video => MediaTool::Video,
+            _ => MediaTool::Image,
+        }
+    }
+
+    /// Whether a saved entry names this tool's model.
+    pub(super) fn tagged(self, entry: &ScopedModel) -> bool {
+        match self {
+            MediaTool::Image => entry.image.is_some(),
+            MediaTool::Video => entry.video.is_some(),
+        }
+    }
+
+    /// What each verified model can do, by `provider/id`, in order of preference.
+    pub(super) fn facts(self) -> Vec<(String, String)> {
+        match self {
+            MediaTool::Image => image_models()
+                .iter()
+                .map(|m| {
+                    let mut fact = if m.edit { "create, edit" } else { "create" }.to_string();
+                    if let Some(size) = m.resolutions.last().filter(|_| m.resolutions.len() > 1) {
+                        fact.push_str(&format!(" · up to {size}"));
+                    }
+                    (format!("{}/{}", m.provider, m.id), fact)
+                })
+                .collect(),
+            MediaTool::Video => video_models()
+                .iter()
+                .map(|m| {
+                    let from = if m.from_image {
+                        " · from text or a picture"
+                    } else {
+                        ""
+                    };
+                    let fact = format!("up to {} s · {}{from}", m.max_seconds, m.resolution);
+                    (format!("{}/{}", m.provider, m.id), fact)
+                })
+                .collect(),
         }
     }
 
@@ -219,8 +271,9 @@ impl Mode {
     /// built from the live session.
     pub(super) fn show_settings_selector(&mut self) {
         let session = self.session.clone();
-        // Read what is on disk now, so the pane, `/scoped-models` and the Image tool agree.
+        // Read what is on disk now, so the pane, `/model` and the Image tool agree.
         self.session.settings().reload();
+        let models = self.model_rows();
         let config = {
             let settings = self.session.settings();
             // The model each of the `Image` and `Video` rows would use now.
@@ -339,18 +392,7 @@ impl Mode {
                     measure_prompt_surface(&session.system_prompt(), &tools.0)
                 })),
                 supports_images: get_capabilities().images.is_some(),
-                // A media-only entry is no chat scope: a list of those alone is all models.
-                scoped_models_summary: match settings
-                    .scoped_models()
-                    .unwrap_or_default()
-                    .iter()
-                    .filter(|e| e.is_chat())
-                    .count()
-                {
-                    0 => "all models".into(),
-                    1 => "1 model".into(),
-                    n => format!("{n} models"),
-                },
+                models,
             }
         };
         self.settings_changes.borrow_mut().clear();
@@ -606,11 +648,11 @@ impl Mode {
             SettingsChange::LearnSetting(key, value) => {
                 self.session.settings().set_learn_setting(key, value as i64)
             }
-            SettingsChange::OpenScopedModels => {
-                // The pane gives way to the picker, as /scoped-models does.
+            SettingsChange::OpenModels(work) => {
+                // The pane gives way to the Models pane.
                 self.close_settings_selector();
                 self.restore_editor();
-                self.show_models_selector();
+                self.show_models_pane(work);
             }
         }
     }
@@ -668,7 +710,7 @@ impl Mode {
     /// merged value applies, so a repo's value wins over the user's: the
     /// live tool and the status follow it. When it differs from `enabled`, an
     /// open pane is rebuilt to show the value that applies.
-    fn set_media_tool(&mut self, tool: MediaTool, enabled: bool) {
+    pub(super) fn set_media_tool(&mut self, tool: MediaTool, enabled: bool) {
         write_media_switch(&mut self.session.settings(), tool, enabled);
         let effective = tool.enabled(&self.session.settings());
         let registered = self.session.get_tool_definition(tool.name()).is_some();

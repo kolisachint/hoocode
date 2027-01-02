@@ -1,20 +1,20 @@
-  Models  /model  showing scoped · 2 models
+  Models  /model  3 models
  › ● mock-large  mock · free · 128k   mock-large  in use
    ○ mock-fast  mock · free · 128k    name      Mock Large
-                                      provider  mock
+   ○ mock-local  ollama · free        provider  mock
                                       context   128k
                                       price     free
                                       thinking  supported
  ▏ filter
- ↑↓ move · enter pick · tab all / scoped · esc close
+ ↑↓ move · enter pick · esc close
 --- styles ---
 r0 c0 fg=#2b2f36 bg=#dfdfea
 r0 c1-8 fg=#f8f8fb bg=#00625c bold
 r0 c9 fg=#2b2f36 bg=#dfdfea
 r0 c10-15 fg=#555763 bg=#dfdfea
 r0 c16-17 fg=#2b2f36 bg=#dfdfea
-r0 c18-42 fg=#555763 bg=#dfdfea
-r0 c43-99 fg=#2b2f36 bg=#dfdfea
+r0 c18-25 fg=#555763 bg=#dfdfea
+r0 c26-99 fg=#2b2f36 bg=#dfdfea
 r1 c0 fg=#2b2f36 bg=#b6d5d5
 r1 c1 fg=#00625c bg=#b6d5d5
 r1 c2-4 fg=#2b2f36 bg=#b6d5d5
@@ -36,7 +36,13 @@ r2 c34-36 fg=#2b2f36 bg=#dfdfea
 r2 c37 fg=#2b2f36 bg=#cdd2e6
 r2 c38-47 fg=#555763 bg=#cdd2e6
 r2 c48-99 fg=#2b2f36 bg=#cdd2e6
-r3 c0-36 fg=#2b2f36 bg=#dfdfea
+r3 c0-2 fg=#2b2f36 bg=#dfdfea
+r3 c3 fg=#555763 bg=#dfdfea
+r3 c4 fg=#2b2f36 bg=#dfdfea
+r3 c5-14 fg=#2b2f36 bg=#dfdfea bold
+r3 c15-16 fg=#2b2f36 bg=#dfdfea
+r3 c17-29 fg=#555763 bg=#dfdfea
+r3 c30-36 fg=#2b2f36 bg=#dfdfea
 r3 c37 fg=#2b2f36 bg=#cdd2e6
 r3 c38-47 fg=#555763 bg=#cdd2e6
 r3 c48-99 fg=#2b2f36 bg=#cdd2e6
@@ -60,7 +66,5 @@ r8 c3-10 fg=#555763 bg=#dfdfea
 r8 c11-15 fg=#2b2f36 bg=#dfdfea
 r8 c16-23 fg=#555763 bg=#dfdfea
 r8 c24-26 fg=#2b2f36 bg=#dfdfea
-r8 c27-42 fg=#555763 bg=#dfdfea
-r8 c43-45 fg=#2b2f36 bg=#dfdfea
-r8 c46-51 fg=#555763 bg=#dfdfea
-r8 c52-99 fg=#2b2f36 bg=#dfdfea
+r8 c27-32 fg=#555763 bg=#dfdfea
+r8 c33-99 fg=#2b2f36 bg=#dfdfea

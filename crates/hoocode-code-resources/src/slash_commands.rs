@@ -34,11 +34,7 @@ pub const BUILTIN_SLASH_COMMANDS: &[BuiltinSlashCommand] = &[
     },
     BuiltinSlashCommand {
         name: "model",
-        description: "Select model (opens selector UI)",
-    },
-    BuiltinSlashCommand {
-        name: "scoped-models",
-        description: "Enable/disable models for model cycling",
+        description: "Models: one for the chat, one for each kind of work",
     },
     BuiltinSlashCommand {
         name: "export",

@@ -11,7 +11,6 @@ use std::sync::{Arc, Mutex, Once};
 
 use hoocode_code_subagents::inbox::{subagent_inbox, TaskLifecycle};
 use hoocode_code_subagents::ledger;
-use hoocode_code_subagents::model_categories::CategorySettings;
 use hoocode_code_subagents::pool::*;
 use hoocode_code_subagents::runner::{ScriptedRunner, ScriptedStep};
 use serde_json::{json, Value};
@@ -305,22 +304,6 @@ fn a_young_record_is_left_alone_even_when_the_pool_is_silent() {
     inbox.clear();
 }
 
-#[test]
-fn the_default_provider_and_model_survive_the_settings_merge() {
-    // The pool reads its category settings from the deep merge of the global
-    // and project files. A project that sets one default must not drop the
-    // global one.
-    let global = json!({"defaultProvider": "mock", "defaultModel": "capable"});
-    let project = json!({"defaultModel": "project-capable"});
-    let merged = hoocode_code_settings::deep_merge_settings(
-        &serde_json::from_value::<serde_json::Map<String, Value>>(global).unwrap(),
-        &serde_json::from_value::<serde_json::Map<String, Value>>(project).unwrap(),
-    );
-    let settings = CategorySettings::from_settings(&merged);
-    assert_eq!(settings.default_provider.as_deref(), Some("mock"));
-    assert_eq!(settings.default_model.as_deref(), Some("project-capable"));
-}
-
 #[tokio::test]
 async fn the_pool_writes_a_pid_file_that_names_a_live_process() {
     let dir = setup();
@@ -381,7 +364,7 @@ async fn a_start_announces_attempt_model_and_deadline() {
         }
     });
     p.spawn(SubagentPoolTask {
-        model: Some("mock/pinned".into()),
+        inherited_model: Some("mock/pinned".into()),
         provider: Some("mock".into()),
         ..task("t1", "explore")
     })

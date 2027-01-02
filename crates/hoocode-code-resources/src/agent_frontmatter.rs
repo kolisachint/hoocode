@@ -51,7 +51,8 @@ pub const CLAUDE_TOOL_ALIASES: &[(&str, &str)] = &[
 ];
 
 const KNOWN_MODEL_ALIASES: &[&str] = &[
-    "sonnet", "opus", "haiku", "inherit", "cheap", "fast", "standard", "capable",
+    "look-up", "build", "hard", "sonnet", "opus", "haiku", "inherit", "cheap", "fast", "standard",
+    "capable",
 ];
 
 /// `AgentDefinition`.
@@ -137,7 +138,7 @@ fn validate_model(value: &str) -> Vec<String> {
         return Vec::new();
     }
     vec![format!(
-        "model \"{trimmed}\" is not a recognized alias (sonnet | opus | haiku | inherit | cheap | fast | standard | capable) or full model ID; the agent may not load correctly"
+        "model \"{trimmed}\" is not a recognized alias (look-up | build | hard | inherit) or full model ID; the agent may not load correctly"
     )]
 }
 

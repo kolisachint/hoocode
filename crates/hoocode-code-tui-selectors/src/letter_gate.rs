@@ -1,7 +1,7 @@
-//! The letter gate of the list pickers (`/scoped-models`, `/resume`, `/tree`).
+//! The letter gate of the list pickers (`/resume`, `/tree`).
 //!
 //! A picker starts in list mode. There a bare letter is one of the picker's
-//! keys (`x` deletes a session, `s` saves the models), and a letter with no
+//! keys (`x` deletes a session), and a letter with no
 //! key of its own does nothing. `/` switches to typing mode, where every
 //! printable key types into the query. A query that holds text keeps the
 //! picker typing, so letters always type once there is text. In typing mode

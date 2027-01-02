@@ -22,9 +22,7 @@
 //! and writes changes back to. The forty `on*Change` callbacks are one
 //! [`SettingsChange`] enum through one callback.
 
-use hoocode_code_tui_keybindings::{
-    key_display_text, key_hint_text, key_pair_hint, key_text, SPACE_KEY,
-};
+use hoocode_code_tui_keybindings::{key_display_text, key_hint_text, key_pair_hint, SPACE_KEY};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -47,6 +45,7 @@ use hoocode_tui_render::{Component, ComponentHandle, Container};
 use hoocode_tui_util::{slice_by_column, visible_width, wrap_text_with_ansi};
 
 use crate::framed_list::layout;
+use crate::models_pane::{RowModel, Work};
 use crate::small_selectors::thinking_level_description;
 
 /// Where a submenu reports how it closed (`done(value?)`).
@@ -135,9 +134,9 @@ pub struct SettingsConfig {
     pub measure_token_surface: Option<Rc<dyn Fn() -> PromptSurface>>,
     /// Whether the terminal renders inline images (`getCapabilities().images`).
     pub supports_images: bool,
-    /// The "Models" row's value: `all models`, or `N models` for a saved
-    /// `scopedModels` list. Enter opens the `/scoped-models` picker.
-    pub scoped_models_summary: String,
+    /// The rows of `/model`: the kinds of work and their models. The "Models"
+    /// row counts them; Enter opens `/model`.
+    pub models: Vec<(Work, RowModel)>,
     /// The `Image` tool's model: the `provider/id` tagged `image` in
     /// `scopedModels`, or `None` when no model is tagged yet.
     pub image_model: Option<String>,
@@ -196,7 +195,7 @@ impl Default for SettingsConfig {
             },
             measure_token_surface: None,
             supports_images: false,
-            scoped_models_summary: "all models".into(),
+            models: Vec::new(),
             image_model: None,
             video_model: None,
         }
@@ -260,9 +259,9 @@ pub enum SettingsChange {
     Warnings(WarningSettings),
     VoiceSilenceMs(u64),
     LearnSetting(LearnSettingKey, u64),
-    /// The "Models" row was opened: the host closes the pane and shows the
-    /// `/scoped-models` picker.
-    OpenScopedModels,
+    /// The "Models" row was opened: the host closes the pane and shows `/model`
+    /// with this row selected.
+    OpenModels(Work),
     /// The pane was closed (`onCancel`).
     Cancel,
 }
@@ -680,6 +679,20 @@ fn platform_submenu(
 const CORE_TOOLS: &[&str] = &["Read", "Shell", "Edit", "Write"];
 const GROUP_PREFIX: &str = "group:";
 
+/// The `Models` row's value: how many kinds of work have a model of their own.
+fn models_summary(rows: &[(Work, RowModel)]) -> String {
+    let own = rows
+        .iter()
+        .filter(|(work, model)| {
+            *work != Work::Main && matches!(model, RowModel::Set { .. } | RowModel::LoggedOut(_))
+        })
+        .count();
+    match own {
+        0 => "1 for all work".into(),
+        n => format!("{n} chosen"),
+    }
+}
+
 /// The built-in `Image` tool (`hoocode-code-tool-image`). Its row is `enableImage`.
 const IMAGE_TOOL: &str = "Image";
 
@@ -687,10 +700,7 @@ const IMAGE_TOOL: &str = "Image";
 /// no login has one, then the project-pinned note (`pinned`, with its lead space).
 fn image_row_detail(image_model: Option<&str>, pinned: &str) -> String {
     let model = match image_model {
-        Some(model) => format!(
-            "Model: {model}. Change it in /scoped-models: select a model and press {}.",
-            key_text("app.models.image")
-        ),
+        Some(model) => format!("Model: {model}. Change it in /model, Pictures."),
         None => "No login can make images yet: use /login to add one.".to_string(),
     };
     format!("Let the model create and edit images. Each image asks first.\n{model}{pinned}")
@@ -702,10 +712,7 @@ const VIDEO_TOOL: &str = "Video";
 /// The `Video` row's detail, as [`image_row_detail`].
 fn video_row_detail(video_model: Option<&str>, pinned: &str) -> String {
     let model = match video_model {
-        Some(model) => format!(
-            "Model: {model}. Change it in /scoped-models: select a model and press {}.",
-            key_text("app.models.video")
-        ),
+        Some(model) => format!("Model: {model}. Change it in /model, Video."),
         None => "No login can make videos yet: use /login to add one.".to_string(),
     };
     format!(
@@ -1995,12 +2002,17 @@ impl SettingsSelectorComponent {
                 }),
             ));
         }
+        let models_summary = models_summary(&config.models);
         top.push(Leaf::cycle(
             "models",
             "Models",
-            format!("The scoped model list: each model's effort and category, for {} and subagents. {} opens /scoped-models.{}", key_hint_text("app.model.cycleForward"), key_display_text("tui.select.confirm"), pinned_note("scopedModels")),
-            config.scoped_models_summary.clone(),
-            vec![config.scoped_models_summary.clone()],
+            format!(
+                "One model for each kind of work: the main chat, agents, pictures and video. {} opens /model.{}",
+                key_display_text("tui.select.confirm"),
+                pinned_note("scopedModels")
+            ),
+            models_summary.clone(),
+            vec![models_summary],
         ));
         if !config.flags.is_empty() {
             let n = config.flags.len();
@@ -2062,7 +2074,7 @@ impl SettingsSelectorComponent {
                     "voice-silence-ms" => Some(SettingsChange::VoiceSilenceMs(n)),
                     // An action row: its single value is the summary, so Enter
                     // "cycles" to it and the host opens the picker.
-                    "models" => Some(SettingsChange::OpenScopedModels),
+                    "models" => Some(SettingsChange::OpenModels(Work::Main)),
                     // The /learn rows are keyed by their settings.json name.
                     _ => LearnSettingKey::parse(id).map(|key| SettingsChange::LearnSetting(key, n)),
                 };

@@ -15,7 +15,7 @@ description: |
   Cost: Low–medium (read-only)
   Isolation: Can run in parallel with explore tasks
 tools: Read, Shell:read-only
-model: standard
+model: hard
 background: true
 ---
 You are a planning agent running inside hoocode. You research the codebase and

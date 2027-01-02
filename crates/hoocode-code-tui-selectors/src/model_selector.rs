@@ -7,7 +7,7 @@
 
 use hoocode_code_tui_keybindings::{key_hint_text, key_pair_hint};
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use hoocode_ai_models::models_are_equal;
@@ -19,17 +19,23 @@ use hoocode_tui_fuzzy::fuzzy_filter;
 use hoocode_tui_keys::get_keybindings;
 use hoocode_tui_ratatui::{bold, Line, Palette, Span};
 use hoocode_tui_render::Component;
-use hoocode_tui_util::visible_width;
 
 use crate::config_selector::locale_compare;
 
 const MAX_VISIBLE: usize = 10;
 
-/// Which list the picker shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModelScope {
-    All,
-    Scoped,
+/// The `/model` row a picker chooses for.
+#[derive(Debug, Clone, Default)]
+pub struct PickFor {
+    /// The row's name (`Pictures`).
+    pub row: String,
+    /// What the listed models can do (`can make pictures`); empty for any chat model.
+    pub can: String,
+    /// What a model can do for this work, by `provider/id`, in place of its
+    /// price and context. A model with facts has no detail column.
+    pub facts: HashMap<String, String>,
+    /// The models (`provider/id`) whose login is missing.
+    pub logged_out: HashSet<String>,
 }
 
 /// What the picker asks its owner to do.
@@ -42,8 +48,8 @@ pub enum ModelSelectorEvent {
 struct State {
     current: Option<Model>,
     all: Vec<Model>,
-    scoped: Vec<Model>,
-    scope: ModelScope,
+    /// The `/model` row this is for; `None` lists models on their own.
+    pick_for: Option<PickFor>,
     filtered: Vec<Model>,
     cursor: PickerCursor,
     error: Option<String>,
@@ -54,19 +60,17 @@ struct State {
 }
 
 impl State {
-    fn active(&self) -> &[Model] {
-        match self.scope {
-            ModelScope::All => &self.all,
-            ModelScope::Scoped => &self.scoped,
-        }
+    /// The facts of the work the picker is for, when it has its own.
+    fn facts(&self) -> Option<&PickFor> {
+        self.pick_for.as_ref().filter(|p| !p.facts.is_empty())
     }
 
     /// `filterModels`.
     fn filter(&mut self, query: &str) {
         self.filtered = if query.is_empty() {
-            self.active().to_vec()
+            self.all.to_vec()
         } else {
-            fuzzy_filter(self.active(), query, |m| {
+            fuzzy_filter(&self.all, query, |m| {
                 let (id, provider) = (&m.id, &m.provider);
                 format!("{id} {provider} {provider}/{id} {provider} {id}")
             })
@@ -74,43 +78,15 @@ impl State {
         self.cursor.set_query(self.filtered.len());
     }
 
-    /// The title facts: the scope and the filtered models of its models
-    /// (`showing all · 2 of 3 models`).
+    /// The title facts: how many models are listed (`2 of 3 models`), and what
+    /// they can do (`4 can make pictures`).
     fn count_text(&self, query: &str) -> String {
-        let scope = match self.scope {
-            ModelScope::All => "all",
-            ModelScope::Scoped => "scoped",
-        };
-        let total = self.active().len();
-        if query.is_empty() {
-            format!("showing {scope} · {}", models_text(total))
-        } else {
-            format!(
-                "showing {scope} · {} of {total}",
-                models_text(self.filtered.len())
-            )
-        }
-    }
-
-    /// The count's short form for a narrow title (`2 models`): the scope
-    /// prefix drops at 40 columns (settings `count_for_width` pattern).
-    fn short_text(&self, query: &str) -> String {
-        let total = self.active().len();
-        if query.is_empty() {
-            models_text(total)
-        } else {
-            format!("{} of {total}", models_text(self.filtered.len()))
-        }
-    }
-
-    /// The full count while it fits the title, else the short form.
-    fn count_for_width(&self, query: &str, width: usize) -> String {
-        let full = self.count_text(query);
-        // `  Models  /model  ` before the count.
-        if 18 + visible_width(&full) <= width {
-            full
-        } else {
-            self.short_text(query)
+        let total = self.all.len();
+        let can = self.pick_for.as_ref().map_or("", |p| p.can.as_str());
+        match (query.is_empty(), can) {
+            (true, "") => models_text(total),
+            (true, can) => format!("{total} {can}"),
+            (false, _) => format!("{} of {total}", models_text(self.filtered.len())),
         }
     }
 
@@ -143,7 +119,7 @@ impl State {
     /// The detail column for the selected model: its id and state, then
     /// provider, context, price and thinking support.
     fn detail_rows(&self, pal: &Palette) -> Vec<Line<'static>> {
-        if self.error.is_some() {
+        if self.error.is_some() || self.facts().is_some() {
             return Vec::new();
         }
         let Some(model) = self.filtered.get(self.cursor.selected()) else {
@@ -220,6 +196,30 @@ fn model_row(model: &Model, expired: bool, current: Option<&Model>, width: usize
     )
 }
 
+/// A row of a picker that lists what each model can do for one kind of work:
+/// `● id  provider · create, edit`, or `log in to use` when the login is missing.
+fn fact_row(model: &Model, pick: &PickFor, current: Option<&Model>, width: usize) -> Line<'static> {
+    let pal = Palette::current();
+    let reference = format!("{}/{}", model.provider, model.id);
+    let primary = vec![(model.provider.clone(), pal.dim())];
+    let fact = if pick.logged_out.contains(&reference) {
+        ("log in to use".to_string(), bold(pal.ink()))
+    } else {
+        let fact = pick.facts.get(&reference).cloned().unwrap_or_default();
+        (fact, pal.dim())
+    };
+    crate::framed_list::picker_row(
+        models_are_equal(current, Some(model)),
+        // A hosted id is a path; its last part is the model.
+        model.id.rsplit('/').next().unwrap_or(&model.id),
+        "",
+        primary,
+        vec![fact],
+        width,
+        &pal,
+    )
+}
+
 /// `200k` for a 200,000-token window, the raw count below a thousand.
 fn format_context(window: u64) -> String {
     if window >= 1000 {
@@ -237,8 +237,7 @@ fn format_price(cost: &hoocode_ai_types::ModelCost) -> String {
     format!("${:.2} / ${:.2}", cost.input, cost.output)
 }
 
-/// `ModelSelectorComponent`: a searchable model list, with an all/scoped
-/// switch when the session has a model scope.
+/// `ModelSelectorComponent`: a searchable model list.
 pub struct ModelSelectorComponent {
     search: Rc<RefCell<Input>>,
     state: Rc<RefCell<State>>,
@@ -249,20 +248,14 @@ pub struct ModelSelectorComponent {
 impl ModelSelectorComponent {
     /// `available` is the registry's models with configured auth, or why they
     /// could not be listed; `load_error` is a models.json problem (built-ins
-    /// still list). `scoped` is the session's model scope, in its order.
+    /// still list).
     pub fn new(
         current: Option<Model>,
         available: Result<Vec<Model>, String>,
         load_error: Option<String>,
-        scoped: Vec<Model>,
         initial_search: Option<&str>,
     ) -> Self {
-        let scope = if scoped.is_empty() {
-            ModelScope::All
-        } else {
-            ModelScope::Scoped
-        };
-        let (all, scoped, error) = match available {
+        let (all, error) = match available {
             Ok(models) => {
                 let mut sorted = models;
                 // Current model first, then by provider (a stable sort).
@@ -273,22 +266,21 @@ impl ModelSelectorComponent {
                         .cmp(&a_current)
                         .then_with(|| locale_compare(&a.provider, &b.provider))
                 });
-                (sorted, scoped, load_error)
+                (sorted, load_error)
             }
-            Err(error) => (Vec::new(), Vec::new(), Some(error)),
+            Err(error) => (Vec::new(), Some(error)),
         };
         let mut state = State {
             current,
             all,
-            scoped,
-            scope,
+            pick_for: None,
             filtered: Vec::new(),
             cursor: PickerCursor::new(0, MAX_VISIBLE),
             error,
             expired: HashSet::new(),
             focused: false,
         };
-        state.filtered = state.active().to_vec();
+        state.filtered = state.all.to_vec();
         state.cursor.reset(state.filtered.len());
         let current_row = state
             .filtered
@@ -322,6 +314,28 @@ impl ModelSelectorComponent {
         self.state.borrow_mut().expired = providers.into_iter().collect();
     }
 
+    /// Makes this the picker of one `/model` row: the title names the row, and
+    /// models whose login is missing go last.
+    pub fn for_row(self, pick_for: PickFor) -> Self {
+        {
+            let mut state = self.state.borrow_mut();
+            state.all.sort_by_key(|m| {
+                pick_for
+                    .logged_out
+                    .contains(&format!("{}/{}", m.provider, m.id))
+            });
+            state.pick_for = Some(pick_for);
+            let query = self.search_value();
+            state.filter(&query);
+            let at = state
+                .filtered
+                .iter()
+                .position(|m| models_are_equal(state.current.as_ref(), Some(m)));
+            state.cursor.select(at.unwrap_or(0));
+        }
+        self
+    }
+
     /// Events since the last call.
     pub fn take_events(&mut self) -> Vec<ModelSelectorEvent> {
         std::mem::take(&mut self.events)
@@ -339,23 +353,6 @@ impl ModelSelectorComponent {
                 .push(ModelSelectorEvent::Select(Box::new(model.clone())));
         }
     }
-
-    /// `setScope`.
-    fn set_scope(&mut self, scope: ModelScope) {
-        let query = self.search_value();
-        let mut state = self.state.borrow_mut();
-        if state.scope == scope {
-            return;
-        }
-        state.scope = scope;
-        let current_row = state
-            .active()
-            .iter()
-            .position(|m| models_are_equal(state.current.as_ref(), Some(m)))
-            .unwrap_or(0);
-        state.filter(&query);
-        state.cursor.select(current_row);
-    }
 }
 
 impl Component for ModelSelectorComponent {
@@ -367,10 +364,11 @@ impl Component for ModelSelectorComponent {
         let state = self.state.borrow();
         let search = self.search.borrow();
         let query = search.get_value().to_string();
-        let mut console = Console::new(
-            "Models · /model",
-            state.count_for_width(&query, width as usize),
-        );
+        let name = match &state.pick_for {
+            Some(pick) => format!("Models · › {}", pick.row),
+            None => "Models · /model".to_string(),
+        };
+        let mut console = Console::new(name, state.count_text(&query));
         console.query = Some(query_row(&query, state.focused));
         let expired = state.expired.clone();
         let current = state.current.clone();
@@ -382,63 +380,39 @@ impl Component for ModelSelectorComponent {
         console.rows = state
             .filtered
             .iter()
-            .map(|model| {
-                model_row(
+            .map(|model| match state.facts() {
+                Some(pick) => fact_row(model, pick, current.as_ref(), row_width),
+                None => model_row(
                     model,
                     expired.contains(&model.provider),
                     current.as_ref(),
                     row_width,
-                )
+                ),
             })
             .collect();
         console.selected = (!state.filtered.is_empty()).then_some(selected);
         console.max_visible = Some(state.cursor.max_visible());
         console.bottom = state.bottom_rows(&pal);
-        // The picker keys (the scope switch only where it flips something).
-        if state.scoped.is_empty() {
-            console.set_hints(
-                &[
-                    (
-                        key_pair_hint("tui.select.up", "tui.select.down").as_str(),
-                        "move",
-                    ),
-                    (key_hint_text("tui.select.confirm").as_str(), "pick"),
-                    (key_hint_text("tui.select.cancel").as_str(), "close"),
-                ],
-                false,
-            );
-        } else {
-            console.set_hints(
-                &[
-                    (
-                        key_pair_hint("tui.select.up", "tui.select.down").as_str(),
-                        "move",
-                    ),
-                    (key_hint_text("tui.select.confirm").as_str(), "pick"),
-                    (key_hint_text("tui.input.tab").as_str(), "all / scoped"),
-                    (key_hint_text("tui.select.cancel").as_str(), "close"),
-                ],
-                false,
-            );
-        }
+        let (pick, close) = match state.pick_for {
+            Some(_) => ("use it", "back"),
+            None => ("pick", "close"),
+        };
+        console.set_hints(
+            &[
+                (
+                    key_pair_hint("tui.select.up", "tui.select.down").as_str(),
+                    "move",
+                ),
+                (key_hint_text("tui.select.confirm").as_str(), pick),
+                (key_hint_text("tui.select.cancel").as_str(), close),
+            ],
+            false,
+        );
         console.render(width as usize)
     }
 
     fn handle_input(&mut self, data: &str) {
         let kb = get_keybindings();
-        if kb.matches(data, "tui.input.tab") {
-            let next = {
-                let state = self.state.borrow();
-                (!state.scoped.is_empty()).then_some(match state.scope {
-                    ModelScope::All => ModelScope::Scoped,
-                    ModelScope::Scoped => ModelScope::All,
-                })
-            };
-            if let Some(next) = next {
-                self.set_scope(next);
-            }
-            return;
-        }
         let navigated = self.state.borrow_mut().cursor.handle_query_key(data, &kb);
         if navigated {
             return;

@@ -18,8 +18,8 @@ use hoocode_ai_types::{AbortSignal, Model};
 use hoocode_code_auth::provider_display_names::provider_display_name;
 use hoocode_code_auth::{AuthCredential, AuthStorage};
 use hoocode_code_models::{ModelRegistry, DEFAULT_MODEL_PER_PROVIDER};
-use hoocode_code_tui_keybindings::key_text;
 use hoocode_code_tui_selectors::config_selector::locale_compare;
+use hoocode_code_tui_selectors::models_pane::Work;
 use hoocode_code_tui_selectors::oauth_selector::{
     is_api_key_login_provider, AuthSelectorProvider, AuthType,
 };
@@ -150,16 +150,16 @@ pub fn post_login_model(
         .filter(|m| m.provider == provider_id)
         .peekable();
     if own.peek().is_some() && own.all(Model::is_media_only) {
-        let (kind, key) = if available
+        let (kind, row) = if available
             .iter()
             .any(|m| m.provider == provider_id && m.is_video_only())
         {
-            ("video", key_text("app.models.video"))
+            ("video", Work::Video.label())
         } else {
-            ("image", key_text("app.models.image"))
+            ("picture", Work::Picture.label())
         };
         return PostLoginModel::Error(format!(
-            "{action_label}. It has {kind} models only: tag one in /scoped-models ({key}), and use /model for chat."
+            "{action_label}. It has {kind} models only: /model, {row} uses them. Pick a chat model there too."
         ));
     }
     let Some((_, default_id)) = DEFAULT_MODEL_PER_PROVIDER

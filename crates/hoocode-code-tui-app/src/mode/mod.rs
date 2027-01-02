@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use hoocode_ai_types::{ImageContent, StopReason};
+use hoocode_ai_types::{ImageContent, Model, StopReason};
 use hoocode_code_agent_session::stats::AssistantUsageTotals;
 use hoocode_code_agent_session::{
     AgentSession, AgentSessionEvent, AgentSessionRuntime, NavigateTreeResult, StreamingBehavior,
@@ -26,8 +26,8 @@ use hoocode_code_task_store::task_store;
 use hoocode_code_tool_bash::BashResult;
 use hoocode_code_tui_keybindings::AppKeybindingsManager;
 use hoocode_code_tui_selectors::model_selector::ModelSelectorComponent;
+use hoocode_code_tui_selectors::models_pane::{ModelsPane, Work};
 use hoocode_code_tui_selectors::oauth_selector::LoginMode;
-use hoocode_code_tui_selectors::scoped_models_selector::ScopedModelsSelectorComponent;
 use hoocode_code_tui_selectors::session_selector::SessionSelectorComponent;
 use hoocode_code_tui_selectors::settings_selector::{SettingsChange, SettingsSelectorComponent};
 use hoocode_code_tui_selectors::tree_selector::TreeSelectorComponent;
@@ -100,6 +100,7 @@ mod leader;
 mod leader_tests;
 mod loop_command;
 mod mcp;
+mod model_list;
 mod models;
 mod parked;
 #[cfg(test)]
@@ -533,6 +534,8 @@ struct Mode {
     subscription: Option<hoocode_code_agent_session::SessionSubscription>,
     auth_storage: Arc<AuthStorage>,
     login: Option<LoginStep>,
+    /// The `/model` row and the model that wait for a login to finish.
+    model_after_login: Option<(Work, Model)>,
     ask_options: Option<OpenAskOptions>,
     clearance: Option<OpenClearance>,
     /// The clearance requests waiting behind the card that is up.
@@ -1033,6 +1036,7 @@ impl Mode {
             subscription: None,
             auth_storage: options.auth_storage,
             login: None,
+            model_after_login: None,
             picker: None,
             ask_options: None,
             clearance: None,

@@ -22,7 +22,7 @@ use hoocode_code_resources::{
     load_agent_registry, AgentRegistry, LoadAgentRegistryOptions, MODEL_INHERIT,
 };
 use hoocode_code_rpc::client::{RpcClient, RpcClientOptions};
-use hoocode_code_settings::{deep_merge_settings, SettingsManager};
+use hoocode_code_settings::SettingsManager;
 use serde_json::Value;
 use tokio::task::JoinHandle;
 
@@ -33,7 +33,7 @@ use crate::depth::{
 };
 use crate::limits::DEFAULT_QUEUE_PER_SLOT;
 use crate::limits::{SubagentLimitSettings, SubagentLimits};
-use crate::model_categories::{select_model, CategorySettings, ModelRequest, ModelSelection};
+use crate::model_categories::{select_model, ModelRequest, ModelSelection};
 use crate::pool::subagent_disallowed_tools;
 use hoocode_code_models::ResolvedScoped;
 
@@ -419,7 +419,6 @@ struct WarmState {
 
 struct WarmInner {
     cwd: PathBuf,
-    settings: Option<CategorySettings>,
     available_models: Vec<Model>,
     max_per_key: usize,
     /// Workers running at once, across every key (default: the root concurrency).
@@ -441,7 +440,6 @@ struct WarmInner {
 #[derive(Debug, Clone)]
 pub struct WarmSubagentPoolOptions {
     pub cwd: PathBuf,
-    pub settings: Option<CategorySettings>,
     pub skill_paths: Vec<String>,
     pub available_models: Vec<Model>,
     /// The scoped models subagents may use (resolved). Empty: no scope.
@@ -483,7 +481,6 @@ impl WarmSubagentPoolOptions {
         let max_in_flight = pool_concurrency_for_depth(root_setting, nested_setting, env) as usize;
         Self {
             cwd: cwd.into(),
-            settings: None,
             skill_paths: Vec::new(),
             available_models: Vec::new(),
             scope: Vec::new(),
@@ -511,7 +508,6 @@ impl WarmSubagentPool {
         Self {
             inner: Arc::new(WarmInner {
                 cwd: options.cwd,
-                settings: options.settings,
                 available_models: options.available_models,
                 max_per_key: options.max_per_key,
                 max_in_flight: options.max_in_flight,
@@ -559,7 +555,6 @@ impl WarmSubagentPool {
                 inherited: options.inherited_model.clone().filter(|m| !m.is_empty()),
                 tier_base: inherited_tier_base(&ProcessEnv),
             },
-            self.inner.settings.as_ref(),
             &self.inner.available_models,
             &scope,
         )
@@ -942,9 +937,6 @@ pub fn get_warm_subagent_pool(cwd: &Path, available_models: &[Model]) -> WarmSub
         Some(pool) => pool,
         None => {
             let manager = SettingsManager::create(cwd, hoocode_code_paths::agent_dir());
-            // The same one-level deep merge as the cold pool.
-            let settings =
-                deep_merge_settings(&manager.global_settings(), &manager.project_settings());
             // The same per-depth concurrency as the cold pool at this depth.
             let concurrency = WarmSubagentPoolOptions::for_depth(
                 cwd,
@@ -957,7 +949,6 @@ pub fn get_warm_subagent_pool(cwd: &Path, available_models: &[Model]) -> WarmSub
             let env: HashMap<String, String> = std::env::vars().collect();
             let queue_per_slot = SubagentLimits::resolve(&limits, &env).queue_per_slot;
             let pool = WarmSubagentPool::new(WarmSubagentPoolOptions {
-                settings: Some(CategorySettings::from_settings(&settings)),
                 limits,
                 max_waiting: concurrency.max_in_flight.saturating_mul(queue_per_slot),
                 skill_paths: instance.skill_paths.clone(),

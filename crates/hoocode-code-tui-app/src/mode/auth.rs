@@ -63,6 +63,7 @@ impl Mode {
     /// `showOAuthSelector`: `/login` asks how to sign in; `/logout` lists
     /// the stored credentials.
     pub(super) fn show_oauth_selector(&mut self, mode: LoginMode) {
+        self.model_after_login = None;
         if mode == LoginMode::Login {
             self.show_login_auth_type_selector();
             return;
@@ -84,6 +85,30 @@ impl Mode {
             mode,
             options,
         });
+    }
+
+    /// A `/model` pick whose login is missing: log in to its provider, then use it.
+    pub(super) fn login_for_model(&mut self, work: Work, model: Model) {
+        let registry = self.session.model_registry().clone();
+        let provider = login_provider_options(&self.auth_storage, &registry, None)
+            .into_iter()
+            .find(|p| p.id == model.provider);
+        let Some(provider) = provider else {
+            self.show_error(&format!("There is no login for {}.", model.provider));
+            return;
+        };
+        self.model_after_login = Some((work, model));
+        match provider.auth_type {
+            AuthType::OAuth => self.show_login_dialog(provider),
+            AuthType::ApiKey => self.show_api_key_login_dialog(provider),
+        }
+    }
+
+    /// A login a `/model` pick asked for was left: back to the pick's row.
+    fn leave_model_login(&mut self) {
+        if let Some((work, _)) = self.model_after_login.take() {
+            self.show_models_pane(work);
+        }
     }
 
     /// `showLoginAuthTypeSelector`.
@@ -197,7 +222,10 @@ impl Mode {
                             had_model,
                         })
                     }
-                    Some(LoginDialogEvent::Cancelled) => self.restore_editor(),
+                    Some(LoginDialogEvent::Cancelled) => {
+                        self.restore_editor();
+                        self.leave_model_login();
+                    }
                     Some(LoginDialogEvent::Submitted(value)) => {
                         self.restore_editor();
                         let key = value.trim();
@@ -251,6 +279,7 @@ impl Mode {
                             // Dropping the owed answers fails the flow as
                             // cancelled; its end is not waited for.
                             self.restore_editor();
+                            self.leave_model_login();
                             return;
                         }
                         LoginDialogEvent::Submitted(value) => {
@@ -438,6 +467,11 @@ impl Mode {
                 }
             }
         }
+        let waiting = self.model_after_login.take();
+        if let Some((work, model)) = waiting.filter(|(_, m)| m.provider == provider.id) {
+            self.use_model(work, model);
+            self.show_models_pane(work);
+        }
     }
 }
 
@@ -470,6 +504,6 @@ mod tests {
             lines.extend(child.borrow_mut().render(100));
         }
         let shown = hoocode_tui_util::strip_vt_control_characters(&lines.join("\n"));
-        assert!(shown.contains("/scoped-models"), "{shown}");
+        assert!(shown.contains("/model, "), "{shown}");
     }
 }

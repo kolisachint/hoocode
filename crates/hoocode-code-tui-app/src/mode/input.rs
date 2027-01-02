@@ -9,7 +9,6 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use hoocode_ai_types::ImageContent;
-use hoocode_ai_types::Model;
 use hoocode_code_agent_session::{AgentSession, PromptOptions, StreamingBehavior};
 use hoocode_code_paths::APP_NAME;
 use hoocode_code_resources::BUILTIN_SLASH_COMMANDS;
@@ -290,18 +289,12 @@ impl Component for CustomEditor {
     }
 }
 
-/// `/model <prefix>` completions: the scoped models, else the available
-/// ones, fuzzy-matched on id and provider (so "opus anthropic" matches).
+/// `/model <prefix>` completions: the models with a login, fuzzy-matched on id and provider (so "opus anthropic" matches).
 fn model_argument_completions(
     session: &AgentSession,
     prefix: &str,
 ) -> Option<Vec<AutocompleteItem>> {
-    let scoped = session.scoped_models();
-    let models: Vec<Model> = if scoped.is_empty() {
-        session.get_available_models()
-    } else {
-        scoped.into_iter().map(|s| s.model).collect()
-    };
+    let models = session.get_available_models();
     if models.is_empty() {
         return None;
     }

@@ -1,13 +1,14 @@
-┌─ Models ─ /model  showing scoped · 2 models ─────────────────────────────────────────────────────┐
+┌─ Models ─ /model  3 models ───────┬──────────────────────────────────────────────────────────────┐
 │ › ● mock-large  mock · free       │ mock-large  in use                                           │
 │   ○ mock-fast  mock · free · 128k │ name      Mock Large                                         │
-│                                   │ provider  mock                                               │
+│   ○ mock-local  ollama · free     │ provider  mock                                               │
 │                                   │ context   128k                                               │
 │                                   │ price     free                                               │
 │                                   │ thinking  supported                                          │
 │ ▏ filter                                                                                         │
-│ ↑↓ move · enter pick · tab all / scoped · esc close                                              │
+│ ↑↓ move · enter pick · esc close                                                                 │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 --- styles ---
 r1 c1-28 bold
 r2 c6-14 bold
+r3 c6-15 bold

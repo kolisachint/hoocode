@@ -156,7 +156,7 @@ fn the_image_detail_names_the_tagged_model() {
     assert_eq!(
         description,
         "Let the model create and edit images. Each image asks first.\n\
-         Model: openai-codex/gpt-6-luna. Change it in /scoped-models: select a model and press i."
+         Model: openai-codex/gpt-6-luna. Change it in /model, Pictures."
     );
 }
 
@@ -286,7 +286,7 @@ fn settings_tools_image_100() {
     let text = rendered.split("--- styles ---").next().unwrap_or_default();
     assert!(text.contains("Image"), "missing the Image row in\n{text}");
     assert!(
-        text.contains("openai-codex/gpt-6-luna") && text.contains("/scoped-models"),
+        text.contains("openai-codex/gpt-6-luna") && text.contains("Change it in /model"),
         "missing the model in\n{text}"
     );
     assert_golden!("settings_tools_image_100", rendered);

@@ -1455,7 +1455,9 @@ impl SettingsManager {
     /// one entry has `image` set, and it is a concrete model; an `only` entry
     /// is not part of the tiers, so it takes no category.
     pub fn validate_scoped_models(models: &[ScopedModel]) -> Result<(), String> {
-        const TIER_NAMES: [&str; 4] = ["cheap", "fast", "standard", "capable"];
+        const TIER_NAMES: [&str; 7] = [
+            "cheap", "fast", "standard", "capable", "look-up", "build", "hard",
+        ];
         let mut seen: Vec<&str> = Vec::new();
         let mut images = 0;
         let mut videos = 0;

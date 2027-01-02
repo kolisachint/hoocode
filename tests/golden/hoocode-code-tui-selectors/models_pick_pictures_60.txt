@@ -1,0 +1,46 @@
+  Models  › Pictures  3 can make pictures
+ › ● grok-4.7  opencode-go · create, edit
+   ○ gpt-6-luna  opencode-go · create
+   ○ flux-2-klein-4b  cloudflare-workers-ai · log in to use
+ ▏ filter
+ ↑↓ move · enter use it · esc back
+--- styles ---
+r0 c0 fg=#e5e5e7 bg=#303043
+r0 c1-8 fg=#14141c bg=#5cc8bb bold
+r0 c9 fg=#e5e5e7 bg=#303043
+r0 c10-19 fg=#a7a7a7 bg=#303043
+r0 c20-21 fg=#e5e5e7 bg=#303043
+r0 c22-40 fg=#a7a7a7 bg=#303043
+r0 c41-59 fg=#e5e5e7 bg=#303043
+r1 c0 fg=#e5e5e7 bg=#2c3f47
+r1 c1 fg=#5cc8bb bg=#2c3f47
+r1 c2-4 fg=#e5e5e7 bg=#2c3f47
+r1 c5-12 fg=#e5e5e7 bg=#2c3f47 bold
+r1 c13-14 fg=#e5e5e7 bg=#2c3f47
+r1 c15-40 fg=#a7a7a7 bg=#2c3f47
+r1 c41-59 fg=#e5e5e7 bg=#2c3f47
+r2 c0-2 fg=#e5e5e7 bg=#303043
+r2 c3 fg=#a7a7a7 bg=#303043
+r2 c4 fg=#e5e5e7 bg=#303043
+r2 c5-14 fg=#e5e5e7 bg=#303043 bold
+r2 c15-16 fg=#e5e5e7 bg=#303043
+r2 c17-36 fg=#a7a7a7 bg=#303043
+r2 c37-59 fg=#e5e5e7 bg=#303043
+r3 c0-2 fg=#e5e5e7 bg=#303043
+r3 c3 fg=#a7a7a7 bg=#303043
+r3 c4 fg=#e5e5e7 bg=#303043
+r3 c5-19 fg=#e5e5e7 bg=#303043 bold
+r3 c20-21 fg=#e5e5e7 bg=#303043
+r3 c22-45 fg=#a7a7a7 bg=#303043
+r3 c46-58 fg=#e5e5e7 bg=#303043 bold
+r3 c59 fg=#e5e5e7 bg=#303043
+r4 c0-1 fg=#e5e5e7 bg=#393949
+r4 c2-8 fg=#a7a7a7 bg=#393949
+r4 c9-59 fg=#e5e5e7 bg=#393949
+r5 c0-2 fg=#e5e5e7 bg=#303043
+r5 c3-10 fg=#a7a7a7 bg=#303043
+r5 c11-15 fg=#e5e5e7 bg=#303043
+r5 c16-25 fg=#a7a7a7 bg=#303043
+r5 c26-28 fg=#e5e5e7 bg=#303043
+r5 c29-33 fg=#a7a7a7 bg=#303043
+r5 c34-59 fg=#e5e5e7 bg=#303043

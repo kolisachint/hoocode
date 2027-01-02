@@ -15,7 +15,7 @@ description: |
   Cost: Medium (reads the diff and traces untrusted input)
   Isolation: Read-only; can run in parallel with other review tasks
 tools: Read, Shell
-model: capable
+model: hard
 background: true
 ---
 You are a security-review agent running inside hoocode. You find vulnerabilities

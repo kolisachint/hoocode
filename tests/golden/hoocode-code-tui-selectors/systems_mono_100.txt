@@ -1,7 +1,7 @@
 ┌─ Settings ─ /settings  4,140 tokens per turn · prompt 1,430 · tools 2,710 ───────────────────────┐
 │ › Tools          1 on             │ Tools                                                        │
 │   Tool output    200 lines · 8 KB │ current   1 on                                               │
-│   Models         all models       │ price     2,710 tok/turn                                     │
+│   Models         1 for all work   │ price     2,710 tok/turn                                     │
 │   Context        3 settings       │                                                              │
 │   Behavior       6 settings       │ Enable or disable tools and tool groups (web, browser),      │
 │   Interface      8 settings       │ each priced by what its schema costs per turn. Changes       │

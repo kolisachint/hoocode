@@ -244,7 +244,7 @@ fn a_size_is_taken_only_from_a_model_that_makes_it() {
     let message = error_of(preflight(&def, &s.ctx, sized("4K")));
     assert_eq!(
         message,
-        "opencode-go/gpt-6-luna does not make 4K images. It takes size 1K. Leave size out, or ask the user to tag another image model in /scoped-models."
+        "opencode-go/gpt-6-luna does not make 4K images. It takes size 1K. Leave size out, or ask the user to pick another picture model in /model."
     );
     assert!(preflight(&def, &s.ctx, sized("1K")).is_ok());
 }
@@ -438,7 +438,7 @@ fn an_unverified_model_is_refused_and_so_is_one_that_cannot_edit() {
     let message = error_of(preflight(&def, &s.ctx, create("a fox")));
     assert_eq!(
         message,
-        "opencode-go/not-a-model is not verified for images. Ask the user to tag another image model in /scoped-models."
+        "opencode-go/not-a-model is not verified for images. Ask the user to pick another picture model in /model."
     );
 
     // gpt-6-luna on opencode-go makes images but does not edit them.
@@ -451,23 +451,18 @@ fn an_unverified_model_is_refused_and_so_is_one_that_cannot_edit() {
     ));
     assert_eq!(
         message,
-        "opencode-go/gpt-6-luna is not verified for editing. Ask the user to tag another image model in /scoped-models."
+        "opencode-go/gpt-6-luna is not verified for editing. Ask the user to pick another picture model in /model."
     );
 }
 
 #[test]
 fn the_model_resolvers_own_text_is_passed_on() {
     let picked = Picker::new("opencode-go", "gpt-6-luna");
-    picked.set(Err(
-        "No image model is tagged. Tag one in /scoped-models.".into()
-    ));
+    picked.set(Err("No image model is tagged. Pick one in /model.".into()));
     let (def, _) = definition(&picked, Reply::Text(String::new()));
     let s = session();
     let message = error_of(preflight(&def, &s.ctx, create("a fox")));
-    assert_eq!(
-        message,
-        "No image model is tagged. Tag one in /scoped-models."
-    );
+    assert_eq!(message, "No image model is tagged. Pick one in /model.");
 }
 
 #[test]

@@ -818,67 +818,18 @@
    "Delete session when query is empty"
   ],
   [
-   "app.models.save",
+   "app.models.effort",
    [
-    "s"
+    "e"
    ],
-   "Save model selection"
+   "Models: next effort"
   ],
   [
-   "app.models.enableAll",
-   [
-    "a"
-   ],
-   "Enable all models"
-  ],
-  [
-   "app.models.clearAll",
+   "app.models.reset",
    [
     "x"
    ],
-   "Clear all models"
-  ],
-  [
-   "app.models.toggleProvider",
-   [
-    "g"
-   ],
-   "Toggle all models for provider"
-  ],
-  [
-   "app.models.reorderUp",
-   [
-    "shift+up"
-   ],
-   "Move model up in order"
-  ],
-  [
-   "app.models.reorderDown",
-   [
-    "shift+down"
-   ],
-   "Move model down in order"
-  ],
-  [
-   "app.models.category",
-   [
-    "c"
-   ],
-   "Model: category"
-  ],
-  [
-   "app.models.image",
-   [
-    "i"
-   ],
-   "Model: image model"
-  ],
-  [
-   "app.models.video",
-   [
-    "v"
-   ],
-   "Model: video model"
+   "Models: forget the model"
   ],
   [
    "app.tree.foldOrUp",

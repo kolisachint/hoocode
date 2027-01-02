@@ -424,13 +424,13 @@ async fn generate(
     let entry = image_model(&model.provider, &model.id).ok_or_else(|| {
         Failure::plain(
             Reason::Error,
-            format!("{key} is not verified for images. Ask the user to tag another image model in /scoped-models."),
+            format!("{key} is not verified for images. Ask the user to pick another picture model in /model."),
         )
     })?;
     if canonical.action == Action::Edit && !entry.edit {
         return Err(Failure::plain(
             Reason::Error,
-            format!("{key} is not verified for editing. Ask the user to tag another image model in /scoped-models."),
+            format!("{key} is not verified for editing. Ask the user to pick another picture model in /model."),
         ));
     }
 
