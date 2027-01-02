@@ -4,7 +4,8 @@
 use super::*;
 use hoocode_ai_stream::create_assistant_message_event_stream;
 use hoocode_ai_types::{Model, ModelCost, ToolCallContent, Usage};
-use std::sync::atomic::AtomicBool;
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::time::Duration;
 
 fn create_model() -> Model {
@@ -1152,6 +1153,163 @@ async fn background_tools_do_not_block_and_deliver_a_follow_up_message() {
     assert!(follow_up > still_working);
 }
 
+/// What the background calls of one test wait on, opened by name.
+#[derive(Clone, Default)]
+struct Doors(Arc<(Mutex<HashSet<String>>, std::sync::Condvar)>);
+
+impl Doors {
+    fn open(&self, name: &str) {
+        self.0 .0.lock().unwrap().insert(name.into());
+        self.0 .1.notify_all();
+    }
+
+    fn wait(&self, name: &str) {
+        let guard = self.0 .0.lock().unwrap();
+        let _ = self
+            .0
+             .1
+            .wait_timeout_while(guard, Duration::from_secs(5), |open| !open.contains(name))
+            .unwrap();
+    }
+}
+
+/// The background results each model request ended with, by their text.
+fn results_told(context: &hoocode_ai_types::Context) -> Vec<String> {
+    context
+        .messages
+        .iter()
+        .rev()
+        .take_while(|m| matches!(m, Message::User(_)))
+        .filter_map(|m| match m {
+            Message::User(u) => Some(text_of(&u.content.blocks())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Calls started together are reported together: the model that only waits is
+/// not woken for the first of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn results_of_one_message_arrive_in_one_turn() {
+    let doors = Doors::default();
+    let wait = doors.clone();
+    let bg = background_tool("bg", move |args| {
+        wait.wait(args["value"].as_str().unwrap());
+        Ok(echo_result("bg-result: ", &args))
+    });
+    let mut config = identity_config();
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let tell = told.clone();
+    mock_stream(&mut config, move |n, context| match n {
+        0 => tool_calls(&[
+            ("bg-1", "bg", serde_json::json!({"value": "one"})),
+            ("bg-2", "bg", serde_json::json!({"value": "two"})),
+        ]),
+        1 => {
+            let doors = doors.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(20));
+                doors.open("one");
+                std::thread::sleep(Duration::from_millis(80));
+                doors.open("two");
+            });
+            text("waiting")
+        }
+        _ => {
+            tell.lock().unwrap().push(results_told(context).len());
+            text("both are in")
+        }
+    });
+    collect(agent_loop(vec![user("go")], context_with(vec![bg]), config)).await;
+    assert_eq!(*told.lock().unwrap(), [2], "one report, with both results");
+}
+
+/// A failure does not wait for the rest of its batch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_background_call_is_told_at_once() {
+    let doors = Doors::default();
+    let wait = doors.clone();
+    let bg = background_tool("bg", move |args| {
+        let name = args["value"].as_str().unwrap();
+        if name == "broken" {
+            return Err("it broke".into());
+        }
+        wait.wait(name);
+        Ok(echo_result("bg-result: ", &args))
+    });
+    let mut config = identity_config();
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let tell = told.clone();
+    mock_stream(&mut config, move |n, context| match n {
+        0 => tool_calls(&[
+            ("bg-1", "bg", serde_json::json!({"value": "slow"})),
+            ("bg-2", "bg", serde_json::json!({"value": "broken"})),
+        ]),
+        _ => {
+            tell.lock().unwrap().push(results_told(context));
+            doors.open("slow");
+            text("noted")
+        }
+    });
+    collect(agent_loop(vec![user("go")], context_with(vec![bg]), config)).await;
+    let told: Vec<String> = told.lock().unwrap().iter().flatten().cloned().collect();
+    let broken = told.iter().position(|t| t.contains("it broke")).unwrap();
+    let slow = told.iter().position(|t| t.contains("slow")).unwrap();
+    assert!(broken < slow, "{told:?}");
+}
+
+/// Stopping the reply ends the run and leaves the background call running: its
+/// result reaches the next run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopping_the_reply_leaves_background_work_running() {
+    let doors = Doors::default();
+    let wait = doors.clone();
+    let bg = background_tool("bg", move |args| {
+        wait.wait("bg");
+        Ok(echo_result("bg-result: ", &args))
+    });
+    let reply = AbortSignal::new();
+    let background = AbortSignal::new();
+    let mut config = identity_config();
+    config.session_id = Some("stop-the-reply".into());
+    config.signal = Some(reply.clone());
+    config.background_signal = Some(background.clone());
+    mock_stream(&mut config, move |n, _| match n {
+        0 => tool_calls(&[("bg-1", "bg", serde_json::json!({"value": "late"}))]),
+        _ => {
+            let reply = reply.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(20));
+                reply.abort();
+            });
+            text("waiting")
+        }
+    });
+    let started = Instant::now();
+    collect(agent_loop(vec![user("go")], context_with(vec![bg]), config)).await;
+    assert!(started.elapsed() < Duration::from_secs(2), "the run ended");
+    assert!(!background.aborted());
+
+    doors.open("bg");
+    std::thread::sleep(Duration::from_millis(100));
+    let mut config = identity_config();
+    config.session_id = Some("stop-the-reply".into());
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let tell = told.clone();
+    mock_stream(&mut config, move |_, context| {
+        tell.lock().unwrap().extend(results_told(context));
+        text("ok")
+    });
+    collect(agent_loop(
+        vec![user("and now?")],
+        context_with(vec![]),
+        config,
+    ))
+    .await;
+    let told = told.lock().unwrap();
+    assert!(told.iter().any(|t| t.contains("late")), "{told:?}");
+}
+
 /// A user message queued while the loop idles on a background tool starts a
 /// turn at once: the run does not wait for the background work (2026-10-31,
 /// "the next prompt is queued while a subagent runs").
@@ -1548,7 +1706,7 @@ async fn background_result_reaches_the_next_run_after(label: &str, stop: StopRea
     gate.1.notify_all();
     let manager = BackgroundTaskManager::for_session(Some(&session), None);
     tokio::time::timeout(Duration::from_secs(5), async {
-        while manager.pending_count() > 0 {
+        while manager.work.lock().unwrap().inflight_count() > 0 {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
@@ -1628,15 +1786,14 @@ async fn idle_session_entry_is_dropped_when_the_run_ends() {
 fn release_keeps_an_entry_with_work_or_another_holder() {
     let registry = SessionRegistry::default();
     let manager = registry.manager_for("s", 8);
-    manager
-        .results
-        .lock()
-        .unwrap()
-        .push(SettledBackgroundTask::Failed("undelivered".into()));
+    manager.work.lock().unwrap().results.push((
+        (1, "bg".into()),
+        SettledBackgroundTask::Failed("undelivered".into()),
+    ));
     registry.release("s", &manager);
     assert!(registry_keeps(&registry, "s"), "undelivered result");
 
-    let _ = manager.drain_results();
+    let _ = manager.drain_results(Collect::All);
     let other = manager.clone();
     registry.release("s", &manager);
     assert!(registry_keeps(&registry, "s"), "another run holds it");
@@ -1651,10 +1808,10 @@ fn registry_evicts_an_idle_entry_before_one_with_work() {
     let registry = SessionRegistry::default();
     // "work" is the older entry, so plain LRU would evict it first.
     let work = registry.manager_for("work", 2);
-    work.results
-        .lock()
-        .unwrap()
-        .push(SettledBackgroundTask::Failed("kept".into()));
+    work.work.lock().unwrap().results.push((
+        (1, "bg".into()),
+        SettledBackgroundTask::Failed("kept".into()),
+    ));
     drop(work);
     drop(registry.manager_for("idle", 2));
 
@@ -1670,10 +1827,11 @@ fn registry_evicts_the_oldest_entry_with_work_when_all_are_unheld() {
     for id in ["old", "new"] {
         let manager = registry.manager_for(id, 2);
         manager
-            .results
+            .work
             .lock()
             .unwrap()
-            .push(SettledBackgroundTask::Failed(id.into()));
+            .results
+            .push(((1, "bg".into()), SettledBackgroundTask::Failed(id.into())));
     }
     drop(registry.manager_for("third", 2));
     assert!(!registry_keeps(&registry, "old"));

@@ -893,6 +893,9 @@ pub struct AgentLoopConfig {
         >,
     >,
     pub signal: Option<hoocode_ai_types::AbortSignal>,
+    /// The signal background calls run under. They outlive the reply that started
+    /// them, so stopping the reply (`signal`) leaves them running. `None`: `signal`.
+    pub background_signal: Option<hoocode_ai_types::AbortSignal>,
     /// Set before `signal` aborts when the session is shutting down rather
     /// than the user stopping the turn. The results the loop writes for calls
     /// the abort cut short then say the session ended.
@@ -936,6 +939,7 @@ impl AgentLoopConfig {
             max_parallel_tools: 8,
             stream_fn: None,
             signal: None,
+            background_signal: None,
             session_ending: None,
             api_key: None,
             session_id: None,
