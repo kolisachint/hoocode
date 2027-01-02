@@ -11,7 +11,7 @@ use hoocode_ai_types::{AssistantMessage, Content, ThinkingContent};
 use hoocode_code_task_store::{task_store, CreateTaskOptions, TaskPatch, TaskSource, TaskStatus};
 use hoocode_code_tui_keybindings::AppKeybindingsManager;
 use hoocode_code_tui_widgets::outline::{FlightMark, FlightStats};
-use hoocode_code_tui_widgets::task_panel::{TaskPanelComponent, TaskPanelView};
+use hoocode_code_tui_widgets::task_panel::TaskPanelComponent;
 use hoocode_code_tui_widgets::tool_chain::ToolChainComponent;
 use hoocode_code_tui_widgets::tool_execution::{ToolExecutionComponent, ToolExecutionOptions};
 use hoocode_code_tui_widgets::tool_signal::ToolResult;
@@ -181,7 +181,7 @@ fn task_panel_image_states_120() {
     task_store().clear();
     image_states();
     let mut panel = TaskPanelComponent::new();
-    panel.set_view(TaskPanelView::Subagents);
+    panel.set_reply_open(true);
     assert_golden!(
         "task_panel_image_states_120",
         render_golden(&mut panel, 120)
@@ -194,7 +194,7 @@ fn task_panel_image_states_60() {
     task_store().clear();
     image_states();
     let mut panel = TaskPanelComponent::new();
-    panel.set_view(TaskPanelView::Subagents);
+    panel.set_reply_open(true);
     assert_golden!("task_panel_image_states_60", render_golden(&mut panel, 60));
 }
 
@@ -302,7 +302,7 @@ fn flight_plan_agents_80() {
     task_store().clear();
     three_tabs();
     let mut panel = TaskPanelComponent::new();
-    panel.set_view(TaskPanelView::Subagents);
+    panel.set_reply_open(true);
     panel.set_focused(true);
     assert_golden!("flight_plan_agents_80", render_golden(&mut panel, 80));
 }
@@ -349,7 +349,7 @@ fn flight_plan_shell_80() {
     task_store().clear();
     shell_jobs();
     let mut panel = TaskPanelComponent::new();
-    panel.set_view(TaskPanelView::Shell);
+    panel.set_reply_open(true);
     panel.set_focused(true);
     assert_golden!("flight_plan_shell_80", render_golden(&mut panel, 80));
 }
@@ -780,74 +780,44 @@ fn schedule_jobs() {
     task_store().create("/loop review open PRs", job("schedule:job-3"));
 }
 
-fn focused_view(name: &str, view: TaskPanelView, variant: Look, fill: fn()) {
+fn focused_view(name: &str, variant: Look, fill: fn()) {
     let _g = lock();
     look(variant);
     AppKeybindingsManager::default().install();
     task_store().clear();
     fill();
     let mut panel = TaskPanelComponent::new();
-    panel.set_view(view);
+    panel.enter_from_below();
     panel.set_focused(true);
     assert_golden!(name, render_golden(&mut panel, 100));
 }
 
 #[test]
 fn flight_plan_mcp_100() {
-    focused_view(
-        "flight_plan_mcp_100",
-        TaskPanelView::Mcp,
-        Look::Dark,
-        three_tabs,
-    );
+    focused_view("flight_plan_mcp_100", Look::Dark, three_tabs);
 }
 
 #[test]
 fn flight_plan_mcp_light_100() {
-    focused_view(
-        "flight_plan_mcp_light_100",
-        TaskPanelView::Mcp,
-        Look::Light,
-        three_tabs,
-    );
+    focused_view("flight_plan_mcp_light_100", Look::Light, three_tabs);
 }
 
 #[test]
 fn flight_plan_mcp_mono_100() {
-    focused_view(
-        "flight_plan_mcp_mono_100",
-        TaskPanelView::Mcp,
-        Look::Mono,
-        three_tabs,
-    );
+    focused_view("flight_plan_mcp_mono_100", Look::Mono, three_tabs);
 }
 
 #[test]
 fn flight_plan_schedule_100() {
-    focused_view(
-        "flight_plan_schedule_100",
-        TaskPanelView::Schedule,
-        Look::Dark,
-        schedule_jobs,
-    );
+    focused_view("flight_plan_schedule_100", Look::Dark, schedule_jobs);
 }
 
 #[test]
 fn flight_plan_schedule_light_100() {
-    focused_view(
-        "flight_plan_schedule_light_100",
-        TaskPanelView::Schedule,
-        Look::Light,
-        schedule_jobs,
-    );
+    focused_view("flight_plan_schedule_light_100", Look::Light, schedule_jobs);
 }
 
 #[test]
 fn flight_plan_schedule_mono_100() {
-    focused_view(
-        "flight_plan_schedule_mono_100",
-        TaskPanelView::Schedule,
-        Look::Mono,
-        schedule_jobs,
-    );
+    focused_view("flight_plan_schedule_mono_100", Look::Mono, schedule_jobs);
 }

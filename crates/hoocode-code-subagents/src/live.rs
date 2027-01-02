@@ -106,6 +106,10 @@ impl LiveForwarder {
             let Some(inner) = event.data.get("event") else {
                 return Vec::new();
             };
+            // An event of a run further down goes out under that run's id.
+            if let Some((run, event)) = crate::run_request::read_event(inner) {
+                return vec![(run, event)];
+            }
             if inner.get("type").and_then(Value::as_str) == Some("message_update") {
                 let delta = inner
                     .get("assistantMessageEvent")

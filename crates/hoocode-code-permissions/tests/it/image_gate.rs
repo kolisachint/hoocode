@@ -491,6 +491,7 @@ fn a_headless_relay_blocks_image_unless_auto_allowed() {
     let dir = tempfile::tempdir().unwrap();
     let request = RelayRequest {
         via: Some("explore".into()),
+        run: None,
         tool: "Image".into(),
         origin: built_in(),
         input: image_input(),

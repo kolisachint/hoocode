@@ -12,23 +12,15 @@ fn gold() -> Value {
 #[cfg(not(windows))]
 #[test]
 fn declares_every_binding_in_hoocodes_order_with_its_defaults_and_description() {
-    /// Declared divergence from the pin (2026-10-31: the tab order
-    /// lists Shell, and the tab entry drops "skips empty tabs"). The pinned descriptions
+    /// Declared divergence from the pin (2026-10-31). The pinned descriptions
     /// below describe the old dials; ours describe the new ones. An expected
     /// row is rewritten only when its pinned text matches exactly, and every
     /// entry must match, so a stale entry fails instead of rotting.
-    const DECLARED: &[(&str, &str, &str)] = &[
-        (
-            "app.tasks.cycleForward",
-            "Cycle task panel tab (Plan → Agents → Schedule → MCP, skips empty tabs)",
-            "Cycle task panel tab (Plan → Agents → Shell → Schedule → MCP)",
-        ),
-        (
-            "app.message.dequeue",
-            "Restore queued messages",
-            "Take back the last queued message",
-        ),
-    ];
+    const DECLARED: &[(&str, &str, &str)] = &[(
+        "app.message.dequeue",
+        "Restore queued messages",
+        "Take back the last queued message",
+    )];
     let gold = gold();
     let mut expected: Vec<(String, Vec<String>, String)> = gold["table"]
         .as_array()

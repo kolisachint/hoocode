@@ -34,6 +34,7 @@ use hoocode_code_tui_widgets::tool_chain::ChainState;
 use hoocode_code_tui_widgets::tool_chain::{speaking_ends_chain, ToolChainComponent};
 use hoocode_code_tui_widgets::tool_execution::{ToolExecutionComponent, ToolExecutionOptions};
 
+use hoocode_code_tui_widgets::brief::BriefComponent;
 use hoocode_code_tui_widgets::tool_signal::ToolResult;
 use hoocode_code_tui_widgets::tools::registered_tool_definition;
 use hoocode_code_tui_widgets::trajectory::{self, MissionHeader};
@@ -988,6 +989,11 @@ impl Mode {
                             Some(row) => {
                                 in_history = false;
                                 self.add_injected_row(row);
+                            }
+                            None if std::mem::take(&mut self.fold_next_user_message) => {
+                                self.add_mission_header(None);
+                                let brief = handle(BriefComponent::new(&text));
+                                self.add_to_chat(as_component(&brief));
                             }
                             None => self.add_mission_header(Some(&text)),
                         },

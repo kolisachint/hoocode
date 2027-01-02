@@ -1,0 +1,57 @@
+  Tasks                        Session
+  1-9   go to                  h     sessions
+  0     main chat              w     folder
+  x     stop all agents        c     copy reply
+  g     show or hide           s     settings
+  /     search                 u     last block
+  Prompt                       Model
+  e     editor                 m     next
+  r     voice                  t     more effort
+  f     send after             a     mode
+  d     take back              b     thinking
+  enter new line               o     open all
+--- styles ---
+r0 c2-6 fg=#e5e5e7
+r0 c31-37 fg=#e5e5e7
+r1 c2-4 fg=#5cc8bb
+r1 c8-12 fg=#a7a7a7
+r1 c31 fg=#5cc8bb
+r1 c37-44 fg=#a7a7a7
+r2 c2 fg=#5cc8bb
+r2 c8-16 fg=#a7a7a7
+r2 c31 fg=#5cc8bb
+r2 c37-42 fg=#a7a7a7
+r3 c2 fg=#5cc8bb
+r3 c8-22 fg=#a7a7a7
+r3 c31 fg=#5cc8bb
+r3 c37-46 fg=#a7a7a7
+r4 c2 fg=#5cc8bb
+r4 c8-19 fg=#a7a7a7
+r4 c31 fg=#5cc8bb
+r4 c37-44 fg=#a7a7a7
+r5 c2 fg=#5cc8bb
+r5 c8-13 fg=#a7a7a7
+r5 c31 fg=#5cc8bb
+r5 c37-46 fg=#a7a7a7
+r6 c2-7 fg=#e5e5e7
+r6 c31-35 fg=#e5e5e7
+r7 c2 fg=#5cc8bb
+r7 c8-13 fg=#a7a7a7
+r7 c31 fg=#5cc8bb
+r7 c37-40 fg=#a7a7a7
+r8 c2 fg=#5cc8bb
+r8 c8-12 fg=#a7a7a7
+r8 c31 fg=#5cc8bb
+r8 c37-47 fg=#a7a7a7
+r9 c2 fg=#5cc8bb
+r9 c8-17 fg=#a7a7a7
+r9 c31 fg=#5cc8bb
+r9 c37-40 fg=#a7a7a7
+r10 c2 fg=#5cc8bb
+r10 c8-16 fg=#a7a7a7
+r10 c31 fg=#5cc8bb
+r10 c37-44 fg=#a7a7a7
+r11 c2-6 fg=#5cc8bb
+r11 c8-15 fg=#a7a7a7
+r11 c31 fg=#5cc8bb
+r11 c37-44 fg=#a7a7a7

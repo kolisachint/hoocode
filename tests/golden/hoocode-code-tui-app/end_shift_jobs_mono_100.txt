@@ -1,6 +1,6 @@
-┌─ Quit? ─ 2 background jobs running ──────────────────────────────────────────────────────────────┐
-│   ◉ job-1  sleep 60    4s of ~60s                                                                │
-│   ◉ job-2  sleep 120                                                                             │
-│ k stop jobs and quit · l leave them running · esc stay                                           │
+┌─ Quit? ─ 3 agents and 1 shell job are running ───────────────────────────────────────────────────┐
+│     ◉ Review cart and tax                  3 agents, will stop                                 … │
+│     ◉ slow-suite.sh                        can keep running                                    … │
+│ k stop all, quit · l quit, keep shell jobs · esc stay                                            │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 --- styles ---

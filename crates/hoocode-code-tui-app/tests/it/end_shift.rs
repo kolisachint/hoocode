@@ -1,12 +1,15 @@
 //! The quit dialogs: the `Quit?` pane with the session's totals (`enter`
-//! quits, `esc` stays), and the one for quitting with background jobs running
-//! (`k` stops them and quits, `l` leaves them running).
+//! quits, `esc` stays), and the one for quitting while work runs (`k` stops all
+//! of it, `l` keeps the shell jobs).
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use hoocode_code_task_store::{
+    advance_clock_for_tests, task_store, CreateTaskOptions, TaskPatch, TaskSource, TaskStatus,
+};
 use hoocode_code_tui_app::end_shift::{
-    EndShiftCard, EndShiftChoice, EndShiftJobsCard, EndShiftJobsChoice, ShiftDebrief, ShiftJob,
+    EndShiftCard, EndShiftChoice, EndShiftJobsCard, EndShiftJobsChoice, ShiftDebrief,
 };
 use hoocode_tui_render::assert_golden;
 use hoocode_tui_render::golden::render_golden;
@@ -24,25 +27,40 @@ fn debrief() -> ShiftDebrief {
     }
 }
 
-fn jobs() -> Vec<ShiftJob> {
-    vec![
-        ShiftJob {
-            id: "job-1".to_string(),
-            command: "sleep 60".to_string(),
-            running: true,
-            elapsed_secs: Some(4),
-            total_secs: Some(60),
-            log_path: Some("jobs/job-1.log".to_string()),
-        },
-        ShiftJob {
-            id: "job-2".to_string(),
-            command: "sleep 120".to_string(),
-            running: true,
-            elapsed_secs: None,
-            total_secs: None,
-            log_path: None,
-        },
-    ]
+/// Two things the person started run: an agent with two below it, and a shell
+/// job.
+fn start_work() {
+    task_store().clear();
+    let start = |title: &str, source, parent_task_id, key: Option<&str>| {
+        let task = task_store().create(
+            title,
+            CreateTaskOptions {
+                source: Some(source),
+                parent_task_id,
+                key: key.map(str::to_string),
+                ..CreateTaskOptions::default()
+            },
+        );
+        task_store().update(
+            task.id,
+            TaskPatch {
+                status: Some(TaskStatus::InProgress),
+                ..TaskPatch::default()
+            },
+        );
+        task.id
+    };
+    let top = start("Review cart and tax", TaskSource::Subagent, None, None);
+    for title in ["Review src/cart.js", "Review src/tax.js"] {
+        start(title, TaskSource::Subagent, Some(top), None);
+    }
+    start(
+        "sh scripts/slow-suite.sh",
+        TaskSource::Shell,
+        None,
+        Some("shell:job-1"),
+    );
+    advance_clock_for_tests(41_000);
 }
 
 /// A card's plain rows at `width` columns.
@@ -103,50 +121,46 @@ fn plain_card_enter_ends_and_esc_stays() {
 }
 
 #[test]
-fn jobs_card_lists_the_jobs() {
+fn a_quit_while_work_runs_names_it_and_what_becomes_of_it() {
     let _g = lock(Some("dark"));
-    let mut card = EndShiftJobsCard::new(jobs(), Box::new(|_| {}));
+    start_work();
+    let mut card = EndShiftJobsCard::new(Box::new(|_| {}));
     let rows = rows(&mut card, 100);
-    assert_eq!(rows.len(), 4, "title, two jobs, keys: {rows:?}");
-    assert!(rows[0].contains("Quit?"), "row 0: {:?}", rows[0]);
     assert!(
-        rows[0].contains("2 background jobs running"),
-        "row 0: {:?}",
-        rows[0]
+        rows[0].contains("3 agents and 1 shell job are running"),
+        "{rows:?}"
     );
-    assert!(rows[1].contains("◉ job-1"), "row 1: {:?}", rows[1]);
-    assert!(rows[1].contains("sleep 60"), "row 1: {:?}", rows[1]);
-    assert!(rows[1].contains("4s of ~60s"), "row 1: {:?}", rows[1]);
-    assert!(rows[2].contains("◉ job-2"), "row 2: {:?}", rows[2]);
+    assert!(rows[1].contains("◉ Review cart and tax"), "{rows:?}");
+    assert!(rows[1].contains("3 agents, will stop"), "{rows:?}");
+    assert!(rows[2].contains("◉ slow-suite.sh"), "{rows:?}");
+    assert!(rows[2].contains("can keep running"), "{rows:?}");
     assert!(
-        rows[3].contains("k stop jobs and quit · l leave them running · esc stay"),
-        "row 3: {:?}",
-        rows[3]
+        rows[3].contains("k stop all, quit · l quit, keep shell jobs · esc stay"),
+        "{rows:?}"
     );
+    task_store().clear();
 }
 
 #[test]
 fn jobs_card_golden() {
     let _g = lock(Some("dark"));
-    let mut card = EndShiftJobsCard::new(jobs(), Box::new(|_| {}));
+    start_work();
+    let mut card = EndShiftJobsCard::new(Box::new(|_| {}));
     assert_golden!("end_shift_jobs_100", render_golden(&mut card, 100));
+    assert_golden!("end_shift_jobs_60", render_golden(&mut card, 60));
+    task_store().clear();
 }
 
 #[test]
-fn single_job_uses_the_singular() {
+fn enter_does_not_throw_work_away() {
     let _g = lock(Some("dark"));
-    let mut card = EndShiftJobsCard::new(jobs()[..1].to_vec(), Box::new(|_| {}));
-    let rows = rows(&mut card, 100);
-    assert!(
-        rows[0].contains("1 background job running"),
-        "row 0: {:?}",
-        rows[0]
-    );
-    assert!(
-        rows[2].contains("log stays in jobs/job-1.log"),
-        "names the log: {:?}",
-        rows[2]
-    );
+    let answered = Rc::new(RefCell::new(None));
+    let sink = answered.clone();
+    let mut card = EndShiftJobsCard::new(Box::new(move |choice| {
+        *sink.borrow_mut() = Some(choice);
+    }));
+    card.handle_input("\r");
+    assert_eq!(*answered.borrow(), None);
 }
 
 #[test]
@@ -155,15 +169,12 @@ fn jobs_card_keys() {
     for (key, expected) in [
         ("k", EndShiftJobsChoice::KillAll),
         ("l", EndShiftJobsChoice::LeaveRunning),
-        ("\r", EndShiftJobsChoice::KillAll),
         ("\x1b", EndShiftJobsChoice::Stay),
     ] {
         let answered = Rc::new(RefCell::new(None));
         let sink = answered.clone();
-        let mut card = EndShiftJobsCard::new(
-            jobs(),
-            Box::new(move |choice| *sink.borrow_mut() = Some(choice)),
-        );
+        let mut card =
+            EndShiftJobsCard::new(Box::new(move |choice| *sink.borrow_mut() = Some(choice)));
         card.handle_input(key);
         assert_eq!(*answered.borrow(), Some(expected), "key {key:?}");
     }
@@ -174,7 +185,8 @@ fn jobs_card_keys() {
 fn jobs_card_light_golden() {
     let _g = lock(Some("dark"));
     look(Look::Light);
-    let mut card = EndShiftJobsCard::new(jobs(), Box::new(|_| {}));
+    start_work();
+    let mut card = EndShiftJobsCard::new(Box::new(|_| {}));
     assert_golden!("end_shift_jobs_light_100", render_golden(&mut card, 100));
 }
 
@@ -182,6 +194,7 @@ fn jobs_card_light_golden() {
 fn jobs_card_mono_golden() {
     let _g = lock(Some("dark"));
     look(Look::Mono);
-    let mut card = EndShiftJobsCard::new(jobs(), Box::new(|_| {}));
+    start_work();
+    let mut card = EndShiftJobsCard::new(Box::new(|_| {}));
     assert_golden!("end_shift_jobs_mono_100", render_golden(&mut card, 100));
 }

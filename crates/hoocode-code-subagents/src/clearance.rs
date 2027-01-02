@@ -6,7 +6,7 @@
 //!
 //! - child stdout: `{"type":"clearance_request","id":7,"tool":"Shell","origin":{"kind":"builtIn"},
 //!   "input":{..}}`, plus `"via":"<subagent chain>"` when the call came from a deeper subagent
-//!   the child is relaying for;
+//!   the child is relaying for, and `"run"` with that subagent's run id;
 //! - child stdin: `{"type":"clearance_response","id":7,"allow":false,"reason":".."}`.
 //!
 //! The parent's own gate decides (its config rules, its session grants, its
@@ -56,13 +56,18 @@ pub fn request_line(
     origin: &ToolOrigin,
     input: &Value,
     via: Option<&str>,
+    run: Option<&str>,
 ) -> String {
     let mut line = json!({
         "type": REQUEST_TYPE, "id": id, "tool": tool,
         "origin": serde_json::to_value(origin).unwrap_or(Value::Null), "input": input,
     });
-    if let (Some(via), Some(map)) = (via, line.as_object_mut()) {
-        map.insert("via".into(), Value::String(via.to_string()));
+    if let Some(map) = line.as_object_mut() {
+        for (key, value) in [("via", via), ("run", run)] {
+            if let Some(value) = value {
+                map.insert(key.into(), Value::String(value.to_string()));
+            }
+        }
     }
     line.to_string()
 }
@@ -229,6 +234,10 @@ impl ChildRelay {
             }
             return;
         }
+        if let Some((run, request)) = crate::run_request::parse_request(line) {
+            crate::run_request::send(&run, request);
+            return;
+        }
         if let Some((id, result)) = parse_ensure_response(line) {
             if let Some(waiting) = self.state().ensure_pending.remove(&id) {
                 let _ = waiting.send(result);
@@ -325,6 +334,7 @@ impl ClearanceRelay for ChildRelay {
             &request.origin,
             &request.input,
             request.via.as_deref(),
+            request.run.as_deref(),
         );
         if line.len() > MAX_REQUEST_LINE || !self.write_line(&line) {
             self.state().pending.remove(&id);

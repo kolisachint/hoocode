@@ -181,8 +181,8 @@ const BLOCKING_DIALOG_FILES: [&str; 6] = [
     "clearance_card.rs",
     "ask_options.rs",
     "end_shift.rs",
-    // The task panel's parked detached row: a session waiting for the user's answer.
-    "task_panel.rs",
+    // A task that waits for the person: a sign-in, a permission, a parked session.
+    "task_list.rs",
 ];
 
 /// The crates that paint the transcript, the transient rows and the pickers.

@@ -127,7 +127,7 @@ impl Mode {
         if abort {
             // A retry in progress ends with the run (`retry.rs`).
             self.session.abort_retry();
-            self.session.agent().abort();
+            self.session.agent().abort_reply();
         }
         count
     }

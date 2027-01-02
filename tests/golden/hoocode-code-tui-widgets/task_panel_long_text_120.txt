@@ -1,9 +1,11 @@
-   ◉ Refactor the authentication middleware so that session tokens are rotated on every privileged request and the aud…
-   ○ Short follow-up
+ Tasks                                                                                                           ↑ open
+   plan 0/2  Refactor the authentication middleware so that session tokens are rotated on every privileged request…
 --- styles ---
-r0 c0-2 fg=#e5e5e7 bg=#303043
-r0 c3 fg=#5cc8bb bg=#303043
-r0 c4-119 fg=#e5e5e7 bg=#303043
+r0 c0 fg=#e5e5e7 bg=#303043
+r0 c1-5 fg=#e5e5e7 bg=#303043 bold
+r0 c6-113 fg=#e5e5e7 bg=#303043
+r0 c114-118 fg=#a7a7a7 bg=#303043
+r0 c119 fg=#e5e5e7 bg=#303043
 r1 c0-2 fg=#e5e5e7 bg=#303043
-r1 c3 fg=#a7a7a7 bg=#303043
-r1 c4-119 fg=#e5e5e7 bg=#303043
+r1 c3-12 fg=#a7a7a7 bg=#303043
+r1 c13-119 fg=#e5e5e7 bg=#303043

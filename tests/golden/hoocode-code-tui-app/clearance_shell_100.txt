@@ -1,31 +1,31 @@
   Allow Shell?
-   $ printf 'alpha\nbeta\ngamma\n' | sort -r
-   access: pipes 2 programs
+   $  printf 'alpha\nbeta\ngamma\n'
+   |  sort -r
  › 1  yes
-   2  yes, always for printf this session
-   3  no, tell it why
+   2  no, tell it why
  ▏ or type a reply
- 1–3 pick · e edit first · or type a reply
+ 1–2 pick · e edit first · esc no
 --- styles ---
 r0 c0 fg=#e5e5e7 bg=#303043
 r0 c1-14 fg=#14141c bg=#f0c674 bold
 r0 c15-99 fg=#e5e5e7 bg=#303043
 r1 c0-2 fg=#e5e5e7 bg=#303043
-r1 c3-4 fg=#a7a7a7 bg=#303043
-r1 c5-99 fg=#e5e5e7 bg=#303043
+r1 c3-5 fg=#a7a7a7 bg=#303043
+r1 c6-99 fg=#e5e5e7 bg=#303043
 r2 c0-2 fg=#e5e5e7 bg=#303043
-r2 c3-9 fg=#a7a7a7 bg=#303043
-r2 c10-99 fg=#e5e5e7 bg=#303043
+r2 c3-5 fg=#a7a7a7 bg=#303043
+r2 c6-99 fg=#e5e5e7 bg=#303043
 r3 c0 fg=#e5e5e7 bg=#2c3f47
 r3 c1 fg=#5cc8bb bg=#2c3f47
 r3 c2-99 fg=#e5e5e7 bg=#2c3f47
 r4 c0-99 fg=#e5e5e7 bg=#303043
-r5 c0-99 fg=#e5e5e7 bg=#303043
-r6 c0-1 fg=#e5e5e7 bg=#393949
-r6 c2-17 fg=#a7a7a7 bg=#393949
-r6 c18-99 fg=#e5e5e7 bg=#393949
-r7 c0-3 fg=#e5e5e7 bg=#303043
-r7 c4-11 fg=#a7a7a7 bg=#303043
-r7 c12 fg=#e5e5e7 bg=#303043
-r7 c13-41 fg=#a7a7a7 bg=#303043
-r7 c42-99 fg=#e5e5e7 bg=#303043
+r5 c0-1 fg=#e5e5e7 bg=#393949
+r5 c2-17 fg=#a7a7a7 bg=#393949
+r5 c18-99 fg=#e5e5e7 bg=#393949
+r6 c0-3 fg=#e5e5e7 bg=#303043
+r6 c4-11 fg=#a7a7a7 bg=#303043
+r6 c12 fg=#e5e5e7 bg=#303043
+r6 c13-26 fg=#a7a7a7 bg=#303043
+r6 c27-29 fg=#e5e5e7 bg=#303043
+r6 c30-32 fg=#a7a7a7 bg=#303043
+r6 c33-99 fg=#e5e5e7 bg=#303043

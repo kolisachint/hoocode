@@ -273,14 +273,14 @@
    [
     "k"
    ],
-   "Stop jobs and quit"
+   "Quit: stop everything"
   ],
   [
    "app.quit.leave-running",
    [
     "l"
    ],
-   "Leave jobs running"
+   "Quit: keep shell jobs running"
   ],
   [
    "app.editor.external",
@@ -386,25 +386,88 @@
    "Toggle thinking blocks"
   ],
   [
-   "app.tasks.cycleForward",
+   "app.tasks.go1",
    [
-    "ctrl+x l"
+    "ctrl+x 1"
    ],
-   "Cycle task panel tab (Plan → Agents → Schedule → MCP, skips empty tabs)"
+   "Go to task 1"
   ],
   [
-   "app.tasks.cycleBackward",
+   "app.tasks.go2",
    [
-    "ctrl+x L"
+    "ctrl+x 2"
    ],
-   "Cycle task panel view backward"
+   "Go to task 2"
+  ],
+  [
+   "app.tasks.go3",
+   [
+    "ctrl+x 3"
+   ],
+   "Go to task 3"
+  ],
+  [
+   "app.tasks.go4",
+   [
+    "ctrl+x 4"
+   ],
+   "Go to task 4"
+  ],
+  [
+   "app.tasks.go5",
+   [
+    "ctrl+x 5"
+   ],
+   "Go to task 5"
+  ],
+  [
+   "app.tasks.go6",
+   [
+    "ctrl+x 6"
+   ],
+   "Go to task 6"
+  ],
+  [
+   "app.tasks.go7",
+   [
+    "ctrl+x 7"
+   ],
+   "Go to task 7"
+  ],
+  [
+   "app.tasks.go8",
+   [
+    "ctrl+x 8"
+   ],
+   "Go to task 8"
+  ],
+  [
+   "app.tasks.go9",
+   [
+    "ctrl+x 9"
+   ],
+   "Go to task 9"
+  ],
+  [
+   "app.tasks.main",
+   [
+    "ctrl+x 0"
+   ],
+   "Go to the main chat"
+  ],
+  [
+   "app.tasks.stopAll",
+   [
+    "ctrl+x x"
+   ],
+   "Stop all agents (shell jobs go on)"
   ],
   [
    "app.panel.focus",
    [
     "ctrl+x g"
    ],
-   "Show or hide the task panel"
+   "Show or hide the task pane"
   ],
   [
    "app.scroll.pageUp",
@@ -601,69 +664,81 @@
    "Open all tool blocks, or close them all when one is open"
   ],
   [
-   "app.panel.nextTab",
+   "app.panel.unfold",
    [
-    "right",
-    "tab"
+    "right"
    ],
-   "Task panel: next tab"
+   "Task pane: show what is inside the picked row"
   ],
   [
-   "app.panel.prevTab",
+   "app.panel.fold",
    [
-    "left",
-    "shift+tab"
+    "left"
    ],
-   "Task panel: previous tab"
+   "Task pane: fold it again"
   ],
   [
    "app.panel.up",
    [
     "up"
    ],
-   "Task panel: pick the row above"
+   "Task pane: pick the row above"
   ],
   [
    "app.panel.down",
    [
     "down"
    ],
-   "Task panel: pick the row below"
+   "Task pane: pick the row below"
   ],
   [
    "app.panel.open",
    [
     "enter"
    ],
-   "Task panel: open the picked row"
+   "Task pane: go into the picked row"
   ],
   [
    "app.panel.cancel",
    [
     "x"
    ],
-   "Task panel: cancel the picked run (press twice)"
+   "Task pane: stop the picked row (press twice)"
   ],
   [
    "app.panel.exit",
    [
     "escape"
    ],
-   "Task panel: back to the prompt"
+   "Task pane: back to the prompt"
   ],
   [
-   "app.subagent.attach",
-   [
-    "ctrl+x n"
-   ],
-   "Attach to the subagent run of the last Agent block (read-only)"
-  ],
-  [
-   "app.subagent.detach",
+   "app.inside.up",
    [
     "escape"
    ],
-   "Back from an attached subagent run to the session"
+   "Inside a task: up one level"
+  ],
+  [
+   "app.inside.next",
+   [
+    "tab"
+   ],
+   "Inside a task: the next one beside it"
+  ],
+  [
+   "app.inside.stop",
+   [
+    "x"
+   ],
+   "Inside a task: stop it (press twice)"
+  ],
+  [
+   "app.inside.copy",
+   [
+    "y"
+   ],
+   "Inside a shell job: copy its output"
   ],
   [
    "app.subagent.view",
@@ -944,6 +1019,13 @@
     "e"
    ],
    "Permission: edit the command first"
+  ],
+  [
+   "app.permission.open",
+   [
+    "o"
+   ],
+   "Permission: show the agent that asks"
   ],
   [
    "app.permission.pick1",

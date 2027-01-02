@@ -28,6 +28,7 @@ pub mod model_categories;
 pub mod output_verifier;
 pub mod pool;
 pub mod result;
+pub mod run_request;
 pub mod runner;
 pub mod token_budget;
 pub mod tools;

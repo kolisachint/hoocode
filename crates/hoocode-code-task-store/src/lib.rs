@@ -5,6 +5,10 @@
 //! inside [`TaskStore::batch`] notify once, when the outermost batch ends.
 //! Listeners run outside the store's lock, so they may read the store.
 
+mod job_name;
+
+pub use job_name::job_name;
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -196,6 +200,9 @@ pub struct CreateTaskOptions {
     pub reported_by: Option<(String, u64)>,
     /// When the work began (epoch ms), when that was before this row was made.
     pub started_at: Option<u64>,
+    /// How and when (epoch ms) the work ended, for work that was over before
+    /// this row was made.
+    pub ended: Option<(TaskStatus, u64)>,
 }
 
 /// `TaskPatch`: `None` leaves a field alone, except `note`, where
@@ -463,6 +470,7 @@ impl TaskStore {
         let mut state = self.lock();
         let now = now_ms();
         let title = title.trim();
+        let (status, updated_at) = options.ended.unwrap_or((TaskStatus::Pending, now));
         let task = Task {
             id: state.next_id,
             title: if title.is_empty() {
@@ -470,7 +478,7 @@ impl TaskStore {
             } else {
                 title.to_owned()
             },
-            status: TaskStatus::Pending,
+            status,
             source: options.source,
             subagent_mode: options.subagent_mode,
             agent: options.agent,
@@ -479,7 +487,7 @@ impl TaskStore {
             note: None,
             todo_content: None,
             created_at: options.started_at.unwrap_or(now),
-            updated_at: now,
+            updated_at,
             usage: None,
             key: options.key,
             next_at: None,

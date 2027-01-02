@@ -1,5 +1,6 @@
-//! The attached view (T3.3, T3.4): one subagent run's transcript on the whole
-//! chat area, read-only, with the session's own transcript parked.
+//! The view inside a task: one agent's transcript, or one shell job's output,
+//! on the whole chat area, with the session's own transcript parked. It opens
+//! at any level ([`Mode::open_task`]), and esc goes up one.
 //!
 //! The chat container is shared. Two halves of a view exist: the one on screen
 //! and the parked one. `Attached::main_in` says which half is on screen, and
@@ -27,17 +28,17 @@ use hoocode_code_session::{
     build_session_info, list_subagent_sessions, load_entries_from_file, FileEntry, SessionInfo,
     SessionManager, SubagentState, SUBAGENT_RUN_ENTRY,
 };
-use hoocode_code_subagents::live::run_for_tool_call;
 use hoocode_code_subagents::pool::run_is_live;
-use hoocode_code_task_store::{task_store, TaskStatus};
+use hoocode_code_subagents::run_request::{self, RunRequest};
+use hoocode_code_task_store::{task_store, CreateTaskOptions, TaskKind, TaskSource, TaskStatus};
 use hoocode_code_tool_bash::jobs::{follow_log, JobRead, JobState};
-use hoocode_code_tui_widgets::attach_view::{AttachHeader, AttachPrompt};
+use hoocode_code_tui_widgets::attach_view::{AttachHeader, AttachPrompt, InsideKey};
+use hoocode_code_tui_widgets::task_list::{title_of, ItemState, Place};
 use hoocode_code_tui_widgets::AssistantMessageComponent;
 use hoocode_runtime::run_blocking;
 use serde_json::Value;
 
-use super::dialogs::Answer;
-use super::job_tail::{self, JobTail};
+use super::job_tail::JobTail;
 use super::*;
 
 /// The description shown for a run: its first line, cut short.
@@ -46,6 +47,12 @@ const DESCRIPTION_CHARS: usize = 120;
 /// The attached view's state. It lives from attach until detach.
 pub(super) struct Attached {
     run_id: String,
+    /// The task behind it, while the store has one (not for a run of an
+    /// earlier turn, which `/agents` opens).
+    task_id: Option<u64>,
+    /// The runs from the top one down to this one: each one's transcript is
+    /// found through the one above it.
+    runs: Vec<String>,
     /// The run's type and description, when the caller knew them (an Agent
     /// block's arguments, a store row); else they come from the transcript's record.
     shown: Option<(String, String)>,
@@ -93,19 +100,27 @@ impl Attached {
 
 /// A run's transcript and listing row, read off the UI thread.
 pub(super) struct LoadedRun {
-    agent_type: String,
     description: String,
     state: String,
     messages: Vec<AgentMessage>,
 }
 
-/// One row of `/agents`: a run of this session, and its picker label.
-pub(super) struct RunRow {
-    pub(super) run_id: String,
-    pub(super) agent_type: String,
-    pub(super) description: String,
-    label: String,
+/// An agent of this session as its files have it, for `/agents`.
+#[derive(Debug, Clone)]
+pub(super) struct EarlierRun {
+    run_id: String,
+    agent_type: String,
+    description: String,
+    /// The run that started it, when that was an agent too.
+    above: Option<String>,
+    status: TaskStatus,
+    /// Epoch milliseconds.
+    started: u64,
+    ended: u64,
 }
+
+/// How far down `/agents` reads what agents started. Agents may nest less deep.
+const DEEPEST_RUN: usize = 8;
 
 /// Swaps the shown transcript and its chat children with the parked half.
 fn swap_halves(
@@ -170,6 +185,36 @@ fn record_descriptions(parent: &Path) -> HashMap<String, String> {
     out
 }
 
+/// The transcript a run of `runs` was started from: the session's own file for
+/// a top run, else the transcript of the run above it.
+fn parent_of(session: &Path, runs: &[String]) -> Option<std::path::PathBuf> {
+    let above = runs.split_last().map_or(&[][..], |(_, above)| above);
+    above.iter().try_fold(session.to_path_buf(), |parent, run| {
+        session_runs(&parent)
+            .ok()?
+            .into_iter()
+            .find(|info| {
+                info.subagent
+                    .as_ref()
+                    .is_some_and(|subagent| subagent.task_id == *run)
+            })
+            .map(|info| info.path)
+    })
+}
+
+/// [`read_run`] for the last of `runs`, at whatever level it is.
+fn read_run_at(
+    session: &Path,
+    cwd: &Path,
+    runs: &[String],
+    shown: Option<(String, String)>,
+) -> Result<LoadedRun, String> {
+    let run_id = runs.last().ok_or("No run to open.")?;
+    // Until the run above has written its transcript, this one starts empty.
+    let parent = parent_of(session, runs).unwrap_or_else(|| session.to_path_buf());
+    read_run(&parent, cwd, run_id, shown)
+}
+
 /// What the attached view needs from disk: the run's row and its messages.
 ///
 /// A run that is live but has no transcript file yet (it has not written its
@@ -189,9 +234,8 @@ fn read_run(
         if !run_is_live(cwd, run_id) {
             return Err("That subagent run is not in this session.".into());
         }
-        let (agent_type, description) = shown.unwrap_or_else(|| ("subagent".into(), String::new()));
+        let description = shown.map(|(_, title)| title).unwrap_or_default();
         return Ok(LoadedRun {
-            agent_type,
             description,
             state: "running".into(),
             messages: Vec::new(),
@@ -204,41 +248,95 @@ fn read_run(
         .build_context()
         .messages;
     Ok(LoadedRun {
-        agent_type: subagent.agent_type,
         description,
         state: state_word(&subagent.state),
         messages,
     })
 }
 
-/// `/agents`: this session's runs, newest first.
-fn list_runs(parent: &Path) -> Result<Vec<RunRow>, String> {
+/// This session's agents at every level, as their files have them: an agent
+/// before what it started.
+fn earlier_runs(session: &Path) -> Result<Vec<EarlierRun>, String> {
+    let mut out = Vec::new();
+    collect_runs(session, None, 0, &mut out)?;
+    Ok(out)
+}
+
+fn collect_runs(
+    parent: &Path,
+    above: Option<&str>,
+    depth: usize,
+    out: &mut Vec<EarlierRun>,
+) -> Result<(), String> {
     let mut runs = session_runs(parent)?;
-    runs.sort_by_key(|r| std::cmp::Reverse(r.modified));
+    runs.sort_by_key(|run| run.created);
     let descriptions = record_descriptions(parent);
-    Ok(runs
-        .into_iter()
-        .filter_map(|r| {
-            let subagent = r.subagent?;
-            let description = descriptions
-                .get(&subagent.task_id)
-                .cloned()
-                .unwrap_or_else(|| describe(&r.first_message));
-            let label = format!(
-                "{} · {} · {} · {}",
-                subagent.agent_type,
-                state_word(&subagent.state),
-                description,
-                subagent.task_id
+    for run in runs {
+        let Some(subagent) = run.subagent else {
+            continue;
+        };
+        let run_id = subagent.task_id;
+        let description = descriptions
+            .get(&run_id)
+            .cloned()
+            .unwrap_or_else(|| describe(&run.first_message));
+        let status = match &subagent.state {
+            SubagentState::Finished(word) if matches!(word.as_str(), "complete" | "partial") => {
+                TaskStatus::Done
+            }
+            SubagentState::Finished(word) if word == "cancelled" => TaskStatus::Cancelled,
+            SubagentState::Finished(_) => TaskStatus::Failed,
+            SubagentState::Interrupted => TaskStatus::Cancelled,
+            // The task list has every agent that runs.
+            SubagentState::Running => continue,
+        };
+        let millis = |at: chrono::DateTime<chrono::Utc>| u64::try_from(at.timestamp_millis());
+        out.push(EarlierRun {
+            run_id: run_id.clone(),
+            agent_type: subagent.agent_type,
+            description,
+            above: above.map(str::to_string),
+            status,
+            started: millis(run.created).unwrap_or_default(),
+            ended: millis(run.modified).unwrap_or_default(),
+        });
+        if depth < DEEPEST_RUN {
+            // An agent that started none has nothing to read.
+            let _ = collect_runs(&run.path, Some(&run_id), depth + 1, out);
+        }
+    }
+    Ok(())
+}
+
+/// Lists the agents of `runs` that the task list does not have, as work that
+/// is over. The next message clears them again, as it clears all that ended.
+fn list_earlier(runs: &[EarlierRun]) {
+    let store = task_store();
+    store.batch(|store| {
+        let mut ids: HashMap<String, u64> = store
+            .list()
+            .into_iter()
+            .filter_map(|task| task.agent.clone().map(|run| (run, task.id)))
+            .collect();
+        for run in runs {
+            if ids.contains_key(&run.run_id) {
+                continue;
+            }
+            let task = store.create(
+                &run.description,
+                CreateTaskOptions {
+                    source: Some(TaskSource::Subagent),
+                    subagent_mode: Some(run.agent_type.clone()),
+                    agent: Some(run.run_id.clone()),
+                    parent_task_id: run.above.as_ref().and_then(|above| ids.get(above)).copied(),
+                    started_at: Some(run.started),
+                    ended: Some((run.status, run.ended)),
+                    ..CreateTaskOptions::default()
+                },
             );
-            Some(RunRow {
-                run_id: subagent.task_id,
-                agent_type: subagent.agent_type,
-                description,
-                label,
-            })
-        })
-        .collect())
+            ids.insert(run.run_id.clone(), task.id);
+        }
+    });
 }
 
 impl Mode {
@@ -271,70 +369,90 @@ impl Mode {
         });
     }
 
-    /// `app.subagent.attach`: attach to the run of the newest Agent block that
-    /// has one. The block's arguments name the run's type and description.
-    pub(super) fn attach_newest_agent_block(&mut self) {
-        let run = self.tool_blocks().iter().rev().find_map(|block| {
-            let block = block.borrow();
-            if block.tool_name() != "Agent" {
-                return None;
+    /// Goes into a task: an agent's transcript or a shell job's output.
+    /// Anything else has nothing inside.
+    pub(super) fn open_task(&mut self, task_id: u64) {
+        let (task, runs) = {
+            let mut panel = self.task_panel.borrow_mut();
+            let list = panel.list();
+            let Some(task) = list.task(task_id).cloned() else {
+                return;
+            };
+            let runs: Vec<String> = list
+                .path(task_id)
+                .into_iter()
+                .filter_map(|task| task.agent.clone())
+                .collect();
+            (task, runs)
+        };
+        match (task.kind(), task.agent.clone(), task.key.clone()) {
+            (TaskKind::Subagent, Some(run_id), _) => {
+                let shown = (
+                    task.subagent_mode
+                        .clone()
+                        .unwrap_or_else(|| "subagent".into()),
+                    task.title.clone(),
+                );
+                self.attach_run_at(run_id, Some(shown), Some(task_id), runs);
             }
-            let run = run_for_tool_call(block.tool_call_id())?;
-            let args = block.args();
-            let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
-            let shown = (
-                text("subagent_type").to_string(),
-                text("description").to_string(),
-            );
-            Some((run, shown))
-        });
-        match run {
-            Some((run_id, shown)) => self.attach_run(run_id, Some(shown)),
-            None => self.show_status("No Agent block with a subagent run to attach to."),
+            (TaskKind::Shell, _, Some(key)) => self.attach_job(key),
+            _ => {}
         }
     }
 
-    /// Attaches to `run_id`: the header and the hint go up, the transcript is
-    /// read on the tools pool, and the run's events are routed here until
-    /// detach. Attaching to another run detaches first. `shown` is the run's
-    /// (type, description) when the caller knows them.
-    pub(super) fn attach_run(&mut self, run_id: String, shown: Option<(String, String)>) {
+    /// Esc inside a task: the task above it, or the main chat.
+    pub(super) fn go_up(&mut self) {
+        let above = self
+            .attached
+            .as_ref()
+            .and_then(|attached| attached.task_id)
+            .and_then(|id| {
+                let mut panel = self.task_panel.borrow_mut();
+                panel.list().task(id).and_then(|task| task.parent_task_id)
+            });
+        match above {
+            Some(id) => self.open_task(id),
+            None => self.detach(),
+        }
+    }
+
+    /// The task the view is inside, if any.
+    pub(super) fn inside_task(&self) -> Option<u64> {
+        self.attached.as_ref()?.task_id
+    }
+
+    /// Shows `run_id`: the path and the keys go up, the transcript is read on
+    /// the tools pool, and the run's events are routed here until the view
+    /// leaves it. `shown` is the run's (type, description) when the caller
+    /// knows them, and `runs` the runs from the top one down to it.
+    fn attach_run_at(
+        &mut self,
+        run_id: String,
+        shown: Option<(String, String)>,
+        task_id: Option<u64>,
+        runs: Vec<String>,
+    ) {
         if self.attached_to(&run_id) {
             return;
         }
-        self.detach();
+        let main_scroll = self.leave_for_another();
         let Some(parent) = self.parent_session_file() else {
             self.show_status("This session has no saved transcript, so it has no subagent runs.");
             return;
         };
-        let (agent_type, description) = match &shown {
-            Some((agent_type, description)) => (agent_type.clone(), description.clone()),
-            None => ("subagent".to_string(), "loading…".to_string()),
-        };
+        let title = shown.as_ref().map_or_else(
+            || "an earlier agent".to_string(),
+            |(_, title)| title.clone(),
+        );
         let job_shown = shown.clone();
-        let header = Rc::new(RefCell::new(AttachHeader::new(
-            &agent_type,
-            &description,
-            "loading",
-        )));
+        let header = Rc::new(RefCell::new(AttachHeader::new(vec![title])));
         let prompt = Rc::new(RefCell::new(AttachPrompt::new()));
-        let main_scroll = self.tui.get_scroll_position().map(|(top, _, _)| top);
-        // The run's view starts at its tail, as a new session does.
-        self.tui.scroll_to_live();
-        self.set_start_header(false);
-        {
-            let mut slot = self.attach_slot.borrow_mut();
-            slot.clear();
-            slot.add_child(as_component(&header));
-        }
-        {
-            let mut slot = self.editor_container.borrow_mut();
-            slot.clear();
-            slot.add_child(as_component(&prompt));
-        }
-        self.tui.set_focus(Some(as_component(&prompt)));
+        // A run further down sends its events only while it is watched.
+        let deeper = runs.len() > 1;
         self.attached = Some(Attached {
             run_id: run_id.clone(),
+            task_id,
+            runs: runs.clone(),
             shown,
             header,
             prompt,
@@ -347,13 +465,108 @@ impl Mode {
             main_scroll,
             job: None,
         });
-        self.dirty.set(true);
-        let job_id = run_id.clone();
+        self.show_inside();
         let cwd = self.session.cwd().to_path_buf();
         self.off_ui_thread(
-            move || read_run(&parent, &cwd, &job_id, job_shown),
+            move || {
+                if deeper {
+                    if let Some(run) = runs.last() {
+                        run_request::send(run, RunRequest::Watch);
+                    }
+                }
+                read_run_at(&parent, &cwd, &runs, job_shown)
+            },
             move |result| AppEvent::AttachLoaded(run_id, result),
         );
+    }
+
+    /// Takes the view out of the task it is in, for another one. Returns where
+    /// the main chat was scrolled to, which the next view keeps for it.
+    fn leave_for_another(&mut self) -> Option<i64> {
+        let kept = self.attached.as_ref().map(|attached| attached.main_scroll);
+        self.detach();
+        match kept {
+            Some(main_scroll) => main_scroll,
+            None => self.tui.get_scroll_position().map(|(top, _, _)| top),
+        }
+    }
+
+    /// Puts the attached task's rows on screen: the path above the transcript,
+    /// its keys where the prompt was, and what it started in the task pane.
+    fn show_inside(&mut self) {
+        let Some(attached) = self.attached.as_ref() else {
+            return;
+        };
+        let header = as_component(&attached.header);
+        // The view starts at its tail, as a new session does.
+        self.tui.scroll_to_live();
+        self.set_start_header(false);
+        {
+            let mut slot = self.attach_slot.borrow_mut();
+            slot.clear();
+            slot.add_child(header);
+        }
+        self.restore_editor();
+        self.refresh_inside();
+        self.dirty.set(true);
+    }
+
+    /// Brings the rows of the attached task up to date: its path, its state,
+    /// what it started, and the keys that do something now.
+    pub(super) fn refresh_inside(&mut self) {
+        let place = match self.attached.as_ref().map(|attached| attached.task_id) {
+            None => Place::Main,
+            Some(id) => Place::Inside(id.unwrap_or(0)),
+        };
+        let mut panel = self.task_panel.borrow_mut();
+        panel.set_place(place);
+        let Some(attached) = self.attached.as_mut() else {
+            return;
+        };
+        let Some(id) = attached.task_id else {
+            return;
+        };
+        let has_next = panel.next_beside(id).is_some();
+        let inside = panel.last_number();
+        let list = panel.list();
+        let Some((state, facts)) = list.standing(id) else {
+            // The store dropped it (a new message clears what ended): the view
+            // stays as it is, as an earlier run does.
+            attached.task_id = None;
+            return;
+        };
+        let mut facts = facts;
+        if list.task(id).is_some_and(|t| t.parent_task_id.is_none()) {
+            let kind = if attached.job.is_some() {
+                "shell job · "
+            } else {
+                ""
+            };
+            facts.push_str(&format!(" · {kind}started by main"));
+        }
+        let mut header = attached.header.borrow_mut();
+        header.set_path(list.path_titles(id));
+        header.set_state(state, &facts);
+        drop(header);
+        let can_stop = !state.is_over();
+        attached
+            .prompt
+            .borrow_mut()
+            .set_choices(can_stop, has_next, inside);
+    }
+
+    /// The bottom line while the view is inside a task, with the task's model.
+    pub(super) fn inside_line(&self) -> Option<(ItemState, String, Option<String>)> {
+        let id = self.attached.as_ref()?.task_id?;
+        let mut panel = self.task_panel.borrow_mut();
+        let list = panel.list();
+        let (state, words) = list.standing_line(id)?;
+        let model = list
+            .task(id)
+            .and_then(|task| list.agent_of(task))
+            .and_then(|agent| agent.model.as_deref())
+            .map(|model| model.rsplit('/').next().unwrap_or(model).to_string());
+        Some((state, words, model))
     }
 
     /// The run's transcript arrived (or failed). The history is drawn, then the
@@ -382,16 +595,23 @@ impl Mode {
             self.reset_transcript_view();
         }
         if let Some(attached) = self.attached.as_mut() {
-            // What the caller knew wins; the transcript's record fills the rest.
-            let (agent_type, description) = attached
-                .shown
-                .clone()
-                .unwrap_or((run.agent_type.clone(), run.description.clone()));
-            *attached.header.borrow_mut() =
-                AttachHeader::new(&agent_type, &description, &run.state);
             attached.loaded = true;
+            if attached.task_id.is_none() {
+                let mut header = attached.header.borrow_mut();
+                header.set_path(vec![run.description.clone()]);
+                let state = match run.state.as_str() {
+                    "running" => ItemState::Working,
+                    "complete" | "partial" => ItemState::Done,
+                    "cancelled" | "interrupted" => ItemState::Stopped,
+                    _ => ItemState::Failed,
+                };
+                header.set_state(state, &run.state);
+            }
         }
+        // What the agent was told is one row, so its own work is in view.
+        self.fold_next_user_message = true;
         self.render_session_context(&run.messages, false);
+        self.fold_next_user_message = false;
         let queued = self
             .attached
             .as_mut()
@@ -420,32 +640,17 @@ impl Mode {
             self.show_status("That job has no output file.");
             return;
         };
-        self.detach();
-        let header = Rc::new(RefCell::new(AttachHeader::new(
-            "shell",
-            &task.title,
-            &job_tail::state_word(&task),
-        )));
+        let main_scroll = self.leave_for_another();
+        let mut header = AttachHeader::new(vec![title_of(&task)]);
+        header.set_command(&task.title);
+        let header = Rc::new(RefCell::new(header));
         let prompt = Rc::new(RefCell::new(AttachPrompt::for_output()));
-        let main_scroll = self.tui.get_scroll_position().map(|(top, _, _)| top);
-        // The output starts at its tail, as a run's view does.
-        self.tui.scroll_to_live();
-        self.set_start_header(false);
-        {
-            let mut slot = self.attach_slot.borrow_mut();
-            slot.clear();
-            slot.add_child(as_component(&header));
-        }
-        {
-            let mut slot = self.editor_container.borrow_mut();
-            slot.clear();
-            slot.add_child(as_component(&prompt));
-        }
-        self.tui.set_focus(Some(as_component(&prompt)));
         let tail = JobTail::new(path);
         let view = tail.component();
         self.attached = Some(Attached {
             run_id: key,
+            task_id: Some(task.id),
+            runs: Vec::new(),
             shown: None,
             header,
             prompt,
@@ -458,6 +663,7 @@ impl Mode {
             main_scroll,
             job: Some(tail),
         });
+        self.show_inside();
         // The output goes into the attached half, which is shown while the view is up.
         self.show_attached();
         self.add_to_chat(view);
@@ -526,12 +732,6 @@ impl Mode {
         let ended = row
             .as_ref()
             .is_none_or(|task| task.status != TaskStatus::InProgress);
-        if let (Some(attached), Some(task)) = (self.attached.as_ref(), row.as_ref()) {
-            attached
-                .header
-                .borrow_mut()
-                .set_state(&job_tail::state_word(task));
-        }
         if let Some(tail) = self.attached.as_mut().and_then(|a| a.job.as_mut()) {
             if tail.accepts(since) {
                 tail.reading = false;
@@ -564,6 +764,12 @@ impl Mode {
         self.attach_slot.borrow_mut().clear();
         self.set_start_header(true);
         self.restore_editor();
+        self.refresh_inside();
+        if attached.runs.len() > 1 {
+            let run = attached.run_id.clone();
+            self.runtime
+                .spawn(async move { run_request::send(&run, RunRequest::Unwatch) });
+        }
         self.dirty.set(true);
     }
 
@@ -578,14 +784,37 @@ impl Mode {
         }
     }
 
-    /// Leaves the view when its hint took Esc. Called once per input pass.
+    /// Runs the keys pressed inside a task. Called once per input pass.
     pub(super) fn poll_attached_prompt(&mut self) {
-        let leave = self
-            .attached
-            .as_ref()
-            .is_some_and(|a| a.prompt.borrow_mut().take_detach());
-        if leave {
-            self.detach();
+        let asked = match self.attached.as_ref() {
+            Some(attached) => attached.prompt.borrow_mut().take_asked(),
+            None => return,
+        };
+        for key in asked {
+            let Some(attached) = self.attached.as_ref() else {
+                return;
+            };
+            let task_id = attached.task_id;
+            match key {
+                InsideKey::Up => self.go_up(),
+                InsideKey::Main => self.detach(),
+                InsideKey::Next => {
+                    let next = task_id.and_then(|id| self.task_panel.borrow_mut().next_beside(id));
+                    if let Some(id) = next {
+                        self.open_task(id);
+                    }
+                }
+                InsideKey::Stop => {
+                    if let Some(id) = task_id {
+                        self.stop_task(id);
+                    }
+                }
+                InsideKey::Copy => {
+                    if let Some(text) = attached.job.as_ref().map(JobTail::text) {
+                        self.copy_job_output(text);
+                    }
+                }
+            }
         }
     }
 
@@ -785,7 +1014,6 @@ impl Mode {
         });
         if let Some(attached) = self.attached.as_mut() {
             attached.child_text.clear();
-            attached.header.borrow_mut().set_state(state);
         }
         self.reread_attached_history();
     }
@@ -798,47 +1026,37 @@ impl Mode {
             return;
         };
         let run_id = attached.run_id.clone();
+        let runs = attached.runs.clone();
         let shown = attached.shown.clone();
         let Some(parent) = self.parent_session_file() else {
             return;
         };
         let cwd = self.session.cwd().to_path_buf();
-        let job_id = run_id.clone();
         self.off_ui_thread(
-            move || read_run(&parent, &cwd, &job_id, shown),
+            move || read_run_at(&parent, &cwd, &runs, shown),
             move |result| AppEvent::AttachLoaded(run_id, result),
         );
     }
 
-    /// `/agents`: lists this session's runs on the tools pool, then picks one.
+    /// `/agents`: opens the task pane with everything that has ended, this
+    /// session's earlier agents included. Their files are read on the tools pool.
     pub(super) fn open_agent_runs(&mut self) {
+        // From inside a task it goes to the whole list.
+        self.detach();
         let Some(parent) = self.parent_session_file() else {
-            self.show_status("This session has no saved transcript, so it has no subagent runs.");
+            self.agent_runs_listed(Ok(Vec::new()));
             return;
         };
-        self.off_ui_thread(move || list_runs(&parent), AppEvent::AgentRunsListed);
+        self.off_ui_thread(move || earlier_runs(&parent), AppEvent::AgentRunsListed);
     }
 
-    /// The `/agents` list arrived: a picker of its rows.
-    pub(super) fn agent_runs_listed(&mut self, result: Result<Vec<RunRow>, String>) {
-        let rows = match result {
-            Ok(rows) => rows,
-            Err(message) => {
-                self.show_error(&message);
-                return;
-            }
-        };
-        if rows.is_empty() {
-            self.show_status("No subagent runs in this session.");
-            return;
+    /// The session's earlier agents were read: the pane opens with them.
+    pub(super) fn agent_runs_listed(&mut self, result: Result<Vec<EarlierRun>, String>) {
+        // A session with no file yet has no earlier agents either.
+        list_earlier(&result.unwrap_or_default());
+        if !self.open_task_pane() {
+            self.show_status("This session has started no agents.");
         }
-        let labels: Vec<String> = rows.iter().map(|r| r.label.clone()).collect();
-        let tx = self.tx.clone();
-        let answer: Answer = Box::new(move |choice: Option<String>| {
-            let row = choice.and_then(|label| rows.into_iter().find(|r| r.label == label));
-            let _ = tx.send(AppEvent::AttachPicked(row));
-        });
-        self.show_selector("Subagent runs", labels, answer);
     }
 }
 
@@ -995,8 +1213,10 @@ mod tests {
         let chat = handle(Container::new());
         let mut attached = Attached {
             run_id: "task-1".to_string(),
+            task_id: None,
+            runs: vec!["task-1".to_string()],
             shown: None,
-            header: Rc::new(RefCell::new(AttachHeader::new("a", "b", "loading"))),
+            header: Rc::new(RefCell::new(AttachHeader::new(vec!["a".into()]))),
             prompt: Rc::new(RefCell::new(AttachPrompt::new())),
             loaded: false,
             queued: Vec::new(),
@@ -1193,16 +1413,15 @@ mod tests {
     fn agents_lists_the_session_runs_and_attach_loads_one() {
         let dir = temp_dir("runs");
         let parent = parent_with_run(&dir);
-        let rows = list_runs(&parent).expect("listed");
+        let rows = earlier_runs(&parent).expect("listed");
         assert_eq!(rows.len(), 1, "one run in this session");
         assert_eq!(rows[0].run_id, "task-1");
-        assert_eq!(
-            rows[0].label,
-            "general-purpose · complete · Compute a product · task-1"
-        );
+        assert_eq!(rows[0].agent_type, "general-purpose");
+        assert_eq!(rows[0].description, "Compute a product");
+        assert_eq!(rows[0].status, TaskStatus::Done);
+        assert_eq!(rows[0].above, None);
         let cwd = Path::new("/work");
         let run = read_run(&parent, cwd, "task-1", None).expect("loaded");
-        assert_eq!(run.agent_type, "general-purpose");
         assert_eq!(run.state, "complete");
         assert_eq!(run.description, "Compute a product");
         assert_eq!(run.messages.len(), 2, "the child's task and its answer");
@@ -1223,10 +1442,15 @@ mod tests {
             .count()
     }
 
+    /// Goes into a run that the task list does not have.
+    fn attach(mode: &mut Mode, run: &str) {
+        let shown = Some(("general-purpose".to_string(), "Compute".to_string()));
+        mode.attach_run_at(run.into(), shown, None, vec![run.into()]);
+    }
+
     /// A run's transcript as its read gives it.
     fn loaded(messages: Vec<AgentMessage>) -> LoadedRun {
         LoadedRun {
-            agent_type: "general-purpose".into(),
             description: "Compute a product".into(),
             state: "complete".into(),
             messages,
@@ -1288,13 +1512,12 @@ mod tests {
     fn the_start_header_leaves_the_view_while_a_run_is_attached() {
         let dir = temp_dir("logo-run");
         let mut mode = test_mode(Some(&dir));
-        let shown = Some(("general-purpose".to_string(), "Compute".to_string()));
-        mode.attach_run("task-1".into(), shown.clone());
+        attach(&mut mode, "task-1");
         assert!(mode.attached_to("task-1"));
         assert_eq!(header_count(&mode), 0, "no logo above the run's transcript");
         mode.attach_loaded("task-1".into(), Ok(loaded(vec![user("Compute a product")])));
         assert_eq!(header_count(&mode), 0);
-        mode.attach_run("task-2".into(), shown);
+        attach(&mut mode, "task-2");
         assert_eq!(
             header_count(&mode),
             0,
@@ -1310,8 +1533,7 @@ mod tests {
         let dir = temp_dir("link-lost-on");
         let mut mode = test_mode(Some(&dir));
         mode.comms_lost.set(true);
-        let shown = Some(("general-purpose".to_string(), "Compute".to_string()));
-        mode.attach_run("task-1".into(), shown);
+        attach(&mut mode, "task-1");
         let history = vec![user("Compute a product"), assistant("42")];
         mode.attach_loaded("task-1".into(), Ok(loaded(history.clone())));
         assert!(
@@ -1334,8 +1556,7 @@ mod tests {
         let dir = temp_dir("link-lost-off");
         let mut mode = test_mode(Some(&dir));
         assert!(!mode.comms_lost.get());
-        let shown = Some(("general-purpose".to_string(), "Compute".to_string()));
-        mode.attach_run("task-1".into(), shown);
+        attach(&mut mode, "task-1");
         // Two failed attempts in a row: COMMS LOST in the run's transcript.
         let history = vec![
             user("Compute a product"),

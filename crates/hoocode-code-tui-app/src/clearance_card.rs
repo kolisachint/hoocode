@@ -1,27 +1,30 @@
-//! The permission ("clearance") card, a blocking pane in the prompt's slot
-//! (declutter spec, Dialogs): a yellow `Allow Shell?` chip, the `$ command`
-//! row, an `access:` row only when the call writes, uses the network or
-//! pipes, then numbered options (`1 yes`, `2 yes, always for <program> this
-//! session`, `3 no, tell it why`), the reply row and the hint row (`1–3 pick ·
-//! e edit first · or type a reply`: `a` still highlights the always row). `1`/`2`/`3`
-//! pick, `e` edits the command first, and every other letter types a reply
-//! that `enter` sends as the denial's reason. While the reply is empty, `y`
-//! answers yes and `n` no at once (the hint does not list them); `a` only moves the highlight to the always
-//! row, and `enter` confirms it. With no always row, `a` types like any letter.
+//! The permission card, a blocking pane in the prompt's slot: a yellow
+//! `Allow Shell?` chip with the task that asks beside it, the whole call, what
+//! it writes, then numbered options and the reply row.
 //!
-//! `e edit first` cannot run inside the gate (the call's arguments are
-//! fixed), so `enter` denies the original call and the host sends the edited
-//! text as the next message instead; the agent then runs the revised command
-//! (asking again when it still needs clearance).
+//! A command is shown in full, one row for each command of the line
+//! ([`command_parts`]), so nothing runs that was not on screen. A command too
+//! long for the card scrolls inside it (`pgup`/`pgdn`), and a row says how much is
+//! out of view. `always` is offered for a single command that the rule would
+//! really cover, never for a line of several.
+//!
+//! `1`/`2`/`3` pick, `e` edits first, `o` shows the agent that asks behind the
+//! card, and every other letter types a reply that `enter` sends as the
+//! denial's reason. While the reply is empty `y` answers yes and `n` no at once
+//! (the hint does not list them); `a` only moves the highlight to the always
+//! row, and `enter` confirms it. With no always row `a` types like any letter.
+//!
+//! An edit cannot run inside the gate (the call's arguments are fixed), so
+//! `enter` denies the call and the agent gets the edited text to run instead.
 
 use hoocode_code_permissions::{
-    is_always_wrapper, shell_program, ClearanceChoice, ClearanceInfo, IMAGE_PROMPT_LABEL,
+    always_allows, command_parts, shell_program, ClearanceChoice, ClearanceInfo, IMAGE_PROMPT_LABEL,
 };
 use hoocode_code_tui_keybindings::key_hint_text;
 use hoocode_code_tui_widgets::pane::{fit_hint_line, input_line, wrap_text, Chip, Pane, PaneStyle};
 use hoocode_tui_components::Input;
 use hoocode_tui_keys::{get_keybindings, matches_key};
-use hoocode_tui_ratatui::{Line, Span};
+use hoocode_tui_ratatui::{Line, Modifier, Span};
 use hoocode_tui_render::Component;
 use hoocode_tui_util::visible_width;
 
@@ -31,6 +34,9 @@ pub type ClearanceAnswer = Box<dyn FnOnce(ClearanceChoice)>;
 /// The most rows an Image or Video card takes. Past it the prompt gives up rows, so a 20-row terminal
 /// keeps the action, the fields and the choices, with three rows of transcript and the status line.
 const IMAGE_CARD_ROWS: usize = 16;
+
+/// Most rows of a command shown at once; the rest scrolls.
+const COMMAND_ROWS: usize = 12;
 
 /// The columns of an Image field's label (`Prompt  `, `Source  `): the value starts after it.
 const FIELD_LABEL_COLUMNS: usize = 8;
@@ -47,6 +53,14 @@ pub struct ClearanceCard {
     on_done: Option<ClearanceAnswer>,
     /// A parked call of a detached run (SA-12 row 4b): rows yes, approve and detach, no.
     parked: bool,
+    /// The tasks from the top one to the one that asks, when an agent asks.
+    path: Vec<String>,
+    /// The first row of a long command that shows.
+    scroll: usize,
+    /// How far a long command can scroll, set by the last draw.
+    scroll_end: std::cell::Cell<usize>,
+    /// Runs when the person wants to see the agent that asks (`o`).
+    on_open: Option<Box<dyn Fn()>>,
     /// Runs when the parked call's "approve and detach" row is chosen.
     on_detach: Option<Box<dyn FnOnce()>>,
 }
@@ -63,6 +77,10 @@ impl ClearanceCard {
             focused: false,
             on_done: Some(on_done),
             parked: false,
+            path: Vec::new(),
+            scroll: 0,
+            scroll_end: std::cell::Cell::new(0),
+            on_open: None,
             on_detach: None,
         }
     }
@@ -81,6 +99,13 @@ impl ClearanceCard {
         card
     }
 
+    /// Names the task that asks by its path, and lets `o` show that agent.
+    pub fn asked_by(mut self, path: Vec<String>, on_open: Box<dyn Fn()>) -> Self {
+        self.path = path;
+        self.on_open = Some(on_open);
+        self
+    }
+
     fn done(&mut self, choice: ClearanceChoice) {
         if let Some(answer) = self.on_done.take() {
             answer(choice);
@@ -92,57 +117,112 @@ impl ClearanceCard {
         format!("Allow {}?", self.info.tool)
     }
 
-    /// The facts after the chip: the subagent that asks, when one does.
-    fn facts(&self) -> Option<String> {
+    /// The facts after the chip, and the rows they continue on: what a clip
+    /// costs, or the path to the task that asks.
+    fn facts(&self, width: usize) -> (Line<'static>, Vec<Line<'static>>) {
+        let st = PaneStyle::current();
+        let one = |text: String| (Line::from(Span::styled(text, st.dim_style())), Vec::new());
         if self.parked {
-            return Some("parked call from a detached run".to_string());
+            return one("parked call from a detached run".to_string());
         }
-        self.info
-            .from
-            .as_ref()
-            .map(|from| format!("asked by {from}"))
+        if let Some(cost) = self.cost() {
+            return one(cost);
+        }
+        let Some((last, above)) = self.path.split_last() else {
+            return match &self.info.from {
+                Some(from) => one(format!("from {from}")),
+                None => one(String::new()),
+            };
+        };
+        // The chip, its spaces and the gap before the facts.
+        let start = visible_width(&self.title()) + 4;
+        let mut rows: Vec<Line<'static>> = Vec::new();
+        let mut spans = vec![Span::styled("from ", st.dim_style())];
+        let mut used = start + 5;
+        let names = above
+            .iter()
+            .map(|name| (name, false))
+            .chain(std::iter::once((last, true)));
+        for (i, (name, asks)) in names.enumerate() {
+            let lead = if i == 0 { "" } else { " › " };
+            let room = width.saturating_sub(start + 4).max(12);
+            let name = hoocode_tui_util::truncate_to_width(name, room, "…", false);
+            let next = visible_width(lead) + visible_width(&name);
+            if i > 0 && used + next + 1 > width {
+                rows.push(Line::from(std::mem::take(&mut spans)));
+                used = start + 2;
+                spans.push(Span::raw(" ".repeat(start.saturating_sub(1))));
+                spans.push(Span::styled("› ", st.dim_style()));
+            } else {
+                spans.push(Span::styled(lead, st.dim_style()));
+            }
+            used += next;
+            let style = if asks {
+                st.text_style().add_modifier(Modifier::BOLD)
+            } else {
+                st.text_style()
+            };
+            spans.push(Span::styled(name, style));
+        }
+        rows.push(Line::from(spans));
+        let first = rows.remove(0);
+        (first, rows)
     }
 
-    /// The program the `always` option names, when it is offered at all:
-    /// the Shell command's first word, else the tool. Never offered in PLAN
-    /// mode, nor for slash programs (`/bin/sh`) or wrappers like sudo (the
-    /// word comes from the gate's [`shell_program`], so the label and the
-    /// stored rule always agree).
+    /// What a clip costs, as the title says it (`about 120 credits`).
+    fn cost(&self) -> Option<String> {
+        if !self.is_media() {
+            return None;
+        }
+        let cost = self
+            .info
+            .detail
+            .lines()
+            .find_map(|line| line.strip_prefix("Cost    "))?;
+        Some(match cost.split_once(" (") {
+            Some(("unknown", _)) => "cost unknown".to_string(),
+            Some((cost, _)) => cost.to_string(),
+            None => cost.to_string(),
+        })
+    }
+
+    /// The program the `always` option names, when it is offered at all: the
+    /// one program of a Shell command that the rule would cover (the gate's own
+    /// [`always_allows`] decides), else the tool. Never in PLAN mode.
     fn always_offer(&self) -> Option<String> {
-        if self.parked {
+        if self.parked || self.info.mode.trim().eq_ignore_ascii_case("plan") {
             return None;
         }
-        if self.info.mode.trim().eq_ignore_ascii_case("plan") {
-            return None;
-        }
-        // Every Video create asks: there is no "always" for it.
-        if self.info.tool == "Video" {
-            return None;
-        }
-        // A SessionSpawn brief is never saved to auto_allow: later briefs would spawn unshown.
-        // `auto_allow` in config still works. (The name is `SESSION_SPAWN_TOOL` in the CLI.)
-        if self.info.tool == "SessionSpawn" {
-            return None;
-        }
-        if self.info.tool == "Shell" {
-            let command = self.info.detail.trim_start_matches("$ ").trim_start();
-            let program = shell_program(command)?;
-            (!program.contains('/') && !is_always_wrapper(&program)).then_some(program)
-        } else {
-            Some(self.info.tool.clone())
+        match self.info.tool.as_str() {
+            // Every clip asks, and a brief is never saved: later ones would
+            // run unseen. `auto_allow` in the config still works.
+            "Video" | "SessionSpawn" => None,
+            "Shell" => {
+                let command = self.editable();
+                let program = shell_program(&command)?;
+                let covered = command_parts(&command).len() == 1
+                    && always_allows(&command, std::slice::from_ref(&program));
+                covered.then_some(program)
+            }
+            tool => Some(tool.to_string()),
         }
     }
 
-    /// The editable command: the Shell command without its `$ `, else the detail.
+    /// What `e` edits: a command without its `$ `, a picture's or a clip's
+    /// prompt, else the detail.
     fn editable(&self) -> String {
-        if self.info.tool == "Shell" {
-            self.info
+        if self.is_media() {
+            let prompt = self
+                .info
                 .detail
-                .trim_start_matches("$ ")
-                .trim_start()
-                .to_string()
-        } else {
-            self.info.detail.clone()
+                .lines()
+                .find_map(|line| line.strip_prefix(IMAGE_PROMPT_LABEL))
+                .unwrap_or_default();
+            return split_note(prompt).0;
+        }
+        match self.info.detail.strip_prefix("$ ") {
+            Some(command) if self.info.tool == "Shell" => command.trim_start().to_string(),
+            _ => self.info.detail.clone(),
         }
     }
 
@@ -151,15 +231,18 @@ impl ClearanceCard {
         matches!(self.info.tool.as_str(), "Image" | "Video")
     }
 
-    /// Whether `e` offers to edit the detail as a command. An Image or Video call's detail is its fields,
-    /// not a command: editing it would only send a revised call back as a message, so no edit.
+    /// Whether `e` edits: not a parked call, whose arguments are fixed, and not
+    /// a clip that is only resumed.
     fn can_edit(&self) -> bool {
-        !self.parked && !self.is_media()
+        !self.parked && !self.editable().is_empty()
     }
 
-    /// What the call reaches: `writes notes.txt, network, pipes 2
-    /// programs` after the dim `access:` label. None when it does none.
+    /// What the call changes or reaches: `writes notes.txt, uses the network`.
     fn access_text(&self) -> Option<String> {
+        // A picture or a clip is made by the provider its model row names.
+        if self.is_media() {
+            return None;
+        }
         let reach = &self.info.reach;
         let mut parts = Vec::new();
         if reach.write.on {
@@ -169,15 +252,65 @@ impl ClearanceCard {
             });
         }
         if reach.network.on {
-            parts.push("network".to_string());
-        }
-        if reach.pipe.on {
-            parts.push(match &reach.pipe.qualifier {
-                Some(count) => format!("pipes {count}"),
-                None => "pipes".to_string(),
-            });
+            parts.push("uses the network".to_string());
         }
         (!parts.is_empty()).then(|| parts.join(", "))
+    }
+
+    /// A Shell command's rows: what joins each command to the one before, then
+    /// the command, wrapped under itself.
+    fn command_rows(&self, width: usize) -> Vec<Line<'static>> {
+        let st = PaneStyle::current();
+        let wrap = width.saturating_sub(7);
+        let mut rows = Vec::new();
+        for (i, part) in command_parts(&self.editable()).into_iter().enumerate() {
+            let joiner = if i == 0 { "$" } else { part.joiner };
+            let lines = part.text.lines().flat_map(|line| wrap_text(line, wrap));
+            for (n, line) in lines.enumerate() {
+                let lead = if n == 0 { joiner } else { "" };
+                let indent = if n == 0 { "" } else { "  " };
+                rows.push(Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled(format!("{lead:<3}"), st.dim_style()),
+                    Span::styled(format!("{indent}{line}"), st.text_style()),
+                ]));
+            }
+        }
+        rows
+    }
+
+    /// The command's rows that show: all of them, or a window with a row that
+    /// says how many are out of view and which keys bring them in.
+    fn command_window(&self, width: usize) -> Vec<Line<'static>> {
+        let st = PaneStyle::current();
+        let rows = self.command_rows(width);
+        if rows.len() <= COMMAND_ROWS + 1 {
+            self.scroll_end.set(0);
+            return rows;
+        }
+        let end = rows.len() - COMMAND_ROWS;
+        self.scroll_end.set(end);
+        let from = self.scroll.min(end);
+        let (above, below) = (from, end - from);
+        let mut shown: Vec<Line<'static>> = rows[from..from + COMMAND_ROWS].to_vec();
+        let out = match (above, below) {
+            (0, below) => format!("{below} more rows"),
+            (above, 0) => format!("{above} rows above"),
+            (above, below) => format!("{above} rows above, {below} more"),
+        };
+        shown.push(Line::from(vec![
+            Span::raw("  "),
+            Span::styled(format!("{out}  "), st.dim_style()),
+            Span::styled(
+                hoocode_code_tui_keybindings::key_pair_hint(
+                    "app.scroll.pageUp",
+                    "app.scroll.pageDown",
+                ),
+                st.text_style(),
+            ),
+            Span::styled(" read on", st.dim_style()),
+        ]));
+        shown
     }
 
     /// The option labels with their scope, in key order: yes, [always],
@@ -227,37 +360,25 @@ impl ClearanceCard {
         let st = PaneStyle::current();
         let mut pane = Pane::new(self.title());
         pane.chip = Chip::Warn;
-        if let Some(facts) = self.facts() {
-            pane.facts = Line::from(vec![Span::styled(facts, st.dim_style())]);
-        }
+        let (facts, more_facts) = self.facts(width);
+        pane.facts = facts;
+        pane.top = more_facts;
         if self.is_media() {
-            pane.top = self.image_rows(width, keep).0;
+            pane.top.extend(self.image_rows(width, keep).0);
+        } else if self.info.tool == "Shell" {
+            pane.top.extend(self.command_window(width));
         } else {
-            // The subject: `$ command` for Shell, the detail otherwise. A narrow pane wraps
-            // the command to a second row aligned under it (mock §S4).
-            let is_shell = self.info.tool == "Shell";
-            let wrap = width.saturating_sub(if is_shell { 6 } else { 4 });
-            let detail = self.editable();
-            for (n, part) in wrap_text(&detail, wrap).into_iter().enumerate() {
-                let mut subject = if n == 0 {
-                    vec![Span::raw("  ")]
-                } else if is_shell {
-                    vec![Span::raw("    ")]
-                } else {
-                    vec![Span::raw("  ")]
-                };
-                if is_shell && n == 0 {
-                    subject.push(Span::styled("$ ", st.dim_style()));
-                }
-                subject.push(Span::styled(part, st.text_style()));
-                pane.top.push(Line::from(subject));
+            for part in wrap_text(&self.editable(), width.saturating_sub(4)) {
+                pane.top.push(Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled(part, st.text_style()),
+                ]));
             }
         }
         if let Some(access) = self.access_text() {
             pane.top.push(Line::from(vec![
                 Span::raw("  "),
-                Span::styled("access:".to_string(), st.dim_style()),
-                Span::styled(format!(" {access}"), st.text_style()),
+                Span::styled(access, st.dim_style()),
             ]));
         }
         if self.editing {
@@ -317,13 +438,13 @@ impl ClearanceCard {
             if let Some((key, label)) = &action {
                 items.push((key.as_str(), *label));
             }
-            let mut hint = fit_hint_line(&items, false, width);
-            let tail = "or type a reply";
-            if hint.width() + " · ".len() + tail.len() <= width.saturating_sub(2) {
-                hint.spans.push(Span::styled(" · ", st.dim_style()));
-                hint.spans.push(Span::styled(tail, st.dim_style()));
+            let open = key_hint_text("app.permission.open");
+            if self.on_open.is_some() {
+                items.push((open.as_str(), "open this agent"));
             }
-            pane.hint = hint;
+            let no = key_hint_text("tui.select.cancel");
+            items.push((no.as_str(), "no"));
+            pane.hint = fit_hint_line(&items, false, width);
         }
         pane.style = Some(st);
         pane
@@ -341,6 +462,10 @@ impl ClearanceCard {
         let mut rows: Vec<Line<'static>> = Vec::new();
         let mut prompt = 0..0;
         for (i, line) in self.info.detail.lines().enumerate() {
+            // `Video create` says nothing the title does not, and the cost is there too.
+            if (i == 0 && line.ends_with(" create")) || line.starts_with("Cost    ") {
+                continue;
+            }
             if i == 0 {
                 for part in hard_wrap(line, width.saturating_sub(4)) {
                     rows.push(Line::from(vec![
@@ -352,6 +477,13 @@ impl ClearanceCard {
             }
             let label: String = line.chars().take(FIELD_LABEL_COLUMNS).collect();
             let value: String = line.chars().skip(FIELD_LABEL_COLUMNS).collect();
+            // `magic-hour/ltx-2.5` reads `ltx-2.5 from magic-hour`.
+            let value = match value.split_once('/') {
+                Some((provider, model)) if label == "Model   " => {
+                    format!("{model} from {provider}")
+                }
+                _ => value,
+            };
             // Two cells of pad, the label and the value must fit in the row's `width - 2`.
             let value_width = width.saturating_sub(4 + FIELD_LABEL_COLUMNS);
             let start = rows.len();
@@ -444,7 +576,18 @@ impl Component for ClearanceCard {
             if data == "\r" || data == "\n" {
                 let revised = self.edit.get_value().trim().to_string();
                 if !revised.is_empty() {
-                    self.done(ClearanceChoice::Revise(revised));
+                    let choice = match (self.is_media(), &self.info.from) {
+                        // The call comes back with the new prompt, and asks again.
+                        (true, _) => ClearanceChoice::Deny {
+                            reason: Some(format!("Make it with this prompt instead: {revised}")),
+                        },
+                        // The agent that asked gets the command, not the main chat.
+                        (false, Some(_)) => ClearanceChoice::Deny {
+                            reason: Some(format!("Not that one. Use this instead: {revised}")),
+                        },
+                        (false, None) => ClearanceChoice::Revise(revised),
+                    };
+                    self.done(choice);
                 }
                 return;
             }
@@ -482,6 +625,18 @@ impl Component for ClearanceCard {
                 // Editing starts at the end of the command (ctrl+e).
                 self.edit.handle_input("\x05");
                 self.edit.set_focused(self.focused);
+            }
+            _ if kb.matches(data, "app.scroll.pageDown") => {
+                let end = self.scroll_end.get();
+                self.scroll = (self.scroll + COMMAND_ROWS - 1).min(end);
+            }
+            _ if kb.matches(data, "app.scroll.pageUp") => {
+                self.scroll = self.scroll.saturating_sub(COMMAND_ROWS - 1);
+            }
+            _ if kb.matches(data, "app.permission.open") && self.on_open.is_some() => {
+                if let Some(open) = &self.on_open {
+                    open();
+                }
             }
             _ if kb.matches(data, "app.permission.pick1") => self.choose(0),
             _ if kb.matches(data, "app.permission.pick2") && count >= 2 => self.choose(1),

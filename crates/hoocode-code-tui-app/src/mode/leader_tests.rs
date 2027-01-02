@@ -151,20 +151,17 @@ fn the_which_key_popup_waits_for_its_delay_then_lists_the_keymap() {
     press(&mut mode, CTRL_X, t0);
     mode.poll_leader_at(t0 + Duration::from_millis(399));
     assert!(
-        footer(&mode)
-            .iter()
-            .all(|row| !row.contains("Cycle to next model")),
+        footer(&mode).iter().all(|row| !row.contains("more effort")),
         "the popup waits 400 ms"
     );
     mode.poll_leader_at(t0 + Duration::from_millis(400));
     let rows = footer(&mode);
     assert!(
-        rows.iter().any(|row| row.contains("Cycle to next model")),
+        rows.iter().any(|row| row.contains("more effort")),
         "{rows:?}"
     );
     assert!(
-        rows.iter()
-            .any(|row| row.contains("Toggle thinking blocks")),
+        rows.iter().any(|row| row.contains("ctrl+x  then one key")),
         "{rows:?}"
     );
 }

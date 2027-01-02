@@ -113,13 +113,15 @@ pub fn tips() -> Vec<Tip> {
                 )]
             })
             .note("/settings"),
-        Tip::new("task-tabs", "Tasks have tabs")
+        Tip::new("tasks", "Go into any task, and back out")
             .dynamic(|| {
                 vec![format!(
-                    "Plan, agents, background jobs get tabs. {} cycles; Up enters the list.",
-                    key_text("app.tasks.cycleForward")
+                    "{} goes into task 1, {} comes back. Up on an empty prompt opens the list.",
+                    key_text("app.tasks.go1"),
+                    key_text("app.tasks.main")
                 )]
-            }),
+            })
+            .note("/agents"),
         Tip::new("hotkeys", "Every shortcut, on one screen")
             .dynamic(|| {
                 vec![format!(

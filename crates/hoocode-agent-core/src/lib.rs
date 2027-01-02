@@ -197,6 +197,8 @@ struct Shared {
     /// What background calls run under. It outlives the run that started them:
     /// [`Agent::abort_reply`] leaves it alone, [`Agent::abort`] aborts it too.
     background: Mutex<AbortSignal>,
+    /// The run has nothing left to do but wait for its background calls.
+    waiting: Arc<AtomicBool>,
     idle: tokio::sync::Notify,
     hooks: Mutex<Hooks>,
 }
@@ -325,6 +327,7 @@ impl Agent {
                 listeners: Mutex::new(Vec::new()),
                 active: Mutex::new(None),
                 background: Mutex::new(AbortSignal::new()),
+                waiting: Arc::default(),
                 idle: tokio::sync::Notify::new(),
                 hooks: Mutex::new(Hooks {
                     stream_fn: options.stream_fn,
@@ -591,6 +594,12 @@ impl Agent {
         self.shared.background.lock().unwrap().abort();
     }
 
+    /// Whether the running prompt only waits for its background calls: the
+    /// reply itself is done, and there is nothing of it to stop.
+    pub fn is_waiting(&self) -> bool {
+        self.shared.waiting.load(Ordering::SeqCst)
+    }
+
     /// The signal for the background calls of a run about to start: a fresh one
     /// when the last was aborted.
     fn background_signal(&self) -> AbortSignal {
@@ -813,6 +822,10 @@ impl Agent {
         config.background_signal = Some(self.background_signal());
         config.permission_gate = hooks.permission_gate;
         config.on_background_task_count_change = hooks.on_background_task_count_change;
+        let waiting = self.shared.waiting.clone();
+        config.on_background_wait = Some(Arc::new(move |waits| {
+            waiting.store(waits, Ordering::SeqCst);
+        }));
         config.message_queued = Some(self.message_queued.clone());
         config.session_ending = Some(self.session_ending.clone());
         if let Some(stream_fn) = hooks.stream_fn {

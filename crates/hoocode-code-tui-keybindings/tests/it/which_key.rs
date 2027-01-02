@@ -1,5 +1,5 @@
-//! The which-key popup: its rows fit the width, its columns read down first,
-//! its golden, and its entries come from the keymap (a user's leader keys show).
+//! The which-key popup: its rows fit the width, its keys stand in groups, its
+//! goldens, and its entries come from the keymap (a user's leader keys show).
 
 use hoocode_code_tui_keybindings::{
     format_key_text, leader_label, which_key_rows, AppKeybindingsManager, LeaderEntry,
@@ -51,18 +51,52 @@ fn every_row_fits_the_width() {
     }
 }
 
-#[test]
-fn columns_read_down_first() {
-    setup();
-    // At 80 columns the four entries sit in two columns of two rows.
-    let rows: Vec<String> = which_key_rows(&fixture(), 80)
+fn plain_rows(entries: &[LeaderEntry], width: usize) -> Vec<String> {
+    which_key_rows(entries, width)
         .iter()
-        .map(|row| hoocode_tui_util::strip_vt_control_characters(row))
-        .collect();
-    assert_eq!(rows.len(), 2, "{rows:?}");
-    assert!(rows[0].starts_with(" / "), "{rows:?}");
-    assert!(rows[0].contains("Open external editor"), "{rows:?}");
-    assert!(rows[1].starts_with(" b "), "{rows:?}");
+        .map(|row| {
+            hoocode_tui_util::strip_vt_control_characters(row)
+                .trim_end()
+                .to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn the_keys_stand_in_four_groups() {
+    setup();
+    let entries = AppKeybindingsManager::default().leader_entries();
+    let rows = plain_rows(&entries, 100);
+    for name in ["Tasks", "Session", "Prompt", "Model"] {
+        assert!(rows[0].contains(name), "{rows:?}");
+    }
+    assert!(rows[1].starts_with("  1-9   go to"), "{rows:?}");
+    assert!(rows[1].contains("h     sessions"), "{rows:?}");
+    assert_eq!(rows.len(), 6, "{rows:?}");
+    // A key the person bound to something else is listed in full below.
+    let keys = AppKeybindingsManager::from_json_str(
+        r#"{"bindings": [{"context": "Prompt", "bindings": {"ctrl+x q": "app.exit"}}]}"#,
+    );
+    let own = plain_rows(&keys.leader_entries(), 100);
+    assert_eq!(own[6], "  More", "{own:?}");
+    assert!(own[7].starts_with("  q "), "{own:?}");
+    // The other direction of a step is the shifted key: not listed again.
+    assert!(
+        !rows.iter().any(|row| row.contains("previous model")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn the_default_popup_goldens() {
+    setup();
+    let mut popup = WhichKeyPopup::new(AppKeybindingsManager::default().leader_entries());
+    for width in [100, 60] {
+        assert_golden!(
+            &format!("which_key_default_{width}"),
+            render_golden(&mut popup, width)
+        );
+    }
 }
 
 #[test]

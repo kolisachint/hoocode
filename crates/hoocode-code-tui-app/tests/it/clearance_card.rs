@@ -26,6 +26,7 @@ fn shell_info(detail: &str) -> ClearanceInfo {
         step: None,
         reach: reach_for("Shell", &input),
         from: None,
+        run: None,
     }
 }
 
@@ -57,45 +58,101 @@ fn a_subagents_card_names_the_subagent() {
     let rows = rows(&mut card, 100);
     assert!(rows[0].contains("Allow Shell?"), "row 0: {:?}", rows[0]);
     assert!(
-        rows[0].contains("asked by explore task-3"),
+        rows[0].contains("from explore task-3"),
         "row 0: {:?}",
         rows[0]
     );
-    assert!(rows[1].contains("$ ls"), "row 1: {:?}", rows[1]);
+    assert!(rows[1].contains("$  ls"), "row 1: {:?}", rows[1]);
 }
 
 #[test]
-fn shell_card_shows_title_command_access_and_options() {
+fn a_call_from_deep_down_names_the_tasks_it_is_under_and_opens_that_agent() {
     let _g = lock(Some("dark"));
-    let (mut card, _) = card(shell_info("$ printf 'alpha\\nbeta\\ngamma\\n' | sort -r"));
+    hoocode_code_tui_keybindings::AppKeybindingsManager::default().install();
+    let mut info = shell_info("$ npm test");
+    info.from = Some("general-purpose task-9".to_string());
+    let (card, answered) = card(info);
+    let opened = Rc::new(std::cell::Cell::new(0));
+    let count = opened.clone();
+    let path = ["Start the test chain", "Hand it on", "Run the tests"];
+    let mut card = card.asked_by(
+        path.iter().map(|s| s.to_string()).collect(),
+        Box::new(move || count.set(count.get() + 1)),
+    );
+    let shown = rows(&mut card, 100);
+    assert!(
+        shown[0].contains("from Start the test chain › Hand it on › Run the tests"),
+        "{shown:?}"
+    );
+    assert!(shown.concat().contains("o open this agent"), "{shown:?}");
+    card.handle_input("o");
+    assert_eq!(opened.get(), 1);
+    assert_eq!(*answered.borrow(), None, "looking is not an answer");
+    // A narrow card keeps the end: who asks.
+    assert!(rows(&mut card, 60).concat().contains("Run the tests"));
+}
+
+#[test]
+fn a_chained_command_is_shown_whole_one_part_to_a_row() {
+    let _g = lock(Some("dark"));
+    let command = "rm -rf coverage && mkdir -p coverage && npm test > coverage/out.txt 2>&1; git status --short";
+    let (mut card, _) = card(shell_info(&format!("$ {command}")));
+    let shown = rows(&mut card, 100);
+    assert!(shown[1].starts_with("   $  rm -rf coverage"), "{shown:?}");
+    assert!(shown[2].starts_with("   && mkdir -p coverage"), "{shown:?}");
+    assert!(
+        shown[4].starts_with("   ;  git status --short"),
+        "{shown:?}"
+    );
+    assert!(shown[5].contains("writes coverage/out.txt"), "{shown:?}");
+    assert!(
+        !shown.concat().contains("always"),
+        "a chain has no always: {shown:?}"
+    );
+    assert_golden!("clearance_chain_100", render_golden(&mut card, 100));
+    assert_golden!("clearance_chain_60", render_golden(&mut card, 60));
+}
+
+#[test]
+fn a_command_longer_than_the_card_scrolls_and_says_so() {
+    let _g = lock(Some("dark"));
+    hoocode_code_tui_keybindings::AppKeybindingsManager::default().install();
+    let command = (0..30)
+        .map(|n| format!("step{n}"))
+        .collect::<Vec<_>>()
+        .join(" && ");
+    let (mut card, _) = card(shell_info(&format!("$ {command}")));
+    let first = rows(&mut card, 100).concat();
+    assert!(
+        first.contains("step0") && !first.contains("step29"),
+        "{first}"
+    );
+    assert!(first.contains("more"), "what is hidden is said: {first}");
+    for _ in 0..4 {
+        card.handle_input("\x1b[6~");
+    }
+    let last = rows(&mut card, 100).concat();
+    assert!(last.contains("step29"), "{last}");
+}
+
+#[test]
+fn one_command_can_be_allowed_for_the_session() {
+    let _g = lock(Some("dark"));
+    let (mut card, _) = card(shell_info("$ printf 'alpha\\nbeta\\ngamma\\n'"));
     let rows = rows(&mut card, 100);
-    assert_eq!(rows.len(), 8, "{rows:?}");
-    assert!(rows[0].contains("Allow Shell?"), "row 0: {:?}", rows[0]);
-    assert!(rows[1].contains("$ printf"), "row 1: {:?}", rows[1]);
+    assert_eq!(rows.len(), 7, "{rows:?}");
+    assert!(rows[1].contains("$  printf"), "{rows:?}");
+    assert!(rows[2].contains("› 1  yes"), "{rows:?}");
     assert!(
-        rows[2].contains("access: pipes 2 programs"),
-        "row 2: {:?}",
-        rows[2]
+        rows[3].contains("2  yes, always for printf this session"),
+        "{rows:?}"
     );
-    assert!(rows[3].contains("› 1  yes"), "row 3: {:?}", rows[3]);
+    assert!(rows[4].contains("3  no, tell it why"), "{rows:?}");
+    assert!(rows[5].contains("or type a reply"), "{rows:?}");
     assert!(
-        rows[4].contains("2  yes, always for printf this session"),
-        "row 4: {:?}",
-        rows[4]
+        rows[6].contains("1–3 pick · e edit first · esc no"),
+        "{rows:?}"
     );
-    assert!(
-        rows[5].contains("3  no, tell it why"),
-        "row 5: {:?}",
-        rows[5]
-    );
-    assert!(rows[6].contains("or type a reply"), "row 6: {:?}", rows[6]);
-    assert!(
-        rows[7].contains("1–3 pick · e edit first · or type a reply"),
-        "row 7: {:?}",
-        rows[7]
-    );
-    // Plain words: no REACH row, no y/a/n key hints.
-    assert!(!rows.iter().any(|row| row.contains("REACH")), "{rows:?}");
 }
 
 #[test]
@@ -110,7 +167,7 @@ fn a_plain_read_has_no_access_row() {
     let _g = lock(Some("dark"));
     let (mut card, _) = card(shell_info("$ wc -l src/wrap.rs"));
     let rows = rows(&mut card, 100);
-    assert!(!rows.iter().any(|row| row.contains("access:")), "{rows:?}");
+    assert!(!rows.iter().any(|row| row.contains("writes")), "{rows:?}");
     assert!(rows[2].contains("› 1  yes"), "row 2: {:?}", rows[2]);
 }
 
@@ -119,13 +176,10 @@ fn a_write_or_network_call_has_an_access_row() {
     let _g = lock(Some("dark"));
     let (mut write_card, _) = card(shell_info("$ echo hi > out.txt"));
     let write_rows = rows(&mut write_card, 100);
-    assert!(
-        write_rows[2].contains("access: writes out.txt"),
-        "{write_rows:?}"
-    );
+    assert!(write_rows[2].contains("writes out.txt"), "{write_rows:?}");
     let (mut net_card, _) = card(shell_info("$ curl https://example.com"));
     let net_rows = rows(&mut net_card, 100);
-    assert!(net_rows[2].contains("access: network"), "{net_rows:?}");
+    assert!(net_rows[2].contains("uses the network"), "{net_rows:?}");
 }
 
 #[test]
@@ -139,12 +193,13 @@ fn edit_card_names_the_real_path() {
         step: None,
         reach: reach_for("Edit", &input),
         from: None,
+        run: None,
     });
     let rows = rows(&mut card, 100);
     assert!(rows[0].contains("Allow Edit?"), "row 0: {:?}", rows[0]);
     assert!(rows[1].contains("Edit src/app.ts"), "row 1: {:?}", rows[1]);
     assert!(
-        rows[2].contains("access: writes src/app.ts"),
+        rows[2].contains("writes src/app.ts"),
         "row 2: {:?}",
         rows[2]
     );
@@ -479,6 +534,7 @@ fn image_info(input: serde_json::Value) -> ClearanceInfo {
         step: None,
         reach: reach_for("Image", &input),
         from: None,
+        run: None,
     }
 }
 
@@ -493,7 +549,6 @@ fn image_card_shows_each_field_and_offers_always_for_this_session() {
     let (mut card, answered) = card(image_info(image_input("a red fox")));
     let rows = rows(&mut card, 100);
     assert!(rows[0].contains("Allow Image?"), "row 0: {:?}", rows[0]);
-    assert!(rows.iter().any(|r| r.contains("Image create")), "{rows:?}");
     // Each field keeps its label column: the label, then the value.
     assert!(
         rows.iter().any(|r| r.contains("Prompt  a red fox")),
@@ -501,12 +556,7 @@ fn image_card_shows_each_field_and_offers_always_for_this_session() {
     );
     assert!(
         rows.iter()
-            .any(|r| r.contains("Model   openai/gpt-image-1")),
-        "{rows:?}"
-    );
-    assert!(
-        rows.iter()
-            .any(|r| r.contains("access: writes files, network")),
+            .any(|r| r.contains("Model   gpt-image-1 from openai")),
         "{rows:?}"
     );
     assert!(
@@ -515,8 +565,6 @@ fn image_card_shows_each_field_and_offers_always_for_this_session() {
         "the always option says it lasts for this session: {rows:?}"
     );
     assert!(!rows.iter().any(|r| r.contains("in build")), "{rows:?}");
-    // The hint offers no edit: the detail is not a command.
-    assert!(!rows.iter().any(|r| r.contains("edit first")), "{rows:?}");
     // a then enter answers always, as on Shell.
     card.handle_input("a");
     card.handle_input("\r");
@@ -524,23 +572,22 @@ fn image_card_shows_each_field_and_offers_always_for_this_session() {
 }
 
 #[test]
-fn image_card_has_no_edit_key() {
+fn an_edited_picture_prompt_goes_back_to_the_model() {
     let _g = lock(Some("dark"));
     hoocode_code_tui_keybindings::AppKeybindingsManager::default().install();
     let (mut card, answered) = card(image_info(image_input("a red fox")));
-    // `e` is not an edit key here: it types into the reply, so nothing is revised.
+    assert!(rows(&mut card, 100).concat().contains("e edit first"));
     card.handle_input("e");
-    let rows = rows(&mut card, 100);
-    assert!(!rows.iter().any(|r| r.contains("edit first")), "{rows:?}");
-    assert!(
-        rows.iter().any(|r| r.contains("or type a reply")),
-        "{rows:?}"
-    );
-    assert_eq!(*answered.borrow(), None);
+    for key in " at dusk".chars() {
+        card.handle_input(&key.to_string());
+    }
     card.handle_input("\r");
-    assert!(
-        !matches!(*answered.borrow(), Some(ClearanceChoice::Revise(_))),
-        "an Image call is never revised as a command"
+    // Nothing is made from it here: the call comes back, and asks again.
+    assert_eq!(
+        *answered.borrow(),
+        Some(ClearanceChoice::Deny {
+            reason: Some("Make it with this prompt instead: a red fox at dusk".into())
+        })
     );
 }
 
@@ -713,7 +760,7 @@ fn image_card_with_an_8000_character_prompt_keeps_the_note_source_model_and_choi
         );
         assert!(
             rows.iter()
-                .any(|r| r.contains("Model   openai-codex/gpt-6-luna")),
+                .any(|r| r.contains("Model   gpt-6-luna from openai-codex")),
             "{rows:?}"
         );
         for choice in [
@@ -766,7 +813,7 @@ fn image_card_at_sixty_columns_keeps_the_card_in_view_with_a_long_path_and_promp
 }
 
 #[test]
-fn video_card_shows_the_cost_and_offers_no_always_and_no_edit() {
+fn video_card_shows_the_cost_and_offers_no_always() {
     let _g = lock(Some("dark"));
     hoocode_code_tui_keybindings::AppKeybindingsManager::default().install();
     let input = json!({
@@ -780,14 +827,17 @@ fn video_card_shows_the_cost_and_offers_no_always_and_no_edit() {
         step: None,
         reach: reach_for("Video", &input),
         from: None,
+        run: None,
     });
     let rows = rows(&mut card, 100);
     let text = rows.join("\n");
-    assert!(rows[0].contains("Allow Video?"), "{text}");
-    assert!(text.contains("Length  5 s, 480p, no sound"), "{text}");
-    assert!(text.contains("Cost    about 120 credits"), "{text}");
+    assert!(
+        rows[0].contains("Allow Video?   about 120 credits"),
+        "{text}"
+    );
+    assert!(text.contains("Made    5 s, 480p, 16:9, no sound"), "{text}");
+    assert!(!text.contains("Cost "), "said once: {text}");
     assert!(!text.contains("always"), "{text}");
-    assert!(!text.contains("edit first"), "{text}");
     // The second option is now "no".
     card.handle_input("2");
     assert_eq!(

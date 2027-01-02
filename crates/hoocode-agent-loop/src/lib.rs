@@ -368,11 +368,18 @@ async fn wait_for_background_or_message(
             _ => std::future::pending().await,
         }
     };
+    let tell = |waits: bool| {
+        if let Some(on_wait) = &config.on_background_wait {
+            on_wait(waits);
+        }
+    };
+    tell(true);
     tokio::select! {
         _ = background.wait_for_ready() => {}
         _ = queued => {}
         _ = stopped => {}
     }
+    tell(false);
 }
 
 /// Which settled background results to take.
@@ -1610,6 +1617,15 @@ impl RegistryEntries {
             None => false,
         }
     }
+}
+
+/// How many background results of a session wait for its next run.
+pub fn undelivered_results(session_id: &str) -> usize {
+    let entries = SESSION_BACKGROUND_TASKS.entries.lock().unwrap();
+    entries
+        .map
+        .get(session_id)
+        .map_or(0, |entry| entry.manager.work.lock().unwrap().results.len())
 }
 
 impl SessionRegistry {

@@ -5,7 +5,7 @@ use hoocode_code_paths::APP_TITLE;
 use hoocode_code_tui_widgets::injected_row::InjectedRowComponent;
 use hoocode_code_tui_widgets::trajectory::MissionHeader;
 
-use crate::status_line::StatusLineData;
+use crate::status_line::{InsideTask, StatusLineData, TurnOutcome};
 
 use super::*;
 
@@ -60,6 +60,17 @@ impl Mode {
                 .elapsed(Instant::now())
                 .unwrap_or_default()
         });
+        // Read only when it can show: a turn that waits, or one that was stopped.
+        let waiting = working.is_some() && session.agent().is_waiting();
+        let stopped = !busy
+            && self
+                .last_turn
+                .as_ref()
+                .is_some_and(|turn| turn.outcome == TurnOutcome::Stopped);
+        let counts = self.running_work();
+        let inside = if asking { None } else { self.inside_line() };
+        let keeps_running =
+            (!asking && stopped && counts.stoppable() > 0).then(|| self.agents_keep_running());
         let effort = model
             .as_ref()
             .filter(|m| m.reasoning)
@@ -69,16 +80,23 @@ impl Mode {
             session.session_manager().entries(),
         )
         .cost;
-        // Persistent rows: extra usage while the model bills through Anthropic
-        // subscription auth (the setting turns it off), skip permissions
-        // while the flag is on. Both yield to a live notice and to asking.
+        // Extra usage while the model bills through Anthropic subscription
+        // auth (the setting turns it off).
         let extra_usage = !asking
             && model
                 .as_ref()
                 .is_some_and(|m| session.uses_anthropic_subscription_auth(m));
-        let skip_permissions = !asking && self.footer_data.get_skip_permissions();
+        let skip_permissions = self.footer_data.get_skip_permissions();
+        // Inside an agent the right slot has that agent's model. Its context
+        // and cost are not known here, and the main chat's would mislead.
+        let inside_model = inside.as_ref().and_then(|(_, _, model)| model.clone());
+        let main = inside.is_none();
         StatusLineData {
             working,
+            waiting: (waiting && counts.stoppable() > 0).then(|| counts.stoppable_words()),
+            inside: inside.map(|(state, words, _)| InsideTask { state, words }),
+            keeps_running,
+            jobs_running: counts.jobs,
             notice: if asking {
                 None
             } else {
@@ -96,10 +114,13 @@ impl Mode {
             skip_permissions,
             plan_mode: self.footer_data.get_active_mode() == "plan",
             session: Some(session.display_name()).filter(|name| !name.is_empty()),
-            model: model.map(|m| m.id.clone()),
-            effort,
-            context_percent: session.get_context_usage().and_then(|u| u.percent),
-            cost: Some(cost),
+            model: inside_model.or_else(|| model.map(|m| m.id.clone())),
+            effort: effort.filter(|_| main),
+            context_percent: session
+                .get_context_usage()
+                .and_then(|u| u.percent)
+                .filter(|_| main),
+            cost: Some(cost).filter(|_| main),
             following: self.follow.as_ref().map(|follow| follow.pid),
         }
     }
