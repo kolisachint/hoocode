@@ -3,6 +3,7 @@
 //! `ctx.ui.notify`), answered by the selector dialog, and the `ask_options`
 //! tool's questions (`ctx.ui.askOptions`), answered by the options pane.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
@@ -12,8 +13,8 @@ use std::time::Duration;
 
 use hoocode_ai_types::AbortSignal;
 use hoocode_code_permissions::{
-    ApprovalChannel, ClearanceChoice, ClearanceInfo, ClearanceRelay, HooPermissionGate,
-    PermissionUi, RelayRequest,
+    always_chosen, ApprovalChannel, ClearanceChoice, ClearanceInfo, ClearanceRelay,
+    HooPermissionGate, PermissionUi, RelayRequest,
 };
 use hoocode_code_tools_optin::{AskOptionsHost, AskQuestion};
 
@@ -106,13 +107,19 @@ impl PermissionUi for TuiPermissionUi {
     /// The clearance card in interactive mode. With no mode attached the
     /// call reads as denied (never a silent allow).
     fn select_clearance(&self, info: &ClearanceInfo) -> ClearanceChoice {
-        ask_clearance(OWN_CALL, info.clone(), None)
+        ask_clearance(OWN_CALL, info.clone(), None, &|| false)
     }
 }
 
 /// Shows the clearance card and waits for the answer. With `cancelled`, a
-/// flag that goes up takes the card down and reads as a denial.
-fn ask_clearance(id: u64, info: ClearanceInfo, cancelled: Option<&AtomicBool>) -> ClearanceChoice {
+/// flag that goes up takes the card down and reads as a denial, and an "always"
+/// on another card that covers this call (`covered`) takes it down and lets it run.
+fn ask_clearance(
+    id: u64,
+    info: ClearanceInfo,
+    cancelled: Option<&AtomicBool>,
+    covered: &dyn Fn() -> bool,
+) -> ClearanceChoice {
     let deny = |reason: Option<&str>| ClearanceChoice::Deny {
         reason: reason.map(str::to_string),
     };
@@ -127,6 +134,7 @@ fn ask_clearance(id: u64, info: ClearanceInfo, cancelled: Option<&AtomicBool>) -
     let Some(cancelled) = cancelled else {
         return answer.recv().unwrap_or_else(|_| deny(None));
     };
+    let mut looked = always_chosen();
     loop {
         match answer.recv_timeout(Duration::from_millis(50)) {
             Ok(choice) => return choice,
@@ -135,6 +143,14 @@ fn ask_clearance(id: u64, info: ClearanceInfo, cancelled: Option<&AtomicBool>) -
                 if cancelled.load(Ordering::SeqCst) {
                     send(DialogRequest::HideClearance(id));
                     return deny(Some("the subagent ended"));
+                }
+                let now = always_chosen();
+                if now != looked {
+                    looked = now;
+                    if covered() {
+                        send(DialogRequest::HideClearance(id));
+                        return ClearanceChoice::Once;
+                    }
                 }
             }
         }
@@ -145,9 +161,8 @@ fn ask_clearance(id: u64, info: ClearanceInfo, cancelled: Option<&AtomicBool>) -
 /// for the subagent, that goes away if the subagent does.
 struct RelayedUi {
     id: u64,
-    via: String,
-    run: Option<String>,
-    cancelled: Arc<AtomicBool>,
+    request: RelayRequest,
+    gate: HooPermissionGate,
 }
 
 impl PermissionUi for RelayedUi {
@@ -161,9 +176,13 @@ impl PermissionUi for RelayedUi {
 
     fn select_clearance(&self, info: &ClearanceInfo) -> ClearanceChoice {
         let mut info = info.clone();
-        info.from = Some(self.via.clone());
-        info.run = self.run.clone();
-        ask_clearance(self.id, info, Some(&self.cancelled))
+        let call = &self.request;
+        info.from = Some(call.via.clone().unwrap_or_else(|| "subagent".into()));
+        info.run = call.run.clone();
+        ask_clearance(self.id, info, Some(&call.cancelled), &|| {
+            self.gate
+                .runs_unasked(&call.tool, &call.origin, &call.input)
+        })
     }
 }
 
@@ -173,24 +192,36 @@ impl PermissionUi for RelayedUi {
 /// `hoocode_code_subagents::instance::set_clearance_relay`.
 pub struct TuiClearanceRelay {
     cwd: PathBuf,
+    /// One gate per session, so an "always" given to one subagent's call holds
+    /// for the next one, and not for the next session's.
+    gates: Mutex<HashMap<Option<PathBuf>, HooPermissionGate>>,
 }
 
 impl TuiClearanceRelay {
     pub fn new(cwd: PathBuf) -> Self {
-        Self { cwd }
+        Self {
+            cwd,
+            gates: Mutex::new(HashMap::new()),
+        }
     }
 }
 
 impl ClearanceRelay for TuiClearanceRelay {
     fn ask(&self, request: &RelayRequest) -> Option<String> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
+        let gate = self
+            .gates
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(request.session.clone())
+            .or_insert_with(|| HooPermissionGate::new(self.cwd.clone(), ApprovalChannel::Ui, None))
+            .clone();
         let ui = RelayedUi {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
-            via: request.via.clone().unwrap_or_else(|| "subagent".into()),
-            run: request.run.clone(),
-            cancelled: request.cancelled.clone(),
+            request: request.clone(),
+            gate: gate.clone(),
         };
-        HooPermissionGate::new(self.cwd.clone(), ApprovalChannel::Ui, Some(Arc::new(ui)))
+        gate.with_ui(Arc::new(ui))
             .check_call(&request.tool, &request.origin, &request.input)
     }
 }
@@ -277,6 +308,56 @@ mod tests {
             options: Vec::new(),
             allow_custom: true,
         }
+    }
+
+    /// Two subagents ask at once: an "always" on the first card covers the second call too, so
+    /// its card goes and the call runs. One it does not cover goes on waiting.
+    #[test]
+    fn an_always_on_one_card_answers_the_calls_it_covers() {
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("HOOCODE_CODING_AGENT_DIR", home.path());
+        let (shown, cards) = mpsc::channel();
+        set_dialog_sink(Some(Box::new(move |request| shown.send(request).is_ok())));
+        let work = tempfile::tempdir().unwrap();
+        let relay = Arc::new(TuiClearanceRelay::new(work.path().to_path_buf()));
+        let ask = |command: &str| {
+            let relay = relay.clone();
+            let request = RelayRequest {
+                via: Some("explore".into()),
+                ..RelayRequest::own(
+                    "Shell",
+                    &hoocode_agent_types::ToolOrigin::BuiltIn,
+                    &serde_json::json!({ "command": command }),
+                )
+            };
+            let cancelled = request.cancelled.clone();
+            let asking = hoocode_runtime::spawn_named_thread("ask", move || relay.ask(&request));
+            (asking.unwrap(), cancelled)
+        };
+        let card = || match cards.recv_timeout(Duration::from_secs(10)) {
+            Ok(DialogRequest::Clearance { id, reply, .. }) => (id, reply),
+            _ => panic!("no card"),
+        };
+        let (first, _) = ask("zzbuild one");
+        let (_, answer) = card();
+        let (second, _) = ask("zzbuild two");
+        let (covered, _second_reply) = card();
+        let (third, stop) = ask("zzother");
+        let (_, _third_reply) = card();
+
+        answer.send(ClearanceChoice::Always).unwrap();
+        assert_eq!(first.join().unwrap(), None);
+        assert_eq!(second.join().unwrap(), None, "the always covers it");
+        let hidden = std::iter::from_fn(|| cards.recv_timeout(Duration::from_secs(10)).ok())
+            .find_map(|request| match request {
+                DialogRequest::HideClearance(id) => Some(id),
+                _ => None,
+            });
+        assert_eq!(hidden, Some(covered));
+        assert!(!third.is_finished(), "nobody answered this one");
+        stop.store(true, Ordering::SeqCst);
+        assert!(third.join().unwrap().is_some());
+        set_dialog_sink(None);
     }
 
     #[test]

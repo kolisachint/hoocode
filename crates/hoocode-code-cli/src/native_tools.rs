@@ -26,7 +26,9 @@ use hoocode_code_native::{
     NativeCallOptions, NativeError, Supervisor, SupervisorConfig, AGENT_ID_ENV, AGENT_TOKEN_ENV,
     ROOT_AGENT_ID,
 };
-use hoocode_code_permissions::{set_native_hints, NativeToolHint};
+use hoocode_code_permissions::{
+    add_native_hints, note_browser_page, set_native_hints, NativeToolHint, OWN_PAGES,
+};
 use hoocode_code_plugins::native::NativePermission;
 use hoocode_code_plugins::{NativeHelperEntry, PluginSet};
 use hoocode_code_settings::SettingsManager;
@@ -44,6 +46,8 @@ use crate::runtime::Diagnostics;
 /// it when the helper set changes (new helpers added, removed helpers' processes shut down);
 /// [`shutdown`](Self::shutdown) ends it gracefully at session end (`Drop` stays the fallback).
 pub(crate) struct NativeHolder {
+    /// The session's id where the process holds many, else [`OWN_PAGES`].
+    owner: String,
     inner: Mutex<HolderInner>,
 }
 
@@ -57,7 +61,13 @@ struct HolderInner {
 
 impl NativeHolder {
     pub(crate) fn new() -> Arc<Self> {
+        Self::owned_by(OWN_PAGES.to_string())
+    }
+
+    /// The holder of one session among several in this process, by the session's id.
+    pub(crate) fn owned_by(owner: String) -> Arc<Self> {
         Arc::new(Self {
+            owner,
             inner: Mutex::new(HolderInner {
                 supervisor: None,
                 helpers: Vec::new(),
@@ -95,11 +105,11 @@ impl NativeHolder {
             // Neither the helper set nor the `binaryPath` overrides changed:
             // keep the running supervisor (and its processes). Publishing the
             // hints again is harmless.
-            publish_hints(&helpers);
+            self.publish(&helpers);
             return warnings;
         }
         if helpers.is_empty() {
-            set_native_hints(HashMap::new());
+            self.publish(&[]);
             let old = self
                 .inner
                 .lock()
@@ -133,7 +143,7 @@ impl NativeHolder {
                 return warnings;
             }
         };
-        publish_hints(&helpers);
+        self.publish(&helpers);
         let old = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.helpers = helpers;
@@ -147,6 +157,23 @@ impl NativeHolder {
             });
         }
         warnings
+    }
+
+    /// Whose browser tabs this session's calls note (see `browser_pages`).
+    pub(crate) fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    /// Tells the gate how the helpers' tools are to be asked about. The gate's list is the
+    /// process's. A session that is alone in it replaces the list. One of many only adds: taking
+    /// out a tool that another session still has would let that one run without a question.
+    pub(crate) fn publish(&self, helpers: &[NativeHelperEntry]) {
+        let hints = hints_of(helpers);
+        if self.owner == OWN_PAGES {
+            set_native_hints(hints);
+        } else {
+            add_native_hints(hints);
+        }
     }
 
     /// The active supervisor, if the session has a tier C helper.
@@ -236,7 +263,11 @@ pub(crate) enum NativeExecutor {
 
 /// Publish the declared tools' permission hints to the gate, keyed by plugin+tool
 /// (origin-keyed, never name-keyed). Missing hints mean `act`.
-pub(crate) fn publish_hints(helpers: &[hoocode_code_plugins::NativeHelperEntry]) {
+pub(crate) fn publish_hints(helpers: &[NativeHelperEntry]) {
+    set_native_hints(hints_of(helpers));
+}
+
+fn hints_of(helpers: &[NativeHelperEntry]) -> HashMap<(String, String), NativeToolHint> {
     let mut hints = HashMap::new();
     for entry in helpers {
         for tool in &entry.helper.spec.tools {
@@ -248,7 +279,7 @@ pub(crate) fn publish_hints(helpers: &[hoocode_code_plugins::NativeHelperEntry])
             hints.insert((entry.plugin.clone(), tool.name.clone()), hint);
         }
     }
-    set_native_hints(hints);
+    hints
 }
 
 /// The session's current tier C holder, set when a session is assembled and shut down when the
@@ -301,6 +332,7 @@ pub(crate) fn build(
         taken,
         diagnostics,
         NativeExecutor::Supervisor(supervisor),
+        holder.owner(),
     )
 }
 
@@ -312,6 +344,7 @@ pub(crate) fn build_from_entries(
     taken: &[(String, ToolOrigin)],
     diagnostics: &mut Diagnostics,
     executor: NativeExecutor,
+    owner: &str,
 ) -> Vec<ToolDefinition> {
     let mut out = Vec::new();
     // Every name the session has, with the origin that holds it, keyed by lowercase name: a
@@ -353,6 +386,7 @@ pub(crate) fn build_from_entries(
                 entry.plugin.clone(),
                 tool.clone(),
                 executor.clone(),
+                owner.to_string(),
             ));
         }
     }
@@ -370,6 +404,7 @@ fn definition(
     plugin: String,
     tool: hoocode_code_plugins::native::NativeTool,
     executor: NativeExecutor,
+    owner: String,
 ) -> ToolDefinition {
     let handle = hoocode_runtime::io_handle();
     let label = tool.name.clone();
@@ -401,6 +436,7 @@ fn definition(
             let options = NativeCallOptions {
                 cancel: cancel.clone(),
             };
+            let called_with = (plugin == BROWSER_HELPER).then(|| params.clone());
             let output = match &executor {
                 NativeExecutor::Supervisor(supervisor) => {
                     let call = supervisor.call_tool(&plugin, &remote, params, options);
@@ -418,7 +454,13 @@ fn definition(
                 )
                 .map_err(|error| helper_error(&plugin, &error))?,
             };
-            output_result(output)
+            let result = output_result(output)?;
+            if let Some(params) = called_with {
+                if let Some(Content::Text(text)) = result.content.first() {
+                    note_browser_page(&owner, &remote, &params, &text.text);
+                }
+            }
+            Ok(result)
         }),
     }
 }

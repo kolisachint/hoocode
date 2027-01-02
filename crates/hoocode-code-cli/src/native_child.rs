@@ -174,7 +174,11 @@ impl CliNativeHost {
 }
 
 impl NativeChildHost for CliNativeHost {
-    fn child_env(&self, task_id: &str) -> Option<Vec<(String, String)>> {
+    fn child_env(
+        &self,
+        task_id: &str,
+        _session: Option<&std::path::Path>,
+    ) -> Option<Vec<(String, String)>> {
         match &self.mode {
             HostMode::Root {
                 holder, children, ..
@@ -419,6 +423,7 @@ pub(crate) fn build_shared(
         taken,
         diagnostics,
         NativeExecutor::Child(shared.clone()),
+        hoocode_code_permissions::OWN_PAGES,
     )
 }
 
@@ -806,7 +811,7 @@ mod tests {
             clients: Mutex::new(HashMap::new()),
         });
         let host = CliNativeHost::child(state, ["demo".to_owned()].into_iter().collect());
-        assert!(host.child_env("t1").is_none());
+        assert!(host.child_env("t1", None).is_none());
     }
 
     /// The root host resolves the current supervisor on every call: after a
@@ -816,7 +821,7 @@ mod tests {
     async fn root_host_follows_mid_session_plugin_changes() {
         let fixture = Fixture::start();
         let host = CliNativeHost::root(fixture.holder.clone(), Arc::new(ChildNativeState::new()));
-        assert!(host.child_env("t1").is_some());
+        assert!(host.child_env("t1", None).is_some());
         host.ensure_helper("t1", "demo")
             .await
             .expect("ensure before the change");
@@ -828,7 +833,7 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!(fixture.holder.supervisor().is_none());
         assert!(
-            host.child_env("t2").is_none(),
+            host.child_env("t2", None).is_none(),
             "nothing to mint without a shared helper"
         );
         let error = host
@@ -875,7 +880,10 @@ mod tests {
     async fn unshared_ensure_helper_is_refused_before_start() {
         let fixture = Fixture::start();
         let host = CliNativeHost::root(fixture.holder.clone(), Arc::new(ChildNativeState::new()));
-        assert!(host.child_env("t1").is_some(), "a shared helper mints");
+        assert!(
+            host.child_env("t1", None).is_some(),
+            "a shared helper mints"
+        );
         let error = host
             .ensure_helper("t1", "rt")
             .await
@@ -903,7 +911,7 @@ mod tests {
     async fn retried_task_registers_again_after_child_ended() {
         let fixture = Fixture::start();
         let host = CliNativeHost::root(fixture.holder.clone(), Arc::new(ChildNativeState::new()));
-        assert!(host.child_env("t1").is_some());
+        assert!(host.child_env("t1", None).is_some());
         host.ensure_helper("t1", "demo")
             .await
             .expect("first ensure registers");
@@ -917,7 +925,7 @@ mod tests {
         for receipt in fixture.agent_started_receipts() {
             std::fs::remove_file(receipt).unwrap();
         }
-        assert!(host.child_env("t1").is_some());
+        assert!(host.child_env("t1", None).is_some());
         host.ensure_helper("t1", "demo")
             .await
             .expect("the retry registers again");
@@ -946,7 +954,7 @@ mod tests {
             set.spawn(async move {
                 let task = format!("t-exe-{index}");
                 assert!(
-                    host.child_env(&task).is_some(),
+                    host.child_env(&task, None).is_some(),
                     "each child gets an identity"
                 );
                 host.ensure_helper(&task, "demo").await

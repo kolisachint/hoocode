@@ -5,6 +5,7 @@
 //! integration point that turns the previously stubbed CLI commands into
 //! actual LLM-backed sessions.
 
+use crate::app_server_sessions;
 use crate::args::Mode;
 use crate::bundled;
 use crate::native_child;
@@ -724,6 +725,7 @@ fn build_permission_gate(
             return Arc::new(
                 HooPermissionGate::new(cwd.to_path_buf(), ApprovalChannel::Ui, None)
                     .with_relay(relay)
+                    .with_confirm_all(env_flag(hoocode_code_permissions::CONFIRM_ALL_ENV))
                     .with_read_only_shell(read_only_shell),
             );
         }
@@ -1061,19 +1063,21 @@ fn assemble_session(
         || hoocode_code_subagents::depth::current_subagent_depth(
             &hoocode_code_subagents::depth::ProcessEnv,
         ) > 0;
-    // App-server threads share one process across sessions with no per-session
-    // tier C state (process-wide holder, hints and host): tier C stays off
-    // there until that exists (no native tools, no supervisor, no host).
-    // TODO(per-session-native): turn tier C back on in the app-server once the
-    // holder, hints and host are per-session instead of process-wide.
-    let tier_c = !is_app_server;
-    let native_holder = NativeHolder::new();
-    if tier_c && ext_tools_wanted(args, light) && !in_subagent {
+    // App-server threads share one process, so there each session keeps a holder and a host of
+    // its own (`app_server_sessions`), and the process-wide host picks by session.
+    let native_holder = if is_app_server {
+        NativeHolder::owned_by(session_manager.session_id().to_string())
+    } else {
+        NativeHolder::new()
+    };
+    if ext_tools_wanted(args, light) && !in_subagent {
         for warning in native_holder.sync(plugins, &settings) {
             diagnostics.push((DiagnosticKind::Warning, warning));
         }
     }
-    native_tools::set_current(native_holder.clone());
+    if !is_app_server {
+        native_tools::set_current(native_holder.clone());
+    }
     // The child-side tier C state (PL-18 slice 4b): this process's own identity when spawned
     // as a subagent, and its cached helper connections. The plugin source, the Shell hook
     // and the pool host share it; the next session replaces it.
@@ -1085,38 +1089,50 @@ fn assemble_session(
     // subagent child serves from its own connection (asking its own parent
     // first), only when it has an identity and a parent channel to ask
     // through: without a relay its tools' every call would fail. `None`
-    // clears a previous session's host. The app-server installs none (tier C
-    // is off there).
-    let native_host: Option<Arc<dyn hoocode_code_subagents::pool::NativeChildHost>> = if !tier_c {
-        None
-    } else if in_subagent {
-        if native_child::has_shared_helpers(plugins)
-            && hoocode_code_subagents::instance::clearance_relay().is_some()
-            && child_native.identity().is_some()
-        {
-            let shared: std::collections::HashSet<String> = plugins
-                .native_helpers()
-                .into_iter()
-                .filter(|entry| entry.helper.spec.shared)
-                .map(|entry| entry.plugin)
-                .collect();
-            Some(Arc::new(native_child::CliNativeHost::child(
+    // clears a previous session's host.
+    let native_host: Option<Arc<dyn hoocode_code_subagents::pool::NativeChildHost>> =
+        if is_app_server {
+            if let Some(file) = session_manager.session_file() {
+                app_server_sessions::add_session(
+                    file.to_path_buf(),
+                    native_holder.clone(),
+                    Arc::new(native_child::CliNativeHost::root(
+                        native_holder.clone(),
+                        child_native.clone(),
+                    )),
+                );
+            }
+            static HOST: std::sync::LazyLock<Arc<app_server_sessions::SessionsHost>> =
+                std::sync::LazyLock::new(Arc::default);
+            Some(HOST.clone())
+        } else if in_subagent {
+            if native_child::has_shared_helpers(plugins)
+                && hoocode_code_subagents::instance::clearance_relay().is_some()
+                && child_native.identity().is_some()
+            {
+                let shared: std::collections::HashSet<String> = plugins
+                    .native_helpers()
+                    .into_iter()
+                    .filter(|entry| entry.helper.spec.shared)
+                    .map(|entry| entry.plugin)
+                    .collect();
+                Some(Arc::new(native_child::CliNativeHost::child(
+                    child_native.clone(),
+                    shared,
+                ))
+                    as Arc<dyn hoocode_code_subagents::pool::NativeChildHost>)
+            } else {
+                None
+            }
+        } else if ext_tools_wanted(args, light) {
+            Some(Arc::new(native_child::CliNativeHost::root(
+                native_holder.clone(),
                 child_native.clone(),
-                shared,
             ))
                 as Arc<dyn hoocode_code_subagents::pool::NativeChildHost>)
         } else {
             None
-        }
-    } else if ext_tools_wanted(args, light) {
-        Some(Arc::new(native_child::CliNativeHost::root(
-            native_holder.clone(),
-            child_native.clone(),
-        ))
-            as Arc<dyn hoocode_code_subagents::pool::NativeChildHost>)
-    } else {
-        None
-    };
+        };
     hoocode_code_subagents::instance::set_native_child_host(native_host);
     // Background shell jobs (`enableBackgroundShell`, on by default) in the
     // interactive TUI only, which shows them and asks about them on quit.
@@ -1302,7 +1318,6 @@ fn assemble_session(
             settings: plugin_settings,
             gate: plugin_gate,
             subagent,
-            tier_c,
             native: native_holder.clone(),
             child_native: child_native.clone(),
         });
@@ -2200,6 +2215,7 @@ impl AppServerSessions {
             .find(|(kind, _)| *kind == DiagnosticKind::Error)
         {
             session.dispose();
+            self.closed(&session);
             return Err(message.clone());
         }
         Ok(session)
@@ -2226,6 +2242,14 @@ impl AppServerSessions {
             return Err(hoocode_code_session::session_in_use_message(pid, path));
         }
         self.build(manager, model, hooks)
+    }
+
+    /// A session is over: its helpers stop and what was noted of its tabs goes.
+    pub fn closed(&self, session: &AgentSession) {
+        if let Some(file) = session.session_file() {
+            app_server_sessions::close_session(&file);
+        }
+        hoocode_code_permissions::forget_browser_pages(&session.session_id());
     }
 
     /// The directory sessions for this workspace are saved in.
@@ -2804,6 +2828,16 @@ fn deadline_wrap_up(
     let target = session.clone();
     async_runtime().spawn(async move {
         tokio::time::sleep(wrap_up_after).await;
+        // The parent moves the deadline by the time this run waited for a person.
+        let mut given = std::time::Duration::ZERO;
+        loop {
+            let waited = hoocode_code_subagents::clearance::own_wait().total();
+            if waited <= given {
+                break;
+            }
+            tokio::time::sleep((waited - given).max(std::time::Duration::from_secs(1))).await;
+            given = waited;
+        }
         // The time left, rounded up: "0 minutes" would read as already late.
         let mins = left.as_secs().div_ceil(60).max(1);
         let steer = target.steer(

@@ -24,10 +24,21 @@ pub(crate) struct MockLlm {
 
 impl MockLlm {
     pub(crate) fn start(script: Vec<Value>) -> Self {
+        Self::start_routed(vec![("", script)])
+    }
+
+    /// One script per agent, for a run where several ask at once: a request goes to the first
+    /// route whose text is in its conversation's first user message.
+    pub(crate) fn start_routed(routes: Vec<(&'static str, Vec<Value>)>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
         let port = listener.local_addr().expect("addr").port();
         let log = Arc::new(Mutex::new(Vec::new()));
-        let turns = Arc::new(Mutex::new((script, 0usize)));
+        let turns: Arc<Turns> = Arc::new(Mutex::new(
+            routes
+                .into_iter()
+                .map(|(route, script)| (route, script, 0))
+                .collect(),
+        ));
         let log2 = log.clone();
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -45,7 +56,19 @@ impl MockLlm {
     }
 }
 
-type Turns = Mutex<(Vec<Value>, usize)>;
+/// Each route with its script and how far it is.
+type Turns = Mutex<Vec<(&'static str, Vec<Value>, usize)>>;
+
+/// The first user message of a request, as text.
+fn first_user_message(body: &Value) -> String {
+    body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|m| m["role"] == "user")
+        .map(|m| m["content"].to_string())
+        .unwrap_or_default()
+}
 
 fn serve(stream: TcpStream, log: &Mutex<Vec<String>>, turns: &Turns) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
@@ -106,13 +129,16 @@ fn serve(stream: TcpStream, log: &Mutex<Vec<String>>, turns: &Turns) -> std::io:
             continue;
         }
         let turn = {
-            let mut t = turns.lock().expect("turns");
-            let turn =
-                t.0.get(t.1)
-                    .cloned()
-                    .unwrap_or_else(|| serde_json::json!({"text": "[mockllm: script exhausted]"}));
-            t.1 += 1;
-            turn
+            let asked = first_user_message(&body);
+            let mut turns = turns.lock().expect("turns");
+            let turn = turns
+                .iter_mut()
+                .find(|(route, ..)| asked.contains(route))
+                .and_then(|(_, script, at)| {
+                    *at += 1;
+                    script.get(*at - 1).cloned()
+                });
+            turn.unwrap_or_else(|| serde_json::json!({"text": "[mockllm: script exhausted]"}))
         };
         if let Some(delay) = turn.get("delay_s").and_then(Value::as_f64) {
             thread::sleep(Duration::from_secs_f64(delay));

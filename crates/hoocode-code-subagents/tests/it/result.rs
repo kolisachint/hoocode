@@ -278,6 +278,7 @@ fn produces_output_that_passes_output_verifier() {
 
 fn task(id: u64, source: Option<TaskSource>, mode: Option<&str>, parent: Option<u64>) -> Task {
     Task {
+        session: None,
         id,
         title: format!("task-{id}"),
         status: TaskStatus::Done,

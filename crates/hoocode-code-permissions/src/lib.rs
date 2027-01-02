@@ -1,5 +1,7 @@
 //! The per-mode tool policy and the approval prompt, as a [`PermissionGate`].
 
+mod browser_pages;
+pub use browser_pages::{browser_page, forget_browser_pages, note_browser_page, OWN_PAGES};
 mod command_parts;
 pub use command_parts::{command_parts, visible_text, CommandPart};
 mod safe_shell;
@@ -97,6 +99,15 @@ static NATIVE_HINTS: std::sync::LazyLock<Mutex<HashMap<(String, String), NativeT
 /// Called from the plugin source whenever the plugin set changes.
 pub fn set_native_hints(hints: HashMap<(String, String), NativeToolHint>) {
     *NATIVE_HINTS.lock().unwrap_or_else(|e| e.into_inner()) = hints;
+}
+
+/// Add to the session's tier C native hints, and keep the others. For a process with many
+/// sessions, where another one may still have a tool this one no longer has.
+pub fn add_native_hints(hints: HashMap<(String, String), NativeToolHint>) {
+    NATIVE_HINTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .extend(hints);
 }
 
 /// The tier C hint for one plugin tool, or `None` when it declares no native tool of that name.
@@ -226,6 +237,11 @@ pub const FAIL_CLOSED_ENV: &str = "HOOCODE_INTERNAL_APPROVALS_FAIL_CLOSED";
 /// `--mode rpc` workers it drives. Such a worker's own gate fails open, because
 /// no client on its stdio can answer a prompt. Never set it anywhere else.
 pub const WARM_WORKER_ENV: &str = "HOOCODE_INTERNAL_WARM_WORKER";
+
+/// Set by the app-server for the subagents it starts: they ask about every call that could need
+/// approval, not only those that the config makes them ask about. A thread's approval policy and
+/// sandbox live in the app-server alone, and can be stricter than the config.
+pub const CONFIRM_ALL_ENV: &str = "HOOCODE_INTERNAL_APPROVALS_CONFIRM_ALL";
 
 /// One REACH cell on the clearance card: on (`■`) or off (`□`), with an
 /// optional qualifier from the call's real data (a path, a program count).
@@ -576,6 +592,15 @@ pub enum ApprovalChannel {
     Detached,
 }
 
+/// How often "always" was chosen in this process. A request that waits behind another one looks
+/// again when it moves: the answer may cover it too.
+static ALWAYS_CHOSEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// See [`ALWAYS_CHOSEN`].
+pub fn always_chosen() -> u64 {
+    ALWAYS_CHOSEN.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// The UI the gate prompts through (`ctx.ui.select` / `ctx.ui.notify`).
 pub trait PermissionUi: Send + Sync {
     /// Show `title` with `options`; `None` = cancelled.
@@ -605,6 +630,18 @@ pub struct RelayRequest {
     pub via: Option<String>,
     /// The run that asks, when it is a subagent's: its pool task id.
     pub run: Option<String>,
+    /// What that run works on, in the words of the agent that started it.
+    pub task: Option<String>,
+    /// The session of the asking process that started the subagent (its file). One app-server
+    /// process holds many sessions, and only this says whose person to ask.
+    pub session: Option<PathBuf>,
+    /// That session's own `Agent` call that started the subagent, at any depth.
+    pub call: Option<String>,
+    /// The web page a browser call acts on, as the calling agent last saw it.
+    pub page: Option<String>,
+    /// The subagent's own rules let the call run, and it asks because its parent may hold
+    /// stricter ones ([`CONFIRM_ALL_ENV`]). Most such calls are answered without a person.
+    pub check: bool,
     pub tool: String,
     /// Where the tool comes from; the asking process gates on it, not on the name.
     pub origin: ToolOrigin,
@@ -613,6 +650,37 @@ pub struct RelayRequest {
     /// was cancelled). The asker then stops waiting and the call stays denied.
     pub cancelled: Arc<AtomicBool>,
 }
+
+impl RelayRequest {
+    /// A process's own call: nobody is named as the asker.
+    pub fn own(tool: &str, origin: &ToolOrigin, input: &Value) -> Self {
+        Self {
+            via: None,
+            run: None,
+            task: None,
+            session: None,
+            call: None,
+            page: None,
+            check: false,
+            tool: tool.to_string(),
+            origin: origin.clone(),
+            input: input.clone(),
+            cancelled: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// The agents between the asking process and the call, outermost first.
+    pub fn agents(&self) -> Vec<String> {
+        self.via
+            .iter()
+            .flat_map(|via| via.split(AGENT_SEPARATOR))
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+/// What stands between two agents in [`RelayRequest::via`].
+pub const AGENT_SEPARATOR: &str = " › ";
 
 /// A shared tier C helper, as a child's EnsureHelper answer carries it:
 /// the socket path plus the helper's resolved executable (missing when an
@@ -1554,6 +1622,8 @@ pub struct HooPermissionGate {
     /// The run's tool list gives `Shell` for reading only: any other command is blocked, even
     /// with `skip_permissions`.
     read_only_shell: bool,
+    /// The relay hears of the calls these rules let run too (see [`CONFIRM_ALL_ENV`]).
+    confirm_all: bool,
 }
 
 impl HooPermissionGate {
@@ -1566,6 +1636,37 @@ impl HooPermissionGate {
             park: Arc::new(OnceLock::new()),
             image_always: Arc::new(Mutex::new(HashSet::new())),
             read_only_shell: false,
+            confirm_all: false,
+        }
+    }
+
+    /// Asks the relay about every call that could need approval, also one that the config lets
+    /// run (see [`CONFIRM_ALL_ENV`]).
+    pub fn with_confirm_all(mut self, all: bool) -> Self {
+        self.confirm_all = all;
+        self
+    }
+
+    /// The same gate with another prompt. The session's approvals are shared.
+    pub fn with_ui(&self, ui: Arc<dyn PermissionUi>) -> Self {
+        Self {
+            ui: Some(ui),
+            ..self.clone()
+        }
+    }
+
+    /// Whether the call would run now without a question.
+    pub fn runs_unasked(&self, tool_name: &str, origin: &ToolOrigin, input: &Value) -> bool {
+        let merged = config::read_merged_config(&self.cwd);
+        match evaluate(&merged, &self.cwd, tool_name, origin, input, self.channel) {
+            Verdict::Allow => true,
+            Verdict::Prompt => {
+                let mode = config::active_mode(&merged).unwrap_or_else(|| "build".into());
+                *origin == ToolOrigin::BuiltIn
+                    && tool_name == "Image"
+                    && self.image_always_in(&mode)
+            }
+            Verdict::Block(_) | Verdict::Park => false,
         }
     }
 
@@ -1623,8 +1724,20 @@ impl HooPermissionGate {
             }
         }
         let merged = config::read_merged_config(&self.cwd);
+        let to_relay = |relay: &Arc<dyn ClearanceRelay>, check: bool| {
+            relay.ask(&RelayRequest {
+                page: browser_page(OWN_PAGES, origin, input),
+                check,
+                ..RelayRequest::own(tool_name, origin, input)
+            })
+        };
         match evaluate(&merged, &self.cwd, tool_name, origin, input, self.channel) {
-            Verdict::Allow => None,
+            Verdict::Allow => match &self.relay {
+                Some(relay) if self.confirm_all && is_approval_tool(tool_name, origin) => {
+                    to_relay(relay, true)
+                }
+                _ => None,
+            },
             Verdict::Block(reason) => Some(reason),
             Verdict::Park => {
                 let call_id = match source {
@@ -1665,14 +1778,7 @@ impl HooPermissionGate {
                     }
                 }
                 if let Some(relay) = self.relay.as_ref() {
-                    return relay.ask(&RelayRequest {
-                        via: None,
-                        run: None,
-                        tool: tool_name.to_string(),
-                        origin: origin.clone(),
-                        input: input.clone(),
-                        cancelled: Arc::new(AtomicBool::new(false)),
-                    });
+                    return to_relay(relay, false);
                 }
                 let Some(ui) = self.ui.as_ref() else {
                     let mode = config::active_mode(&merged).unwrap_or_else(|| "build".into());
@@ -1690,7 +1796,9 @@ impl HooPermissionGate {
                     from: None,
                     run: None,
                 };
-                match ui.select_clearance(&info) {
+                let choice = ui.select_clearance(&info);
+                let _moved = (choice == ClearanceChoice::Always).then_some(AlwaysChosen);
+                match choice {
                     ClearanceChoice::Once => None,
                     ClearanceChoice::Deny { reason } => Some(match reason {
                         Some(reason) if !reason.trim().is_empty() => {
@@ -1758,6 +1866,15 @@ impl HooPermissionGate {
                 }
             }
         }
+    }
+}
+
+/// Moves [`ALWAYS_CHOSEN`] once the choice is kept, which is when this is dropped.
+struct AlwaysChosen;
+
+impl Drop for AlwaysChosen {
+    fn drop(&mut self) {
+        ALWAYS_CHOSEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 

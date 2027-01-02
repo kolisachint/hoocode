@@ -144,7 +144,7 @@ Lifecycle.
 - Notifications: `hoocode/agentStarted` (`agentId`, `parentId`, `depth`, `token`), `hoocode/agentEnded` (`agentId`), `hoocode/sessionEnding` (`{}`, empty params). A child that ends is ended on each helper it used.
 - Session end: `hoocode/sessionEnding`, up to 2 s to exit, then kill. The runtime dir is removed.
 - Download: once per version into `~/.hoocode/plugin-bin/<plugin>/<version>/`, skipped when present with a matching sha256. Fetched with hoocode's TLS client (proxy and CA), checksum verified before rename, installed mode 0755. Archive URLs (`.tar.gz`, `.zip` and kin) are refused: plain binaries only.
-- The app-server runs no tier C: no native tools registered, no supervisor, no host. Single-session paths (TUI, print, json, rpc) are unaffected. Tier C returns to the app-server once the holder, hints and host are per-session state.
+- The app-server has one holder and one host for each session (`code-cli` `app_server_sessions.rs`), so a thread and its subagents share a helper and never another thread's. The permission hints are the process's: a session only adds to them (2027-01-02).
 
 Built 2026-11-20 (branch `agent/pl18-core`): manifest fields (`server`), supervisor (download, verify, start, watch, restart), Unix-socket Streamable HTTP in `hoocode-agent-mcp` (reqwest `unix_socket` + rmcp), per-agent tokens, declared tools, the narrowed subagent rule, the EnsureHelper relay, `docs/user` and `docs/maps`.
 
@@ -218,7 +218,7 @@ Decided 2027-01-01 (user): the web and browser tools ship in the binary, switche
 - Web requests pass the same steps as a plugin's (`hoocode-ai-util` `net.rs`, one implementation for both): scheme and literal address, then the gate (`WebFetch`, once per origin in a call), then the resolved addresses, then a connection to those addresses only. No proxy (as PL-16). Certificates from `hoocode_ai_util::tls`. `WebFetch` is also a gated built-in, so its own URL is asked about before the call and not again inside it; a private address is refused in preflight, before the question.
 - Search settings: `web.*` in the user settings, then `pluginConfig.webtools.*`, so a plugin user keeps the setup.
 - Browser: the engine (agent-browser) and Chromium stay external programs, as in Browser plugin. The data folder is the plugin's, so logins carry over. A helper that exits while it starts ends the wait with the last line of its log. The ready wait is 60 s, since a first start downloads agent-browser.
-- Not in the app-server: the browser, as every tier C helper.
+- In the app-server too, one browser for each thread (2027-01-02).
 
 ### Contract: `hoocode:extension@0.1.0`
 
@@ -489,6 +489,7 @@ Reading: trimming halves the added build time (clean check, dev and release) and
 | 2026-11-20 | No replay after a mid-call helper death (review 9). The child retries with a fresh EnsureHelper only for connect failures and auth rejections before the request was sent; a mid-call disconnect returns an error saying it may or may not have run. |
 | 2026-11-20 | Tier C `dangerous` ignores `skip_permissions`; `act` follows Write/Edit denials (review 10). A `dangerous` tool asks (blocked where nobody can answer) unless `auto_allow` names it, even under `skip_permissions`. An `act` tool is denied where the mode denies Write or Edit, and asks elsewhere. |
 | 2026-11-20 | No shared tier C tools without a relay (review 11). Warm workers get no identity and are offered no shared tools; a child with no parent channel mints none. `EnsureHelper` for a `shared: false` plugin is refused before anything starts. |
+| 2027-01-02 | Tier C is back in the app-server, with a holder and a host for each session. Supersedes the row of 2026-11-20. |
 
 ## Open
 

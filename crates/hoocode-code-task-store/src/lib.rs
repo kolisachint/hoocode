@@ -185,6 +185,8 @@ pub struct Task {
     /// The tool call that started it, so its row in the chat can say how it
     /// stands.
     pub call: Option<String>,
+    /// The session that started it (its file), where a process holds more than one.
+    pub session: Option<PathBuf>,
 }
 
 /// `CreateTaskOptions`.
@@ -208,6 +210,8 @@ pub struct CreateTaskOptions {
     pub ended: Option<(TaskStatus, u64)>,
     /// See [`Task::call`].
     pub call: Option<String>,
+    /// See [`Task::session`].
+    pub session: Option<PathBuf>,
 }
 
 /// `TaskPatch`: `None` leaves a field alone, except `note`, where
@@ -500,6 +504,7 @@ impl TaskStore {
             log_path: options.log_path,
             reported_by: options.reported_by,
             call: options.call,
+            session: options.session,
         };
         state.next_id += 1;
         state.tasks.push(task.clone());
@@ -594,6 +599,7 @@ impl TaskStore {
                     log_path: options.log_path,
                     reported_by: options.reported_by,
                     call: options.call,
+                    session: options.session,
                 });
                 state.tasks.len() - 1
             }

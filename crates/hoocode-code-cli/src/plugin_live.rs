@@ -35,11 +35,6 @@ pub(crate) struct PluginToolSource {
     pub(crate) gate: Arc<dyn PermissionGate>,
     /// A subagent runs no plugin MCP server (`docs/design/subagents.md`).
     pub(crate) subagent: bool,
-    /// Tier C runs only in single-session processes. The app-server shares one
-    /// process across sessions with no per-session tier C state, so its
-    /// sessions pass false: no sync, no build, no hint publishing, no host
-    /// install (see `runtime::assemble_session`).
-    pub(crate) tier_c: bool,
     /// The session's tier C supervisor state (PL-18 slice 4a). One per root session, shared
     /// with the Shell env; subagents never use it (their tools come from `child_native`).
     pub(crate) native: Arc<NativeHolder>,
@@ -94,9 +89,7 @@ impl PluginSource for PluginToolSource {
         // every call would fail, so no shared tool is offered. Plain plugin MCP tools and
         // non-shared helpers stay absent, like the plugin MCP servers.
         let holder = self.native.clone();
-        // Without tier C (the app-server) the holder is never synced: no
-        // supervisor, and no hint publishing below.
-        if self.tier_c && !self.subagent {
+        if !self.subagent {
             let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner());
             for warning in holder.sync(&set, &settings) {
                 diagnostics.push((crate::args::DiagnosticKind::Warning, warning));
@@ -107,10 +100,7 @@ impl PluginSource for PluginToolSource {
         let relay_up = !self.subagent
             || hoocode_code_subagents::instance::clearance_relay()
                 .is_some_and(|relay| relay.can_ensure());
-        // Tier C tools are built only where tier C runs (the app-server
-        // registers none).
-        let tier_c_tools = self.tier_c && (!self.subagent || relay_up);
-        if tier_c_tools {
+        if relay_up {
             // The D2 hints are process-wide and `set_native_hints` replaces the
             // whole map, so publish once for every trusted helper here (root:
             // all; subagent: shared only), before the per-plugin loop below.
@@ -131,7 +121,11 @@ impl PluginSource for PluginToolSource {
                         && (!self.subagent || entry.helper.spec.shared)
                 })
                 .collect();
-            crate::native_tools::publish_hints(&hint_entries);
+            if self.subagent {
+                crate::native_tools::publish_hints(&hint_entries);
+            } else {
+                holder.publish(&hint_entries);
+            }
         }
         let mut taken_acc: Vec<(String, ToolOrigin)> = taken.to_vec();
         taken_acc.extend(tools.iter().map(|t| (t.name.clone(), t.origin.clone())));
@@ -148,7 +142,7 @@ impl PluginSource for PluginToolSource {
                 &mut diagnostics,
             );
             taken_acc.extend(wasm.iter().map(|t| (t.name.clone(), t.origin.clone())));
-            let native_defs = if !tier_c_tools {
+            let native_defs = if !relay_up {
                 Vec::new()
             } else if self.subagent {
                 crate::native_child::build_shared(
@@ -250,7 +244,6 @@ mod tests {
             ))),
             gate: Arc::new(AllowAll),
             subagent: false,
-            tier_c: true,
             native: crate::native_tools::NativeHolder::new(),
             child_native: Arc::new(super::super::native_child::ChildNativeState::new()),
         }
@@ -722,26 +715,25 @@ mod tests {
         hoocode_code_plugins::set_current(hoocode_code_plugins::PluginSet::default());
     }
 
-    /// Without tier C (the app-server) the source registers no native tools
-    /// and never syncs the holder: no supervisor, and no hint publishing.
+    /// One session of many (the app-server) gets its native tools, and one that has none left
+    /// takes no hint from the others: without its hint a `dangerous` tool would run unasked.
     #[test]
-    fn app_server_registers_no_native_tools() {
+    fn a_session_among_many_never_takes_back_anothers_hints() {
         let dir = tempfile::tempdir().unwrap();
-        write_native_plugin(&dir.path().join("plugins"), "sh", true, "shared_echo");
-        let set = native_set(dir.path());
-        hoocode_code_plugins::set_current(set);
-        let mut source = source(true);
-        source.tier_c = false;
-        let (tools, _) = source.tools(&[]);
-        assert!(
-            tools.is_empty(),
-            "app-server sessions register no native tools: {tools:?}"
-        );
-        assert!(
-            source.native.supervisor().is_none(),
-            "the holder is never synced without tier C"
-        );
+        hoocode_code_plugins::set_current(native_set(dir.path()));
+        let among_many = |owner: &str| PluginToolSource {
+            native: crate::native_tools::NativeHolder::owned_by(owner.into()),
+            ..source(true)
+        };
+        let (tools, _) = among_many("s1").tools(&[]);
+        assert_eq!(tools.len(), 2, "the session has its tools: {tools:?}");
+        let hint = || hoocode_code_permissions::native_hint_for("sh", "shared_echo");
+        assert!(hint().is_some());
+
         hoocode_code_plugins::set_current(hoocode_code_plugins::PluginSet::default());
+        let (tools, _) = among_many("s2").tools(&[]);
+        assert!(tools.is_empty(), "{tools:?}");
+        assert!(hint().is_some(), "the first session still has the tool");
     }
 
     /// A headless fail-closed relay is no parent channel: a child of an rpc

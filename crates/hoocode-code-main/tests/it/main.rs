@@ -1,3 +1,4 @@
+mod app_server_subagents;
 mod approval_note;
 mod built_in_tools;
 mod detached_park;

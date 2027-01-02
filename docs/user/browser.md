@@ -56,6 +56,9 @@ text goes to a file the agent can search.
 If Chrome is missing or stops, the next call says why. Put it right and ask again: there is no
 need to restart hoocode.
 
+In an app built on `hoocode app-server`, each thread has its own browser. One browser at a time
+has your saved logins; another that runs beside it starts without them.
+
 Limits: 4 tabs per agent, 24 per helper. A tab idle for 10 minutes closes.
 
 ## Settings

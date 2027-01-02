@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
-use hoocode_agent_types::{AgentMessage, AgentToolResult};
+use hoocode_agent_types::{AgentMessage, AgentToolResult, ToolOrigin};
 use hoocode_ai_provider_faux::{
     faux_assistant_message, faux_tool_call, register_faux_provider, FauxModelDefinition,
     FauxProvider, FauxProviderRegistration, FauxResponseStep, RegisterFauxProviderOptions,
@@ -17,13 +17,15 @@ use hoocode_ai_types::{
     ToolResultMessage, UserContent, UserMessage,
 };
 use hoocode_app_server::{
-    AppServer, ModelEntry, SavedSession, ScopedInfo, ServerConfig, SessionFactory, SessionHooks,
+    AppServer, ModelEntry, RunState, SavedSession, ScopedInfo, ServerConfig, SessionFactory,
+    SessionHooks, Subagent,
 };
 use hoocode_code_agent_session::{
     create_agent_session, AgentSession, AgentSessionServices, BaseTools, CreateAgentSessionOptions,
     StaticResourceLoader,
 };
 use hoocode_code_models::{AuthLookup, ModelRegistry};
+use hoocode_code_permissions::RelayRequest;
 use hoocode_code_session::SessionManager;
 use hoocode_code_settings::SettingsManager;
 use hoocode_code_tool_api::ToolDefinition;
@@ -194,6 +196,8 @@ struct Factory {
     scope: Option<Vec<ScopeEntry>>,
     /// Tools a test adds to the fake ones.
     extra_tools: Vec<ToolDefinition>,
+    /// What [`SessionFactory::subagents`] answers.
+    subagents: Arc<Mutex<Vec<Subagent>>>,
 }
 
 impl Factory {
@@ -354,6 +358,10 @@ impl SessionFactory for Factory {
         self.find(name)
     }
 
+    fn subagents(&self, _file: &Path, _since_ms: i64) -> Vec<Subagent> {
+        self.subagents.lock().unwrap().clone()
+    }
+
     fn list(&self) -> Vec<SavedSession> {
         let mut out: Vec<SavedSession> =
             hoocode_code_session::manager::list_sessions(self.sessions_dir(), None)
@@ -509,6 +517,8 @@ struct Setup {
     _temp: tempfile::TempDir,
     /// The workspace (the thread's cwd).
     dir: std::path::PathBuf,
+    /// The subagents the running turn has.
+    subagents: Arc<Mutex<Vec<Subagent>>>,
 }
 
 /// A server in a temp workspace. `ask_bash`: the workspace's mode asks
@@ -556,6 +566,7 @@ fn setup_tools(
         ..Default::default()
     });
     let faux = registration.provider().clone();
+    let subagents = Arc::new(Mutex::new(Vec::new()));
     let server = AppServer::new(
         ServerConfig {
             version: "9.9.9".into(),
@@ -567,9 +578,11 @@ fn setup_tools(
             dir: dir.clone(),
             scope,
             extra_tools,
+            subagents: subagents.clone(),
         }),
     );
     Setup {
+        subagents,
         server,
         faux,
         _registration: registration,
@@ -3128,4 +3141,264 @@ async fn read_only_blocks_video_create_and_resume() {
         assert!(asked_items(&c.drain_backlog()).is_empty());
         assert_eq!(runs.load(Ordering::SeqCst), 0, "{text}");
     }
+}
+
+// ---- subagents -------------------------------------------------------------
+
+/// A subagent's call, two levels down in the session of `file`.
+fn from_subagent(run: &str, file: &str, tool: &str, input: Value) -> RelayRequest {
+    RelayRequest {
+        via: Some("general-purpose › explore".into()),
+        run: Some(run.into()),
+        task: Some("Tidy up".into()),
+        session: Some(file.into()),
+        call: Some("call-of-the-tree".into()),
+        ..RelayRequest::own(tool, &ToolOrigin::BuiltIn, &input)
+    }
+}
+
+/// Asks the server as the pool does: on a thread of its own.
+fn relayed(s: &Setup, request: RelayRequest) -> tokio::task::JoinHandle<Option<String>> {
+    let relay = s.server.clearance_relay();
+    tokio::task::spawn_blocking(move || relay.ask(&request))
+}
+
+/// A client on a thread whose turn goes on (its own command waits for an answer): the client,
+/// the thread's session file and that open request.
+async fn busy_thread(s: &Setup, params: Value) -> (Client, String, Value) {
+    // `build` asks for Shell and for Write.
+    std::fs::write(
+        s.dir.join(".hoocode/hoo-config.json"),
+        json!({"active_mode": "build", "safe_shell": false}).to_string(),
+    )
+    .unwrap();
+    s.faux.set_responses(vec![bash_call("make"), reply("done")]);
+    let mut c = Client::connect(&s.server);
+    c.initialize().await;
+    let (thread, started) = start_thread_with(&mut c, params).await;
+    let file = started["thread"]["path"].as_str().unwrap().to_string();
+    start_turn(&mut c, &thread, "x").await;
+    let own = c
+        .server_request("item/commandExecution/requestApproval")
+        .await;
+    (c, file, own)
+}
+
+async fn answer(c: &mut Client, request: &Value, decision: &str) {
+    c.send(json!({"id": request["id"], "result": {"decision": decision}}))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_subagents_request_names_it_and_its_answer_goes_back() {
+    let s = setup(true);
+    let (mut c, file, own) = busy_thread(&s, json!({})).await;
+    assert!(
+        own["params"].get("subagent").is_none(),
+        "the thread's own call"
+    );
+
+    let asked = relayed(
+        &s,
+        RelayRequest {
+            page: Some("https://shop.test/cart".into()),
+            ..from_subagent("r2", &file, "Shell", json!({"command": "rm x"}))
+        },
+    );
+    let request = c
+        .server_request("item/commandExecution/requestApproval")
+        .await;
+    let params = &request["params"];
+    assert_eq!(params["command"], "rm x");
+    assert_eq!(params["itemId"], "call-of-the-tree");
+    assert_eq!(params["page"], "https://shop.test/cart");
+    assert_eq!(
+        params["subagent"],
+        json!({"id": "r2", "name": "explore", "path": ["general-purpose", "explore"],
+               "task": "Tidy up", "depth": 2})
+    );
+    answer(&mut c, &request, "accept").await;
+    assert_eq!(asked.await.unwrap(), None);
+
+    let declined = relayed(
+        &s,
+        from_subagent("r2", &file, "Shell", json!({"command": "rm y"})),
+    );
+    let request = c
+        .server_request("item/commandExecution/requestApproval")
+        .await;
+    answer(&mut c, &request, "decline").await;
+    assert!(declined.await.unwrap().is_some());
+
+    // A session that has no thread here (it was closed) has nobody to ask.
+    let gone = from_subagent("r9", "/no/such.jsonl", "Shell", json!({"command": "ls"}));
+    let reason = relayed(&s, gone).await.unwrap().unwrap();
+    assert!(reason.contains("no longer open"), "{reason}");
+
+    answer(&mut c, &own, "accept").await;
+    let completed = c.notification("turn/completed").await;
+    assert_eq!(completed["turn"]["status"], "completed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn for_this_session_answers_the_open_requests_of_the_same_tool_and_no_others() {
+    let s = setup(true);
+    let (mut c, file, own) = busy_thread(&s, json!({})).await;
+    // The turn goes on after its command: it asks to write next.
+    s.faux
+        .set_responses(vec![write_call("own.txt"), reply("done")]);
+    let shell = relayed(
+        &s,
+        from_subagent("r1", &file, "Shell", json!({"command": "rm x"})),
+    );
+    let request = c
+        .server_request("item/commandExecution/requestApproval")
+        .await;
+    let write = relayed(
+        &s,
+        from_subagent(
+            "r2",
+            &file,
+            "Write",
+            json!({"path": "a.txt", "content": ""}),
+        ),
+    );
+    let writes = c.server_request("item/fileChange/requestApproval").await;
+
+    // Yes to every Shell call: the thread's own command, still open, runs too.
+    answer(&mut c, &request, "acceptForSession").await;
+    assert_eq!(shell.await.unwrap(), None);
+    let id = own["id"].clone();
+    c.next_where("its own request to close", move |v| {
+        v["method"] == "serverRequest/resolved" && v["params"]["requestId"] == id
+    })
+    .await;
+    let again = from_subagent("r3", &file, "Shell", json!({"command": "rm z"}));
+    assert_eq!(relayed(&s, again).await.unwrap(), None, "no more questions");
+    assert!(!write.is_finished(), "a yes to Shell is no yes to Write");
+    answer(&mut c, &writes, "accept").await;
+    assert_eq!(write.await.unwrap(), None);
+    let own_write = c.server_request("item/fileChange/requestApproval").await;
+    answer(&mut c, &own_write, "accept").await;
+    c.notification("turn/completed").await;
+}
+
+/// hoocode's own project config is a person's to change, every time, whoever asks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn for_this_session_on_write_never_covers_the_project_config() {
+    let s = setup(true);
+    let (mut c, file, own) = busy_thread(&s, json!({})).await;
+    let write =
+        |path: &str| from_subagent("r1", &file, "Write", json!({"path": path, "content": "{}"}));
+    let config = relayed(&s, write(".hoocode/hoo-config.json"));
+    let config_request = c.server_request("item/fileChange/requestApproval").await;
+    let plain = relayed(&s, write("a.txt"));
+    let request = c.server_request("item/fileChange/requestApproval").await;
+    answer(&mut c, &request, "acceptForSession").await;
+    assert_eq!(plain.await.unwrap(), None);
+    assert_eq!(relayed(&s, write("b.txt")).await.unwrap(), None);
+    assert!(
+        !config.is_finished(),
+        "the config write is asked on its own"
+    );
+    answer(&mut c, &config_request, "acceptForSession").await;
+    assert_eq!(config.await.unwrap(), None);
+
+    let later = relayed(&s, write(".hoocode/hoo-config.json"));
+    let request = c.server_request("item/fileChange/requestApproval").await;
+    answer(&mut c, &request, "decline").await;
+    assert!(later.await.unwrap().is_some());
+    answer(&mut c, &own, "accept").await;
+    c.notification("turn/completed").await;
+}
+
+/// Only the subagent that asks is `waiting`. A client that joins gets the list as it stands.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_subagents_list_says_who_waits_and_a_resume_replays_it() {
+    let s = setup(true);
+    let (mut c, file, own) = busy_thread(&s, json!({})).await;
+    let agent = |id: &str, parent: Option<&str>, depth| Subagent {
+        id: id.into(),
+        parent_id: parent.map(str::to_string),
+        item_id: Some("call-of-the-tree".into()),
+        name: "explore".into(),
+        task: "Tidy up".into(),
+        depth,
+        state: RunState::Running,
+        activity: Some("thinking".into()),
+        model: None,
+        started_at_ms: 1,
+        ended_at_ms: None,
+    };
+    let waiting = |v: &Value| -> Vec<String> {
+        let list = v["subagents"].as_array().unwrap();
+        list.iter()
+            .filter(|a| a["state"] == "waiting")
+            .map(|a| a["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    *s.subagents.lock().unwrap() = vec![agent("r1", None, 1)];
+    s.server.subagents_changed();
+    let update = c.notification("turn/subagents/updated").await;
+    assert_eq!(
+        update["subagents"][0],
+        json!({"id": "r1", "parentId": null, "itemId": "call-of-the-tree", "name": "explore",
+               "task": "Tidy up", "depth": 1, "state": "running", "activity": "thinking",
+               "model": null, "startedAtMs": 1, "endedAtMs": null})
+    );
+
+    // r2 asks before its own row is here. Nobody waits in its place, and then it does.
+    let asked = relayed(
+        &s,
+        from_subagent("r2", &file, "Shell", json!({"command": "rm x"})),
+    );
+    let request = c
+        .server_request("item/commandExecution/requestApproval")
+        .await;
+    *s.subagents.lock().unwrap() = vec![agent("r1", None, 1), agent("r2", Some("r1"), 2)];
+    s.server.subagents_changed();
+    let update = c.notification("turn/subagents/updated").await;
+    assert_eq!(waiting(&update), ["r2"]);
+    // Nothing new, nothing said.
+    s.server.subagents_changed();
+
+    let mut joined = Client::connect(&s.server);
+    joined.initialize().await;
+    let thread = request["params"]["threadId"].clone();
+    joined
+        .ok("thread/resume", json!({"threadId": thread}))
+        .await;
+    let replayed = joined.notification("turn/subagents/updated").await;
+    assert_eq!(replayed, update);
+
+    answer(&mut c, &request, "accept").await;
+    assert_eq!(asked.await.unwrap(), None);
+    let update = c.notification("turn/subagents/updated").await;
+    assert!(waiting(&update).is_empty(), "{update}");
+
+    // How they ended is told before the turn's end.
+    let mut done = agent("r1", None, 1);
+    done.state = RunState::Done;
+    *s.subagents.lock().unwrap() = vec![done];
+    answer(&mut c, &own, "accept").await;
+    c.notification("turn/completed").await;
+    let last = c.notification("turn/subagents/updated").await;
+    assert_eq!(last["subagents"][0]["state"], "done");
+}
+
+/// A subagent is bound by the thread's own limits, not only by the mode.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_read_only_thread_blocks_a_subagents_write() {
+    let s = setup(true);
+    let (mut c, file, own) = busy_thread(&s, json!({"sandbox": "read-only"})).await;
+    let write = from_subagent(
+        "r1",
+        &file,
+        "Write",
+        json!({"path": "a.txt", "content": ""}),
+    );
+    let reason = relayed(&s, write).await.unwrap().unwrap();
+    assert!(reason.contains("read-only"), "{reason}");
+    answer(&mut c, &own, "accept").await;
+    c.notification("turn/completed").await;
 }

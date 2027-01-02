@@ -30,8 +30,9 @@ use hoocode_code_agent_session::{
     AgentSession, AgentSessionEvent, PromptOptions, SessionSubscription,
 };
 use hoocode_code_permissions::{
-    evaluate, is_approval_tool, is_project_config_file, mutation_path, native_hint_for_origin,
-    writes_inside, ApprovalChannel, NativeToolHint, Verdict,
+    browser_page, evaluate, is_approval_tool, is_project_config_file, mutation_path,
+    native_hint_for_origin, writes_inside, ApprovalChannel, ClearanceRelay, NativeToolHint,
+    RelayRequest, Verdict,
 };
 use hoocode_code_tool_api::{ToolDefinition, ToolError};
 use hoocode_code_tools_optin::{AskOptionsHost, AskQuestion};
@@ -82,6 +83,16 @@ pub trait SessionFactory: Send + Sync + 'static {
     fn resolve_model(&self, _name: &str) -> Option<Model> {
         None
     }
+    /// The subagents the session in `file` has started since `since_ms` (epoch), at every depth
+    /// and in the order they started. Which of them wait for an approval is the server's to say,
+    /// so none is `waiting` here. The server reads them when told that something changed
+    /// ([`AppServer::subagents_changed`]) and when a turn ends.
+    fn subagents(&self, _file: &Path, _since_ms: i64) -> Vec<proto::Subagent> {
+        Vec::new()
+    }
+    /// The server is done with a session it got from [`create`](Self::create) or
+    /// [`open`](Self::open): what was made for it can go. Must not block.
+    fn closed(&self, _session: &AgentSession) {}
 }
 
 /// One model for `model/list`.
@@ -208,6 +219,8 @@ struct LoadedThread {
     server: Weak<Inner>,
     state: Mutex<ThreadState>,
     _subscription: Mutex<Option<SessionSubscription>>,
+    /// Held while the clients are told of the subagents (see `update_subagents`).
+    telling_subagents: Mutex<()>,
 }
 
 #[derive(Default)]
@@ -283,6 +296,8 @@ struct ActiveTurn {
     plan: Option<Vec<proto::TurnPlanStep>>,
     /// Files a built-in `Write` or `Edit` changed this turn, in order: its `resultFile` items.
     written: Vec<String>,
+    /// The turn's subagents as clients were last told.
+    subagents: Vec<proto::Subagent>,
 }
 
 impl ActiveTurn {
@@ -296,6 +311,11 @@ struct PendingRequest {
     /// The full request message, replayed to new subscribers.
     message: Value,
     answer: Answer,
+    /// An approval's session grant: `acceptForSession` on another call with the same one answers
+    /// this too. `None` for what is asked every time.
+    grant: Option<String>,
+    /// The run id of the subagent that asks. `None` for the thread's own calls.
+    asker: Option<String>,
 }
 
 /// Where a server request's answer goes.
@@ -704,6 +724,8 @@ impl LoadedThread {
 
     /// End the active turn and send `turn/completed`.
     fn finish_turn(&self, failure: Option<String>) {
+        // How its subagents ended: an update that was still due would come after the turn.
+        self.update_subagents();
         // The files the turn wrote, whatever its outcome, before it closes.
         let files = self
             .with_turn(|t| items::result_file_items(&t.id, &t.written))
@@ -767,8 +789,14 @@ impl LoadedThread {
 
     // --- approvals ------------------------------------------------------
 
-    /// Ask every subscriber; block until one answers or the turn ends.
-    fn ask(&self, call: &AgentToolCall) -> ApprovalDecision {
+    /// Ask every subscriber; block until one answers, the turn ends, or the subagent that asks
+    /// does. `asker` is set for a subagent's call; `grant` is what `acceptForSession` keeps.
+    fn ask(
+        &self,
+        call: &AgentToolCall,
+        asker: Option<&RelayRequest>,
+        grant: Option<String>,
+    ) -> ApprovalDecision {
         let Some(server) = self.server() else {
             return ApprovalDecision::Decline;
         };
@@ -778,6 +806,11 @@ impl LoadedThread {
         let request_id = RequestId::Integer(server.next_request.fetch_add(1, Ordering::SeqCst));
         let started_at_ms = now_ms();
         let cwd = self.session.cwd().to_string_lossy().into_owned();
+        let subagent = asker.map(asking_subagent);
+        let page = match asker {
+            Some(asker) => asker.page.clone(),
+            None => browser_page(&self.id, &call.origin, &call.arguments),
+        };
         let message = match items::tool_kind(&call.name, Some(&call.origin)) {
             items::ToolKind::FileChange => proto::request(
                 request_id.clone(),
@@ -792,6 +825,7 @@ impl LoadedThread {
                         hoocode_code_permissions::describe_tool(&call.name, &call.arguments)
                     )),
                     grant_root: None,
+                    subagent,
                 },
             ),
             kind => proto::request(
@@ -814,10 +848,12 @@ impl LoadedThread {
                     cwd: Some(cwd),
                     reason: (kind == items::ToolKind::Dynamic)
                         .then(|| format!("hoocode tool `{}`", call.name)),
+                    subagent,
+                    page,
                 },
             ),
         };
-        let (tx, rx) = oneshot::channel();
+        let (tx, mut rx) = oneshot::channel();
         let subscribers: Vec<ConnectionId> = {
             let mut state = lock(&self.state);
             // Checked under the same lock interrupt takes to deny approvals,
@@ -825,26 +861,165 @@ impl LoadedThread {
             if state.turn.as_ref().is_none_or(ActiveTurn::stopping) {
                 return ApprovalDecision::Decline;
             }
+            // Another call's "for this session" may have come since `grant` was looked up.
+            if grant
+                .as_ref()
+                .is_some_and(|grant| state.session_grants.contains(grant))
+            {
+                return ApprovalDecision::Accept;
+            }
             state.pending.insert(
                 request_id.clone(),
                 PendingRequest {
                     message: message.clone(),
                     answer: Answer::Approval(tx),
+                    grant,
+                    asker: asker.and_then(|asker| asker.run.clone()),
                 },
             );
             state.subscribers.iter().copied().collect()
         };
         lock(&server.state)
             .requests
-            .insert(request_id, self.id.clone());
+            .insert(request_id.clone(), self.id.clone());
         self.notify_status();
         server.send_to(&subscribers, &message, None);
+        if asker.is_some() {
+            self.update_subagents();
+        }
+        let runtime = server.runtime.clone();
         drop(server);
 
-        let decision =
-            tokio::task::block_in_place(|| rx.blocking_recv()).unwrap_or(ApprovalDecision::Decline);
+        let decision = tokio::task::block_in_place(|| match asker {
+            None => rx.blocking_recv().ok(),
+            Some(asker) => loop {
+                match runtime.block_on(async { tokio::time::timeout(ASKER_POLL, &mut rx).await }) {
+                    Ok(answer) => break answer.ok(),
+                    Err(_) if asker.cancelled.load(Ordering::SeqCst) => break None,
+                    Err(_) => {}
+                }
+            },
+        });
+        // The subagent ended while it waited: the question leaves the clients' screens.
+        self.take_back(&request_id);
         self.notify_status();
-        decision
+        if asker.is_some() {
+            self.update_subagents();
+        }
+        decision.unwrap_or(ApprovalDecision::Decline)
+    }
+
+    /// Withdraws server request `id` if it is still open, so a late answer is ignored.
+    fn take_back(&self, id: &RequestId) {
+        if lock(&self.state).pending.remove(id).is_none() {
+            return;
+        }
+        if let Some(server) = self.server() {
+            lock(&server.state).requests.remove(id);
+        }
+        self.notify_resolved(id);
+    }
+
+    fn notify_resolved(&self, id: &RequestId) {
+        self.notify(
+            methods::SERVER_REQUEST_RESOLVED,
+            &proto::ServerRequestResolvedNotification {
+                thread_id: self.id.clone(),
+                request_id: id.clone(),
+            },
+        );
+    }
+
+    /// The person allowed every call of `grant` in this thread: the open requests it covers,
+    /// of other subagents mostly, run without asking once more.
+    fn accept_waiting(&self, grant: &str) {
+        let covered: Vec<(RequestId, PendingRequest)> = {
+            let mut state = lock(&self.state);
+            let ids: Vec<RequestId> = state
+                .pending
+                .iter()
+                .filter(|(_, request)| request.grant.as_deref() == Some(grant))
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| state.pending.remove_entry(&id))
+                .collect()
+        };
+        for (id, request) in covered {
+            if let Some(server) = self.server() {
+                lock(&server.state).requests.remove(&id);
+            }
+            if let Answer::Approval(tx) = request.answer {
+                let _ = tx.send(ApprovalDecision::Accept);
+            }
+            self.notify_resolved(&id);
+        }
+    }
+
+    // --- subagents ------------------------------------------------------
+
+    /// Tells the clients how the running turn's subagents stand, if that changed.
+    fn update_subagents(&self) {
+        let Some(server) = self.server() else { return };
+        let Some(file) = self.session.session_file() else {
+            return;
+        };
+        let Some(since) = self.with_turn(|t| t.started_ms) else {
+            return;
+        };
+        // Read, kept and sent under one lock, so two updates cannot swap places.
+        let _in_order = lock(&self.telling_subagents);
+        let mut now = server.factory.subagents(&file, since);
+        // Who waits for the person is known here: the agents above only pass the question on.
+        {
+            let state = lock(&self.state);
+            let asking = |id: &str| {
+                state
+                    .pending
+                    .values()
+                    .any(|p| p.asker.as_deref() == Some(id))
+            };
+            for agent in now.iter_mut() {
+                if agent.state == RunState::Running && asking(&agent.id) {
+                    agent.state = RunState::Waiting;
+                }
+            }
+        }
+        let changed = self.with_turn(|t| {
+            (t.started_ms == since && t.subagents != now).then(|| {
+                t.subagents = now.clone();
+                t.id.clone()
+            })
+        });
+        if let Some(Some(turn_id)) = changed {
+            self.notify(
+                methods::TURN_SUBAGENTS_UPDATED,
+                &self.subagents_message(turn_id, now),
+            );
+        }
+    }
+
+    fn subagents_message(
+        &self,
+        turn_id: String,
+        subagents: Vec<proto::Subagent>,
+    ) -> proto::TurnSubagentsUpdatedNotification {
+        proto::TurnSubagentsUpdatedNotification {
+            thread_id: self.id.clone(),
+            turn_id,
+            subagents,
+        }
+    }
+
+    /// The running turn's subagents, for a client that just joined.
+    fn open_subagents_message(&self) -> Option<Value> {
+        let (turn_id, subagents) = self.with_turn(|t| (t.id.clone(), t.subagents.clone()))?;
+        (!subagents.is_empty()).then(|| {
+            proto::notification(
+                methods::TURN_SUBAGENTS_UPDATED,
+                &self.subagents_message(turn_id, subagents),
+            )
+        })
     }
 
     /// A client answered server request `id` (`None`: an error reply). First answer wins.
@@ -864,13 +1039,7 @@ impl LoadedThread {
                 let _ = tx.send(result);
             }
         }
-        self.notify(
-            methods::SERVER_REQUEST_RESOLVED,
-            &proto::ServerRequestResolvedNotification {
-                thread_id: self.id.clone(),
-                request_id: id.clone(),
-            },
-        );
+        self.notify_resolved(id);
     }
 
     fn pending_request_messages(&self) -> Vec<Value> {
@@ -905,6 +1074,8 @@ impl LoadedThread {
                 PendingRequest {
                     message: message.clone(),
                     answer: answer(tx),
+                    grant: None,
+                    asker: None,
                 },
             );
             state.subscribers.iter().copied().collect()
@@ -929,18 +1100,7 @@ impl LoadedThread {
             })
         });
         // Aborted: take the request back so a late answer is ignored.
-        if lock(&self.state).pending.remove(&request_id).is_some() {
-            if let Some(server) = self.server() {
-                lock(&server.state).requests.remove(&request_id);
-            }
-            self.notify(
-                methods::SERVER_REQUEST_RESOLVED,
-                &proto::ServerRequestResolvedNotification {
-                    thread_id: self.id.clone(),
-                    request_id,
-                },
-            );
-        }
+        self.take_back(&request_id);
         self.notify_status();
         result
     }
@@ -1301,6 +1461,14 @@ impl ServerGate {
 
 impl PermissionGate for ServerGate {
     fn request(&self, call: &AgentToolCall) -> PermissionDecision {
+        self.decide(call, None)
+    }
+}
+
+impl ServerGate {
+    /// The thread's answer to `call`: its own agent's, or with `asker` a subagent's, which gets
+    /// the same policy, sandbox and grants.
+    fn decide(&self, call: &AgentToolCall, asker: Option<&RelayRequest>) -> PermissionDecision {
         let thread = lock(&self.thread).upgrade();
         let policy = thread
             .as_ref()
@@ -1369,10 +1537,15 @@ impl PermissionGate for ServerGate {
                     grant_key(call)
                 };
                 let once = policy.approval == proto::ApprovalPolicy::OnFirstRequest;
+                // Every video create asks, and so does every change to hoocode's own project
+                // config: no grant covers one.
+                let grant = (!is_video_call(call) && !self.is_config_write(call)).then_some(grant);
                 {
                     let state = lock(&thread.state);
-                    // Every video create asks: no grant covers one.
-                    if state.session_grants.contains(&grant) && !is_video_call(call) {
+                    if grant
+                        .as_ref()
+                        .is_some_and(|g| state.session_grants.contains(g))
+                    {
                         return PermissionDecision::Grant;
                     }
                     // `on-first-request`: after one yes, the thread runs what the mode would ask
@@ -1386,7 +1559,7 @@ impl PermissionGate for ServerGate {
                         return PermissionDecision::Grant;
                     }
                 }
-                match thread.ask(call) {
+                match thread.ask(call, asker, grant.clone()) {
                     ApprovalDecision::Accept | ApprovalDecision::AcceptWithAmendment => {
                         if once {
                             lock(&thread.state).accepted_once = true;
@@ -1394,22 +1567,31 @@ impl PermissionGate for ServerGate {
                         PermissionDecision::Grant
                     }
                     ApprovalDecision::AcceptForSession => {
-                        let mut state = lock(&thread.state);
-                        if !is_video_call(call) {
-                            state.session_grants.insert(grant);
+                        {
+                            let mut state = lock(&thread.state);
+                            state.session_grants.extend(grant.clone());
+                            if once {
+                                state.accepted_once = true;
+                            }
                         }
-                        if once {
-                            state.accepted_once = true;
+                        if let Some(grant) = grant {
+                            thread.accept_waiting(&grant);
                         }
                         PermissionDecision::Grant
                     }
+                    // A subagent's declined call is no item of this thread: its `Agent` call
+                    // goes on.
                     ApprovalDecision::Decline => {
-                        thread.with_turn(|t| t.declined.insert(call.id.clone()));
+                        if asker.is_none() {
+                            thread.with_turn(|t| t.declined.insert(call.id.clone()));
+                        }
                         deny()
                     }
                     ApprovalDecision::Cancel => {
                         thread.with_turn(|t| {
-                            t.declined.insert(call.id.clone());
+                            if asker.is_none() {
+                                t.declined.insert(call.id.clone());
+                            }
                             t.cancel_requested = true;
                         });
                         thread.close_all_requests();
@@ -1421,6 +1603,63 @@ impl PermissionGate for ServerGate {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Who asks, for the person who answers.
+fn asking_subagent(asker: &RelayRequest) -> proto::AskingSubagent {
+    let path = asker.agents();
+    proto::AskingSubagent {
+        id: asker.run.clone().unwrap_or_default(),
+        name: path.last().cloned().unwrap_or_default(),
+        task: asker.task.clone(),
+        depth: path.len() as u32,
+        path,
+    }
+}
+
+/// How often a waiting request looks whether the subagent that asks is still there.
+const ASKER_POLL: Duration = Duration::from_millis(200);
+
+/// Why a subagent's call is denied when its session has no thread here.
+const NO_THREAD: &str = "Tool needs approval, but the session that started this subagent is no longer open, so nobody can be asked.";
+
+/// Decides the gated calls that subagents ask about, as the thread that started them would
+/// decide its own: the same policy, sandbox, grants and clients. One server holds many threads,
+/// and the request names the session it came from.
+struct ServerRelay {
+    server: Weak<Inner>,
+}
+
+impl ClearanceRelay for ServerRelay {
+    fn ask(&self, request: &RelayRequest) -> Option<String> {
+        let thread = self
+            .server
+            .upgrade()
+            .zip(request.session.as_deref())
+            .and_then(|(server, file)| server.thread_of_session(file));
+        let Some(thread) = thread else {
+            return Some(NO_THREAD.into());
+        };
+        let gate = ServerGate {
+            cwd: thread.session.cwd().to_path_buf(),
+            thread: Mutex::new(Arc::downgrade(&thread)),
+        };
+        let call = AgentToolCall {
+            // The thread's own `Agent` call, which the clients know.
+            id: request
+                .call
+                .clone()
+                .or_else(|| request.run.clone())
+                .unwrap_or_default(),
+            name: request.tool.clone(),
+            arguments: request.input.clone(),
+            origin: request.origin.clone(),
+        };
+        match gate.decide(&call, Some(request)) {
+            PermissionDecision::Grant | PermissionDecision::GrantAlways => None,
+            PermissionDecision::Deny { reason } => Some(reason),
         }
     }
 }
@@ -1449,6 +1688,23 @@ impl AppServer {
         }
     }
 
+    /// Who decides the calls that the threads' subagents ask about. Install it with
+    /// `hoocode_code_subagents::instance::set_clearance_relay`.
+    pub fn clearance_relay(&self) -> Arc<dyn ClearanceRelay> {
+        Arc::new(ServerRelay {
+            server: Arc::downgrade(&self.inner),
+        })
+    }
+
+    /// Something about a subagent changed: threads with a running turn tell their clients.
+    pub fn subagents_changed(&self) {
+        let threads: Vec<Arc<LoadedThread>> =
+            lock(&self.inner.state).threads.values().cloned().collect();
+        for thread in threads {
+            thread.update_subagents();
+        }
+    }
+
     /// The transport-facing side.
     pub fn handler(&self) -> Arc<dyn MessageHandler> {
         Arc::new(self.clone())
@@ -1469,6 +1725,7 @@ impl AppServer {
             }
             // Calls the abort could not settle in time get a result too.
             thread.session.close_unanswered_tool_calls();
+            self.inner.factory.closed(&thread.session);
         }
     }
 }
@@ -1568,6 +1825,14 @@ impl Inner {
         lock(&self.state).threads.get(id).cloned()
     }
 
+    /// The loaded thread whose session is saved in `file`.
+    fn thread_of_session(&self, file: &Path) -> Option<Arc<LoadedThread>> {
+        let threads: Vec<Arc<LoadedThread>> = lock(&self.state).threads.values().cloned().collect();
+        threads
+            .into_iter()
+            .find(|t| t.session.session_file().as_deref() == Some(file))
+    }
+
     /// Unload an idle thread nobody is subscribed to. Its session file stays.
     fn unload_if_unused(&self, id: &str) {
         let Some(thread) = self.thread(id) else {
@@ -1581,6 +1846,7 @@ impl Inner {
         }
         lock(&self.state).threads.remove(id);
         thread.session.dispose();
+        self.factory.closed(&thread.session);
     }
 
     fn handle_answer(&self, id: &RequestId, result: Option<Value>) {
@@ -1696,6 +1962,7 @@ impl Inner {
         let id = session.session_id();
         if let Some(existing) = self.thread(&id) {
             session.dispose();
+            self.factory.closed(&session);
             return Ok(existing);
         }
         let thread = Arc::new(LoadedThread {
@@ -1708,6 +1975,7 @@ impl Inner {
                 ..Default::default()
             }),
             _subscription: Mutex::new(None),
+            telling_subagents: Mutex::new(()),
         });
         *lock(&gate.thread) = Arc::downgrade(&thread);
         *lock(&ask.thread) = Arc::downgrade(&thread);
@@ -1960,6 +2228,7 @@ impl Inner {
             return vec![];
         };
         let mut messages = thread.pending_request_messages();
+        messages.extend(thread.open_subagents_message());
         messages.extend(thread.plan_messages());
         messages
     }
@@ -2103,6 +2372,7 @@ impl Inner {
                 error: None,
                 plan: None,
                 written: Vec::new(),
+                subagents: Vec::new(),
             });
         }
         let applied = self

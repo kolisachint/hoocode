@@ -139,6 +139,36 @@ impl RunState {
     }
 }
 
+/// One subagent of a running turn (`turn/subagents/updated`, ours).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Subagent {
+    /// Unique to the run, and the same in every message about it.
+    pub id: String,
+    /// The subagent that started it. `null`: the thread's own agent did.
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    /// The thread's own `Agent` call it belongs to, at any depth.
+    #[serde(default)]
+    pub item_id: Option<String>,
+    /// The agent's name, such as `explore`.
+    pub name: String,
+    /// What it works on, in the words of the agent that started it.
+    pub task: String,
+    /// 1 for a subagent of the thread's own agent.
+    pub depth: u32,
+    /// `todo` (queued), `running`, `waiting` (it asks the person), `done`, `failed` or `stopped`.
+    pub state: RunState,
+    /// What it does now, such as `reading src/cart.js`. `null` when it has ended.
+    #[serde(default)]
+    pub activity: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    pub started_at_ms: i64,
+    #[serde(default)]
+    pub ended_at_ms: Option<i64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TurnStatus {

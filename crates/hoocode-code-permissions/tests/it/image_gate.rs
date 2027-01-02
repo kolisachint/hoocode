@@ -4,7 +4,6 @@
 
 use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use hoocode_agent_types::ToolOrigin;
@@ -491,11 +490,7 @@ fn a_headless_relay_blocks_image_unless_auto_allowed() {
     let dir = tempfile::tempdir().unwrap();
     let request = RelayRequest {
         via: Some("explore".into()),
-        run: None,
-        tool: "Image".into(),
-        origin: built_in(),
-        input: image_input(),
-        cancelled: Arc::new(AtomicBool::new(false)),
+        ..RelayRequest::own("Image", &built_in(), &image_input())
     };
     let relay = HeadlessClearanceRelay::new(dir.path().to_path_buf(), false);
     assert!(relay.ask(&request).is_some());

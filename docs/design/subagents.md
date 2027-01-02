@@ -116,6 +116,7 @@ Report: status (complete | partial | failed) · summary · files changed · comm
 | Write error | `result.json` written atomically. A failed write is logged and the child exits non-zero |
 | Group sweep | After a reaped child exits, its process group gets SIGTERM, then SIGKILL after grace |
 | Depth | A child at the cap gets no Agent tool and no delegation block (`subagents_allowed`, `hoocode-code-cli/src/runtime.rs`) |
+| Approval | A gated call in a child goes up its stdout (`clearance_request`), through every parent above it, to the process with the person. The answer comes back on stdin. The request names the chain (`via`), the run, its task and, for a browser call, the page. A child that no longer waits takes it back (`clearance_withdrawn`). The time a run waits for a person is not its own: its deadline and its wrap-up move by as long (2027-01-02) |
 
 ### Runs, handles, cancel
 
@@ -296,6 +297,9 @@ Decided 2026-11-25 (Decisions): the parked-call entry format, the follow view, `
 | 2026-12-17 | Token limit: always warn; grace turn for the summary instead of a mid-turn abort |
 | 2026-12-20 | A background resume is notified as a fresh background run is: the notice opens `label ("…") finished ●` and carries the glance line, keyed by the run's own id, so the report is delivered once (or found already read by AgentOutput). A foreground resume keeps the foreground shape. |
 | 2027-01-02 | Every run reports the work that it starts to the session above it, so a parent knows its whole tree while it runs (`live_tree.rs`). Before, a parent saw its own calls only. |
+| 2027-01-02 | An "always" on one card answers the other cards that it covers: several subagents mostly ask for the same kind of call at once. |
+| 2027-01-02 | Waiting for a person does not use up a run's deadline. Before, a card left open for an hour took that hour from the run. |
+| 2027-01-02 | The request line of a `Write` or `Edit` over 256 KB holds the path only. Over 4 MB (any tool) it is denied with "Split it into smaller calls". |
 
 Dispatch dirs are pruned (newest 50, older than 24 h dropped), so they are not kept for the whole session. Recover is view or resume on request, never automatic (TUI rule, 2026-10-09).
 

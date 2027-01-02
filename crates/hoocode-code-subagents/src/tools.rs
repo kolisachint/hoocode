@@ -262,7 +262,13 @@ fn mark_dispatch_failed(task_id: u64, run_id: &str) {
     crate::live_tree::close(run_id);
 }
 
-fn create_dispatch_task(call_id: &str, summary: &str, subagent_type: &str, run_id: &str) -> u64 {
+fn create_dispatch_task(
+    call_id: &str,
+    summary: &str,
+    subagent_type: &str,
+    run_id: &str,
+    session: Option<&Path>,
+) -> u64 {
     task_store()
         .create(
             summary,
@@ -272,6 +278,7 @@ fn create_dispatch_task(call_id: &str, summary: &str, subagent_type: &str, run_i
                 agent: Some(run_id.to_string()),
                 linked_task_id: linked_todo_id(),
                 call: Some(call_id.to_string()),
+                session: session.map(Path::to_path_buf),
                 ..Default::default()
             },
         )
@@ -1082,7 +1089,13 @@ async fn execute_task_inner(
     if let Some(provider) = model.as_ref().map(|m| m.provider.clone()) {
         if let Some(exhaustion) = get_provider_exhaustion(&provider) {
             let run_id = new_dispatch_task_id();
-            let task_id = create_dispatch_task(&call_id, &summary, &subagent_type, &run_id);
+            let task_id = create_dispatch_task(
+                &call_id,
+                &summary,
+                &subagent_type,
+                &run_id,
+                parent_session.as_deref(),
+            );
             register_subagent_dispatch(&run_id, &label);
             task_store().update(
                 task_id,
@@ -1156,7 +1169,13 @@ async fn execute_task_inner(
         let run_id = new_dispatch_task_id();
         // This run continues the same session, so its label resumes that session too.
         subagent_inbox().bind_label_in(session.as_deref(), &label, &session_id);
-        let task_id = create_dispatch_task(&call_id, &summary, &subagent_type, &run_id);
+        let task_id = create_dispatch_task(
+            &call_id,
+            &summary,
+            &subagent_type,
+            &run_id,
+            parent_session.as_deref(),
+        );
         register_subagent_dispatch(&run_id, &label);
         set_status(task_id, TaskStatus::InProgress);
         announce_run(&call_id, &run_id, &subagent_type, &on_update);
@@ -1268,7 +1287,13 @@ async fn execute_task_inner(
     let pool_task_id = new_dispatch_task_id();
     // The label is what the model sees; it resumes this run's session.
     subagent_inbox().bind_label_in(session.as_deref(), &label, &pool_task_id);
-    let task_id = create_dispatch_task(&call_id, &summary, &subagent_type, &pool_task_id);
+    let task_id = create_dispatch_task(
+        &call_id,
+        &summary,
+        &subagent_type,
+        &pool_task_id,
+        parent_session.as_deref(),
+    );
     register_subagent_dispatch(&pool_task_id, &label);
     set_status(task_id, TaskStatus::InProgress);
     announce_run(&call_id, &pool_task_id, &subagent_type, &on_update);
@@ -1316,7 +1341,11 @@ async fn execute_task_inner(
         task_id: Some(pool_task_id.clone()),
         background: Some(is_background),
     };
-    let use_warm = warm_subagents_enabled(&ProcessEnv) && fork_session_file.is_none();
+    // A warm worker asks nobody, so a session whose own rules can be stricter than the config
+    // (an app-server thread) starts a process for every run.
+    let asks_about_all = std::env::var_os(hoocode_code_permissions::CONFIRM_ALL_ENV).is_some();
+    let use_warm =
+        warm_subagents_enabled(&ProcessEnv) && fork_session_file.is_none() && !asks_about_all;
 
     if is_background {
         // Notify-and-pull: the body stays in the inbox.

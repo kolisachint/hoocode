@@ -22,13 +22,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hoocode_ai_types::Model;
 use hoocode_code_models::ResolvedScoped;
-use hoocode_code_permissions::{ClearanceRelay, EnsureHelperAnswer, RelayRequest};
+use hoocode_code_permissions::{ClearanceRelay, EnsureHelperAnswer, RelayRequest, AGENT_SEPARATOR};
 use hoocode_code_resources::{
     load_agent_registry, AgentDefinition, AgentRegistry, AgentSource, LoadAgentRegistryOptions,
     MODEL_INHERIT,
 };
 use hoocode_code_rpc::JsonlLineReader;
 use hoocode_code_session::{append_custom_entry_to_file, subagents_dir, SUBAGENT_RUN_ENTRY};
+use hoocode_code_task_store::task_store;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use tokio::sync::{mpsc, oneshot};
@@ -146,7 +147,8 @@ pub trait NativeChildHost: Send + Sync {
     /// The extra child env for a new dispatch: the minted identity (spec D5).
     /// `None` when the session has no shared tier C helper (no identity is
     /// minted, no env is added).
-    fn child_env(&self, task_id: &str) -> Option<Vec<(String, String)>>;
+    /// `session` is the file of the session that starts the child.
+    fn child_env(&self, task_id: &str, session: Option<&Path>) -> Option<Vec<(String, String)>>;
     /// Ensure this process's connection for `plugin`, register the `task_id`
     /// child on it, and return the helper's socket path plus its resolved
     /// executable (so the child's Shell env gets the binary too; missing
@@ -495,8 +497,61 @@ struct PoolInner {
 struct ChildLink {
     /// Lines for the child's stdin; `None` when the runner has no stdin.
     stdin: Option<mpsc::Sender<String>>,
-    /// Set once the child has exited: its pending requests stop waiting.
-    gone: Arc<AtomicBool>,
+    /// The child's requests for approval that wait for an answer.
+    asks: Arc<Mutex<OpenAsks>>,
+    /// The session that started the run.
+    session: Option<PathBuf>,
+}
+
+/// Whether the screen says that a run waits for a person.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hold {
+    Asking,
+    Shown,
+    Answered,
+}
+
+/// An answer that comes this fast held nobody up: the screen does not show the wait.
+const QUICK_ANSWER: Duration = Duration::from_millis(300);
+
+/// One child's open requests, by id: a raised flag ends the wait.
+#[derive(Default)]
+struct OpenAsks {
+    /// The child has exited: nothing waits any more, now or later.
+    gone: bool,
+    open: HashMap<u64, Arc<AtomicBool>>,
+}
+
+impl ChildLink {
+    fn asks(&self) -> MutexGuard<'_, OpenAsks> {
+        self.asks.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Request `id` starts to wait. Its flag is up at once when the child is gone.
+    fn open(&self, id: u64) -> Arc<AtomicBool> {
+        let mut asks = self.asks();
+        let flag = Arc::new(AtomicBool::new(asks.gone));
+        asks.open.insert(id, flag.clone());
+        flag
+    }
+
+    /// Request `id` is answered, or taken back (`true` ends its wait).
+    fn close(&self, id: u64, withdrawn: bool) {
+        if let Some(flag) = self.asks().open.remove(&id) {
+            if withdrawn {
+                flag.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// The child exited: every wait ends, and so does any that starts later.
+    fn close_all(&self) {
+        let mut asks = self.asks();
+        asks.gone = true;
+        for (_, flag) in asks.open.drain() {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 /// `SubagentPool`. Cheap to clone; must be created inside a tokio runtime.
@@ -1653,7 +1708,7 @@ impl PoolInner {
         // calls would fail: without an identity it gets no shared tools).
         match self
             .native_host()
-            .and_then(|host| host.child_env(&task.task_id))
+            .and_then(|host| host.child_env(&task.task_id, task.parent_session_file.as_deref()))
         {
             Some(vars) => {
                 for (key, value) in vars {
@@ -1843,12 +1898,13 @@ impl PoolInner {
         let (mut stdout_rx, mut stderr_rx) = handle.take_streams();
         let link = ChildLink {
             stdin: handle.take_stdin(),
-            gone: Arc::new(AtomicBool::new(false)),
+            asks: Arc::default(),
+            session: task.parent_session_file.clone(),
         };
         if let Some(stdin) = &link.stdin {
             self.children().insert(task.task_id.clone(), stdin.clone());
         }
-        let gone = link.gone.clone();
+        let exited = link.clone();
         let captured = Arc::new(Mutex::new((String::new(), String::new())));
 
         let out_task = {
@@ -1896,7 +1952,7 @@ impl PoolInner {
         tokio::spawn(async move {
             let status = handle.wait().await;
             // Requests the child left unanswered stop waiting (and are denied).
-            gone.store(true, Ordering::SeqCst);
+            exited.close_all();
             inner.children().remove(&task.task_id);
             // Stdio may stay open in grandchildren: wait briefly for it.
             let _ = tokio::time::timeout(EXIT_STDIO_GRACE, async {
@@ -1970,6 +2026,11 @@ impl PoolInner {
             SubagentStdoutLine::Clearance(request) => {
                 self.relay_clearance(task_id, agent_type, &request, link)
             }
+            SubagentStdoutLine::ClearanceWithdrawn(request) => {
+                if let Some(id) = request.get("id").and_then(Value::as_u64) {
+                    link.close(id, true);
+                }
+            }
             SubagentStdoutLine::EnsureHelper(request) => self.relay_ensure(task_id, &request, link),
             SubagentStdoutLine::Ignore => {
                 // Not forwarded to the UI, but a model turn ending (message_end)
@@ -2025,19 +2086,39 @@ impl PoolInner {
             return deny("The permission relay request has no readable tool origin.");
         };
         let input = request.get("input").cloned().unwrap_or(Value::Null);
-        let label = agent_type.to_string();
-        let via = match request.get("via").and_then(Value::as_str) {
-            Some(deeper) => format!("{label} › {deeper}"),
-            None => label,
+        let text = |key: &str| request.get(key).and_then(Value::as_str).map(str::to_string);
+        let via = match text("via") {
+            Some(deeper) => format!("{agent_type}{AGENT_SEPARATOR}{deeper}"),
+            None => agent_type.to_string(),
         };
+        // This process's own row of the run: the `Agent` call that started it, and its task.
+        let row = task_store()
+            .list()
+            .into_iter()
+            .find(|row| row.agent.as_deref() == Some(task_id));
         // The run that asks: the deepest one, which the child names when it relays.
-        let run = request
-            .get("run")
-            .and_then(Value::as_str)
-            .map_or_else(|| task_id.to_string(), str::to_string);
+        let (run, working_on) = match text("run") {
+            Some(deeper) => (deeper, text("task")),
+            None => (
+                task_id.to_string(),
+                row.as_ref().map(|row| row.title.clone()),
+            ),
+        };
+        let asked = RelayRequest {
+            via: Some(via),
+            run: Some(run),
+            task: working_on,
+            session: link.session.clone(),
+            call: row.and_then(|row| row.call),
+            page: text("page"),
+            check: request.get("check") == Some(&Value::Bool(true)),
+            cancelled: link.open(id),
+            ..RelayRequest::own(&tool, &origin, &input)
+        };
         let subject = crate::live::subject_of(&tool, &input);
         let (inner, link_for_thread, task) = (self.clone(), link.clone(), task_id.to_string());
         let agent = agent_type.to_string();
+        let runtime = tokio::runtime::Handle::current();
         let started = hoocode_runtime::spawn_named_thread("hoocode-clearance", move || {
             let key = format!("clearance:{id}");
             let origin_value = serde_json::to_value(&origin).unwrap_or(Value::Null);
@@ -2051,17 +2132,35 @@ impl PoolInner {
             inner
                 .lifeguard
                 .record_tool_start(&task, &key, ToolLimit::Unlimited);
-            inner.emit("task_clearance", held(true));
-            let verdict = relay.ask(&RelayRequest {
-                via: Some(via),
-                run: Some(run),
-                tool: tool.clone(),
-                origin,
-                input,
-                cancelled: link_for_thread.gone.clone(),
-            });
+            let waiting = inner.lifeguard.wait_for_person(&task);
+            // A check is mostly answered at once, and then nobody was held up.
+            let hold = Arc::new(Mutex::new(Hold::Asking));
+            if asked.check {
+                let (inner, hold, event) = (inner.clone(), hold.clone(), held(true));
+                runtime.spawn(async move {
+                    tokio::time::sleep(QUICK_ANSWER).await;
+                    let mut hold = hold.lock().unwrap_or_else(|e| e.into_inner());
+                    if *hold == Hold::Asking {
+                        *hold = Hold::Shown;
+                        inner.emit("task_clearance", event);
+                    }
+                });
+            } else {
+                *hold.lock().unwrap_or_else(|e| e.into_inner()) = Hold::Shown;
+                inner.emit("task_clearance", held(true));
+            }
+            // The child waits for a line, so it gets one even when asking fails.
+            let verdict =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| relay.ask(&asked)))
+                    .unwrap_or_else(|_| Some("The question could not be asked.".into()));
+            drop(waiting);
+            link_for_thread.close(id, false);
             inner.lifeguard.record_tool_end(&task, &key);
-            inner.emit("task_clearance", held(false));
+            let mut hold = hold.lock().unwrap_or_else(|e| e.into_inner());
+            if std::mem::replace(&mut *hold, Hold::Answered) == Hold::Shown {
+                inner.emit("task_clearance", held(false));
+            }
+            drop(hold);
             if let Some(stdin) = &link_for_thread.stdin {
                 let _ = stdin.blocking_send(response_line(id, &verdict));
             }

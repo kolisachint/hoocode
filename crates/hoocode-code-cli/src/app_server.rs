@@ -12,6 +12,7 @@ use hoocode_app_server::{
 };
 use hoocode_code_agent_session::AgentSession;
 
+use crate::app_server_sessions;
 use crate::runtime::{app_server_auth, async_runtime, AppServerSessions};
 
 const USAGE: &str = "Usage: hoocode app-server [--listen URL] [hoocode options]
@@ -67,6 +68,14 @@ impl SessionFactory for AppServerSessions {
 
     fn resolve_model(&self, name: &str) -> Option<hoocode_ai_types::Model> {
         AppServerSessions::resolve_model(self, name)
+    }
+
+    fn subagents(&self, file: &Path, since_ms: i64) -> Vec<hoocode_app_server::Subagent> {
+        app_server_sessions::subagents(file, since_ms)
+    }
+
+    fn closed(&self, session: &AgentSession) {
+        AppServerSessions::closed(self, session);
     }
 }
 
@@ -135,6 +144,9 @@ pub fn run(argv: &[String], err: &mut dyn Write) -> i32 {
     // stdout carries the protocol in stdio mode; nothing else may print there.
     hoocode_code_agent_session::output_guard::take_over_stdout();
     crate::runtime::install_oauth_providers();
+    // A thread's own policy and sandbox bind its subagents too, so they ask about every call
+    // that could need approval. Children inherit this, at every depth.
+    std::env::set_var(hoocode_code_permissions::CONFIRM_ALL_ENV, "1");
 
     let sessions = AppServerSessions {
         args,
@@ -151,6 +163,9 @@ pub fn run(argv: &[String], err: &mut dyn Write) -> i32 {
     };
     let result = async_runtime().block_on(async move {
         let server = AppServer::new(config, Arc::new(sessions));
+        hoocode_code_subagents::instance::set_clearance_relay(Some(server.clearance_relay()));
+        let told = server.clone();
+        let _watch = app_server_sessions::watch_subagents(move || told.subagents_changed());
         let result = match listen {
             Listen::Stdio => {
                 transport::serve_stdio(server.handler()).await;
@@ -167,6 +182,7 @@ pub fn run(argv: &[String], err: &mut dyn Write) -> i32 {
             )),
         };
         server.shutdown().await;
+        app_server_sessions::close_all_sessions().await;
         result
     });
     // Write out what the shutdown persisted (the results for cut-short calls).

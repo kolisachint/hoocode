@@ -6,6 +6,7 @@
 //! being silently ignored.
 
 mod app_server;
+mod app_server_sessions;
 pub mod args;
 pub mod auth;
 mod bundled;

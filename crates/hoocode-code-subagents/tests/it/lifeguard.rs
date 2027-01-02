@@ -186,6 +186,36 @@ async fn emits_timeout_when_the_hard_timeout_is_exceeded() {
     let _ = child.wait();
 }
 
+/// A person who takes their time does not use up the run's: the deadline moves by the wait.
+#[tokio::test]
+async fn a_wait_for_a_person_moves_the_hard_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let guard = SubagentLifeguard::new(dir.path());
+    let timeouts = Arc::new(Mutex::new(0));
+    let sink = timeouts.clone();
+    guard.on_event(move |event| {
+        if let LifeguardEvent::Timeout { .. } = event {
+            *sink.lock().unwrap() += 1;
+        }
+    });
+    let mut child = sleeper();
+    guard.monitor("t1", "explore", child.id());
+    let waiting = guard.wait_for_person("t1");
+    guard.set_timeout_for_testing("t1", Duration::from_millis(50));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(*timeouts.lock().unwrap(), 0, "it waits for a person");
+    drop(waiting);
+    for _ in 0..100 {
+        if *timeouts.lock().unwrap() > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(*timeouts.lock().unwrap(), 1, "its own time still ends");
+    guard.dispose();
+    let _ = child.wait();
+}
+
 #[tokio::test]
 async fn untracks_a_process_on_exit() {
     let dir = tempfile::tempdir().unwrap();

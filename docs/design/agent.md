@@ -34,7 +34,7 @@ Numbers a contributor needs:
 |---|---|---|---|
 | `Read`, `Shell`, `Edit`, `Write` | `hoocode-code-tools-fs`, `hoocode-code-tool-bash` | on | Core four. The last core tool cannot be turned off. |
 | `WebFetch`, `WebSearch` | `hoocode-code-tool-web` | off (`enableWeb`, user settings) | See plugins.md Built-in web and browser. |
-| `BrowserOpen`, `BrowserSnapshot`, `BrowserAct`, `BrowserScreenshot`, `BrowserTabs`, `BrowserWait`, `BrowserNav`, `BrowserEval` | `hoocode-code-browser` | off (`enableBrowser`, user settings) | macOS and Linux. Not in the app-server. |
+| `BrowserOpen`, `BrowserSnapshot`, `BrowserAct`, `BrowserScreenshot`, `BrowserTabs`, `BrowserWait`, `BrowserNav`, `BrowserEval` | `hoocode-code-browser` | off (`enableBrowser`, user settings) | macOS and Linux. |
 | `AskUserQuestion` | `hoocode-code-tools-optin` `ask_options.rs` | on | Dialog host is the TUI, or `NoUi` outside it. |
 | `CronCreate`, `CronList`, `CronDelete` | `hoocode-code-scheduler` | on, interactive only | Never in print, json, rpc or subagent runs. |
 | `Agent`, `AgentOutput` | `hoocode-code-subagents` | on | `Agent` starts a subagent. `AgentOutput` reads its result. |
@@ -299,6 +299,17 @@ Gates read the origin, not the name: a plugin tool with one of these names is no
 - First answer wins. Every subscriber gets `serverRequest/resolved`. Late answers are ignored.
 - Interrupt, unload and shutdown deny every pending approval. A dropped connection does not deny. The request stays pending and is replayed to the next subscriber on `thread/resume`.
 - The gate runs `block_in_place`, so the runtime must be multi-thread.
+- `acceptForSession` also answers the thread's other open requests that it covers (same tool, other subagents mostly). Each one gets its `serverRequest/resolved`.
+- A request for a browser tool carries `page` (ours): the address the calling agent's tab was last seen at, from the helper's own answers. Absent when unknown.
+
+Subagents (2027-01-02):
+
+- A subagent's gated call is decided by the thread that started its tree, at any depth: same mode, `approvalPolicy`, `sandbox`, session grants and clients as the thread's own calls. `AppServer::clearance_relay` is the pool's `ClearanceRelay`. The request names the session file, so threads in one process do not mix. A session with no loaded thread denies with the reason.
+- What a child's own rules let run can still be the thread's to decide (`untrusted`, `read-only`), so an app-server process sets `HOOCODE_INTERNAL_APPROVALS_CONFIRM_ALL` for its children: they send those calls up too, marked `check`, and mostly get an answer with nobody asked.
+- The server request is the same as for the thread's own call, plus `subagent: {id, name, path, task, depth}` (ours; absent for the thread's own). `path` is every agent type from the top one to the one that asks. `itemId` is the thread's own `Agent` call above them all, since that is the item a client has.
+- `decline` answers that call only: the subagent goes on. `cancel` interrupts the whole turn. A subagent that ends, or a Stop, takes its open request back (`serverRequest/resolved`).
+- `turn/subagents/updated` (ours): `{threadId, turnId, subagents: [{id, parentId, itemId, name, task, depth, state, activity, model, startedAtMs, endedAtMs}]}`, the whole list each time, at most 4 a second and only when it changed. All depths, in start order. `state` is a `RunState` (`todo` waits for a slot, `waiting` has an open approval request). `activity` is a few words, `null` when there is nothing to say. The last one comes before `turn/completed`. A `thread/resume` during the turn replays it.
+- Browser and other native helpers: one holder, one host and one set of tabs for each thread. They end when the thread unloads.
 
 Client tools (`dynamicTools`, 2026-12-13):
 
@@ -421,6 +432,9 @@ rpc (`--mode rpc`):
 | 2027-01-02 | One model for each kind of work, in the words of the work (look-up, build, hard) and not of the model (fast, standard, capable). Measured live on Muse Ember with three chosen models: 11 of 12 kinds of work already got the right model. Work that had failed twice stayed on the building model 4 times of 4. With the rule written as two cases it went to the hard model 6 times of 6, and work that had failed once stayed 6 times of 6. |
 | 2027-01-02 | With nothing chosen, agents run on the main chat's model. Supersedes the pick at half price of the same day: the person could not see it, and a cheaper model is one key away in `/model`. |
 | 2027-01-02 | Esc on a reply leaves background calls running (`hoocode-agent-loop`), and calls that end together come back as one message. |
+| 2027-01-02 | App-server: a subagent's approval goes to the thread's clients, on Codex's own two requests with an added `subagent` object, not on a new method: an older client still shows and answers it. Before, it was denied with "no UI to ask". |
+| 2027-01-02 | App-server: `approvalPolicy` and `sandbox` bind a thread's subagents. Before, they bound the thread's own calls only, so a `read-only` thread could write through a subagent. |
+| 2027-01-02 | App-server: `turn/subagents/updated` is a whole list, as `turn/plan/updated` is, not one item for each subagent: a client draws it as it is and cannot miss a change. |
 
 ## Open
 

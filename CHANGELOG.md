@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: a subagent's approval reaches you (2027-01-02)
+- **In apps built on `hoocode app-server`, a subagent that needs your approval asks you,** however deep it runs. The request says which subagent asks and what it works on, and your answer goes back to that one. Before, it was refused without asking.
+- **A subagent keeps to its thread's limits.** In a read-only thread it could still write files.
+- **"Always" answers the other open questions that it covers.** Several subagents that asked for the same thing at once each needed an answer.
+- **"Always" for `Image`, given to a subagent, holds for the session.** It asked again for every picture.
+- **The time you take to answer no longer counts against a subagent's time limit.**
+- **A question goes away when the subagent behind it ends,** also when that one runs inside another subagent.
+
+### Added for apps on `hoocode app-server` (2027-01-02)
+- **`turn/subagents/updated`:** the subagents of a turn at every depth, with what each does, and which one waits for you.
+- **The browser tools work there,** when `enableBrowser` is on. Each thread has its own browser, and an approval names the web page.
+
 ### Fixed (2027-01-02)
 - **`BrowserSnapshot` right after a click reads the new page.** An agent that clicked a link or sent a form and looked at once got the old page's text under the new address. A click or Enter now also says where the tab went.
 

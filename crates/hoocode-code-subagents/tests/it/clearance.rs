@@ -12,11 +12,14 @@ use std::time::{Duration, Instant};
 use hoocode_code_permissions::{ClearanceRelay, EnsureHelperAnswer, RelayRequest};
 use hoocode_code_subagents::clearance::{
     ensure_request_line, ensure_response_line, ensure_response_line_full, parse_ensure_response,
-    parse_response, request_line, response_line, ChildRelay, NO_UI_REASON,
+    parse_response, request_line, response_line, withdrawn_line, ChildRelay, NO_UI_REASON,
 };
 use hoocode_code_subagents::pool::{SubagentPool, SubagentPoolOptions, SubagentPoolTask};
-use hoocode_code_subagents::runner::{ScriptedRunner, ScriptedStep};
+use hoocode_code_subagents::runner::{
+    BoxFuture, RunSpec, Runner, RunnerHandle, ScriptedRunner, ScriptedStep,
+};
 use serde_json::{json, Value};
+use tokio::sync::mpsc;
 
 // ---- the child's end -------------------------------------------------------
 
@@ -99,33 +102,35 @@ fn ask_on_thread(
 }
 
 fn shell(command: &str) -> RelayRequest {
-    RelayRequest {
-        via: None,
-        run: None,
-        tool: "Shell".into(),
-        origin: hoocode_agent_types::ToolOrigin::BuiltIn,
-        input: json!({"command": command}),
-        cancelled: Arc::new(AtomicBool::new(false)),
-    }
+    RelayRequest::own(
+        "Shell",
+        &hoocode_agent_types::ToolOrigin::BuiltIn,
+        &json!({"command": command}),
+    )
 }
 
 #[test]
 fn the_wire_format_round_trips() {
-    let builtin = hoocode_agent_types::ToolOrigin::BuiltIn;
     let line = request_line(
         7,
-        "Shell",
-        &builtin,
-        &json!({"command": "ls"}),
-        Some("explore t1"),
-        Some("t1"),
+        &RelayRequest {
+            via: Some("explore › plan".into()),
+            run: Some("t1".into()),
+            task: Some("Read the bills".into()),
+            page: Some("https://a.test/".into()),
+            // Of this process only: neither goes to the parent.
+            session: Some("/s.jsonl".into()),
+            call: Some("call_1".into()),
+            ..shell("ls")
+        },
     );
     let v: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(
         v,
         json!({"type": "clearance_request", "id": 7, "tool": "Shell",
                "origin": {"kind": "builtIn"},
-               "input": {"command": "ls"}, "via": "explore t1", "run": "t1"})
+               "input": {"command": "ls"}, "via": "explore › plan", "run": "t1",
+               "task": "Read the bills", "page": "https://a.test/"})
     );
     // An MCP tool's origin goes on the wire whole: the parent gates on it, not on the name.
     let mcp = hoocode_agent_types::ToolOrigin::Mcp {
@@ -135,19 +140,14 @@ fn the_wire_format_round_trips() {
     };
     let wire: Value = serde_json::from_str(&request_line(
         2,
-        "mcp__fs__read",
-        &mcp,
-        &json!({}),
-        None,
-        None,
+        &RelayRequest::own("mcp__fs__read", &mcp, &json!({})),
     ))
     .unwrap();
     assert_eq!(
         wire["origin"],
         json!({"kind": "mcp", "server": "fs", "tool": "read", "plugin": null})
     );
-    let no_via: Value =
-        serde_json::from_str(&request_line(1, "Edit", &builtin, &json!({}), None, None)).unwrap();
+    let no_via: Value = serde_json::from_str(&request_line(1, &shell("ls"))).unwrap();
     assert!(no_via.get("via").is_none());
 
     assert_eq!(parse_response(&response_line(7, &None)), Some((7, None)));
@@ -258,6 +258,16 @@ fn a_waiting_child_keeps_pinging_and_stops_when_cancelled() {
     cancelled.store(true, Ordering::SeqCst);
     let reason = waiting.join().unwrap().expect("denied");
     assert!(reason.contains("ended"), "{reason}");
+    // The parent hears that nobody waits, so the question leaves the person's screen.
+    let id = &wire.requests()[0]["id"];
+    assert!(
+        wire.lines().iter().any(|line| {
+            serde_json::from_str::<Value>(line)
+                .is_ok_and(|v| v["type"] == "clearance_withdrawn" && &v["id"] == id)
+        }),
+        "{:?}",
+        wire.lines()
+    );
 }
 
 // ---- the pool's end --------------------------------------------------------
@@ -307,7 +317,7 @@ impl ClearanceRelay for Parent {
     }
 }
 
-fn pool(runner: ScriptedRunner, cwd: &Path, relay: Option<Arc<Parent>>) -> SubagentPool {
+fn pool(runner: impl Runner + 'static, cwd: &Path, relay: Option<Arc<Parent>>) -> SubagentPool {
     isolate_agent_dir();
     SubagentPool::new(SubagentPoolOptions {
         runner: Some(Arc::new(runner)),
@@ -318,14 +328,7 @@ fn pool(runner: ScriptedRunner, cwd: &Path, relay: Option<Arc<Parent>>) -> Subag
 }
 
 fn child_asking(id: u64) -> ScriptedRunner {
-    let line = request_line(
-        id,
-        "Shell",
-        &hoocode_agent_types::ToolOrigin::BuiltIn,
-        &json!({"command": "rm -rf x"}),
-        None,
-        None,
-    );
+    let line = request_line(id, &shell("rm -rf x"));
     ScriptedRunner::new(vec![ScriptedStep {
         stdout: vec![format!("{line}\n")],
         hang: true,
@@ -385,6 +388,101 @@ async fn the_pool_relays_a_request_and_writes_the_verdict_to_the_childs_stdin() 
     assert_eq!(events[0]["tool"], "Shell");
     assert_eq!(events[0]["subject"], "rm -rf x");
     assert_eq!(events[1]["held"], false);
+    p.dispose();
+}
+
+/// A child that prints its lines and then lives until it is killed.
+struct LivingRunner {
+    lines: Vec<String>,
+    stdin: Arc<Mutex<Vec<String>>>,
+}
+
+struct LivingChild {
+    lines: Vec<String>,
+    stdin: Arc<Mutex<Vec<String>>>,
+    /// The open stdout: dropped by `kill`.
+    stdout: Option<mpsc::Sender<Vec<u8>>>,
+    ended: Arc<tokio::sync::Notify>,
+}
+
+impl Runner for LivingRunner {
+    fn spawn(&self, _spec: RunSpec) -> std::io::Result<Box<dyn RunnerHandle>> {
+        Ok(Box::new(LivingChild {
+            lines: self.lines.clone(),
+            stdin: self.stdin.clone(),
+            stdout: None,
+            ended: Arc::default(),
+        }))
+    }
+}
+
+impl RunnerHandle for LivingChild {
+    fn take_stdin(&mut self) -> Option<mpsc::Sender<String>> {
+        let (tx, mut rx) = mpsc::channel::<String>(16);
+        let log = self.stdin.clone();
+        tokio::spawn(async move {
+            while let Some(line) = rx.recv().await {
+                log.lock().unwrap().push(line);
+            }
+        });
+        Some(tx)
+    }
+
+    fn take_streams(&mut self) -> (mpsc::Receiver<Vec<u8>>, mpsc::Receiver<Vec<u8>>) {
+        let (out, stdout) = mpsc::channel(16);
+        for line in self.lines.drain(..) {
+            out.try_send(line.into_bytes()).unwrap();
+        }
+        self.stdout = Some(out);
+        (stdout, mpsc::channel(1).1)
+    }
+
+    fn wait(&mut self) -> BoxFuture<'static, std::io::Result<Option<i32>>> {
+        let ended = self.ended.clone();
+        Box::pin(async move {
+            ended.notified().await;
+            Ok(Some(0))
+        })
+    }
+
+    fn kill(&mut self) {
+        self.stdout = None;
+        self.ended.notify_one();
+    }
+
+    fn pid(&self) -> u32 {
+        0
+    }
+}
+
+/// The deeper subagent a child asks for can end while the child goes on. The question ends too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_withdrawn_request_ends_while_the_child_lives_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let stdin = Arc::new(Mutex::new(Vec::new()));
+    let runner = LivingRunner {
+        lines: vec![
+            format!("{}\n", request_line(4, &shell("rm -rf x"))),
+            format!("{}\n", request_line(5, &shell("rm -rf y"))),
+            format!("{}\n", withdrawn_line(4)),
+        ],
+        stdin: stdin.clone(),
+    };
+    let parent = Parent::new(None, true);
+    let p = pool(runner, dir.path(), Some(parent.clone()));
+    p.spawn(task()).unwrap();
+
+    let answered = || -> Vec<_> {
+        let lines = stdin.lock().unwrap();
+        lines.iter().filter_map(|l| parse_response(l)).collect()
+    };
+    wait_for("an answer", || (!answered().is_empty()).then_some(()));
+    wait_for("both questions", || {
+        (parent.asked.lock().unwrap().len() == 2).then_some(())
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    // The other question stays open.
+    assert_eq!(answered(), [(4, Some("run ended".to_string()))]);
     p.dispose();
 }
 
@@ -584,7 +682,7 @@ impl FakeHost {
 }
 
 impl NativeChildHost for FakeHost {
-    fn child_env(&self, task_id: &str) -> Option<Vec<(String, String)>> {
+    fn child_env(&self, task_id: &str, _session: Option<&Path>) -> Option<Vec<(String, String)>> {
         assert_eq!(task_id, "t1");
         Some(self.vars.clone())
     }

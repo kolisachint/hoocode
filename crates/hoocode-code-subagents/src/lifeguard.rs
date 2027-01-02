@@ -29,6 +29,9 @@
 //! down gracefully; here the host calls [`SubagentLifeguard::graceful_shutdown`]
 //! from its own signal handling, since a library must not take over signals.
 //!
+//! **A wait for a person is not the run's time.** The deadline moves by as long as the run's
+//! requests for approval were open ([`SubagentLifeguard::wait_for_person`]).
+//!
 //! **Hard deadline: one value for every agent type (2026-10-10, user decision).**
 //! The base is [`SUBAGENT_DEADLINE_MS`] (4 hours) unless the pool sets another
 //! through [`SubagentLimits`](crate::limits::SubagentLimits) (the
@@ -51,6 +54,7 @@ use serde_json::Value;
 use tokio::task::JoinHandle;
 
 use crate::agent_log::agent_log;
+use crate::clearance::{WaitClock, Waiting};
 
 /// Default hard deadline for every subagent, whatever its type.
 ///
@@ -97,6 +101,8 @@ pub const STALL_THRESHOLD_ENV: &str = "HOOCODE_SUBAGENT_STALL_MS";
 /// `subagentToolStallSeconds` setting and `HOOCODE_SUBAGENT_TOOL_STALL_MS`
 /// override it; see [`crate::limits`].
 pub const TOOL_IN_FLIGHT_STALL_MS: u64 = 30 * 60 * 1000;
+/// The least a deadline moves for a wait that is still open when it fires.
+const LEAST_TIME_GIVEN_BACK_MS: u64 = 1_000;
 /// Slack added to a tool's declared timeout before it counts as wedged: the
 /// tool kills itself at the declared time, and its end event follows.
 pub const TOOL_TIMEOUT_MARGIN_MS: u64 = 60_000;
@@ -711,6 +717,9 @@ struct State {
     timeouts: HashMap<String, JoinHandle<()>>,
     started_at: HashMap<String, u64>,
     base_timeout_ms: HashMap<String, u64>,
+    /// How long each run has waited for a person, and how much of that its deadline got back.
+    waits: HashMap<String, Arc<WaitClock>>,
+    given_back_ms: HashMap<String, u64>,
     last_check_at: u64,
     external_load: u64,
     /// Last forward progress (a turn or tool event), per task. Unlike
@@ -941,6 +950,17 @@ impl SubagentLifeguard {
 
     pub fn is_monitoring(&self, task_id: &str) -> bool {
         self.state().processes.contains_key(task_id)
+    }
+
+    /// The run waits for a person until the guard is dropped. Its deadline moves by as long.
+    pub fn wait_for_person(&self, task_id: &str) -> Waiting {
+        let clock = self
+            .state()
+            .waits
+            .entry(task_id.to_string())
+            .or_default()
+            .clone();
+        clock.begin()
     }
 
     /// A tool started in a monitored child. Counts as progress, and keeps the
@@ -1187,6 +1207,20 @@ impl SubagentLifeguard {
             if state.reaping.contains(task_id) {
                 return;
             }
+            // The time it waited for a person is not its own: it gets that time back.
+            let waited = state
+                .waits
+                .get(task_id)
+                .map_or(0, |clock| clock.total().as_millis() as u64);
+            let given = state.given_back_ms.get(task_id).copied().unwrap_or(0);
+            if waited > given {
+                state.given_back_ms.insert(task_id.to_string(), waited);
+                drop(state);
+                let handle =
+                    self.arm_timeout(task_id, (waited - given).max(LEAST_TIME_GIVEN_BACK_MS));
+                self.state().timeouts.insert(task_id.to_string(), handle);
+                return;
+            }
             // Under load, re-arm rather than kill, up to load_ceiling_ms(base).
             let now = now_ms();
             let started = state.started_at.get(task_id).copied().unwrap_or(now);
@@ -1195,7 +1229,7 @@ impl SubagentLifeguard {
                 .get(task_id)
                 .copied()
                 .unwrap_or(state.base_deadline_ms);
-            let elapsed = now.saturating_sub(started);
+            let elapsed = now.saturating_sub(started).saturating_sub(waited);
             let ceiling = load_ceiling_ms(base);
             let mult = state.load_multiplier();
             if mult > 1.0 && elapsed < ceiling {
@@ -1244,6 +1278,8 @@ impl SubagentLifeguard {
         state.tools_in_flight.remove(task_id);
         state.started_at.remove(task_id);
         state.base_timeout_ms.remove(task_id);
+        state.waits.remove(task_id);
+        state.given_back_ms.remove(task_id);
         state.reaping.remove(task_id);
     }
 
@@ -1295,6 +1331,8 @@ impl SubagentLifeguard {
             state.tools_in_flight.clear();
             state.started_at.clear();
             state.base_timeout_ms.clear();
+            state.waits.clear();
+            state.given_back_ms.clear();
             state.reaping.clear();
             state.reaped.clear();
             pids

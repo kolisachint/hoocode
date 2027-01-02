@@ -4,7 +4,8 @@
 
 use crate::jsonrpc::RequestId;
 use crate::types::{
-    SandboxPolicy, Thread, ThreadItem, ThreadStatus, Turn, TurnError, TurnPlanStep, UserInput,
+    SandboxPolicy, Subagent, Thread, ThreadItem, ThreadStatus, Turn, TurnError, TurnPlanStep,
+    UserInput,
 };
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,8 @@ pub mod methods {
     pub const AGENT_MESSAGE_DELTA: &str = "item/agentMessage/delta";
     /// The turn's plan changed (hoocode's `TodoWrite`): the whole list each time.
     pub const TURN_PLAN_UPDATED: &str = "turn/plan/updated";
+    /// The turn's subagents changed: the whole list each time (hoocode's own message).
+    pub const TURN_SUBAGENTS_UPDATED: &str = "turn/subagents/updated";
     pub const SERVER_REQUEST_RESOLVED: &str = "serverRequest/resolved";
     pub const ERROR: &str = "error";
 
@@ -450,6 +453,16 @@ pub struct TurnPlanUpdatedNotification {
     pub plan: Vec<TurnPlanStep>,
 }
 
+/// `turn/subagents/updated`, ours: every subagent the turn has started, at every depth, in the
+/// order they started.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnSubagentsUpdatedNotification {
+    pub thread_id: String,
+    pub turn_id: String,
+    pub subagents: Vec<Subagent>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerRequestResolvedNotification {
@@ -469,6 +482,24 @@ pub struct ErrorNotification {
 // ---------------------------------------------------------------------------
 // Server requests (approvals)
 
+/// The subagent an approval request comes from (`subagent`, ours). Absent when the thread's own
+/// agent asks.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskingSubagent {
+    /// The run that asks: its `id` in `turn/subagents/updated`.
+    pub id: String,
+    /// The agent's name, such as `explore`.
+    pub name: String,
+    /// The agents from the thread's own down to the one that asks, the last included.
+    pub path: Vec<String>,
+    /// What it works on, in the words of the agent that started it.
+    #[serde(default)]
+    pub task: Option<String>,
+    /// 1 for a subagent of the thread's own agent.
+    pub depth: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandExecutionRequestApprovalParams {
@@ -482,6 +513,12 @@ pub struct CommandExecutionRequestApprovalParams {
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The subagent that asks. `itemId` is then the thread's own `Agent` call that started it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent: Option<AskingSubagent>,
+    /// The web page a browser call acts on, as its agent last saw it (ours).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -495,6 +532,9 @@ pub struct FileChangeRequestApprovalParams {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant_root: Option<String>,
+    /// The subagent that asks. `itemId` is then the thread's own `Agent` call that started it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent: Option<AskingSubagent>,
 }
 
 /// The answer to an approval request. Amendment variants (objects such as
@@ -828,11 +868,31 @@ mod tests {
             command: Some("ls".into()),
             cwd: Some("/w".into()),
             reason: None,
+            subagent: None,
+            page: None,
         };
         assert_eq!(
-            serde_json::to_value(p).unwrap(),
+            serde_json::to_value(&p).unwrap(),
             json!({"threadId":"t","turnId":"u","itemId":"i","startedAtMs":5,"command":"ls","cwd":"/w"})
         );
+        let relayed = CommandExecutionRequestApprovalParams {
+            subagent: Some(AskingSubagent {
+                id: "r2".into(),
+                name: "explore".into(),
+                path: vec!["general-purpose".into(), "explore".into()],
+                task: Some("Read the bills".into()),
+                depth: 2,
+            }),
+            page: Some("https://a.test/".into()),
+            ..p
+        };
+        let value = serde_json::to_value(relayed).unwrap();
+        assert_eq!(
+            value["subagent"],
+            json!({"id":"r2","name":"explore","path":["general-purpose","explore"],
+                   "task":"Read the bills","depth":2})
+        );
+        assert_eq!(value["page"], "https://a.test/");
     }
 
     #[test]

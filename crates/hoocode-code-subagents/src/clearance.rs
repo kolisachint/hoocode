@@ -6,8 +6,12 @@
 //!
 //! - child stdout: `{"type":"clearance_request","id":7,"tool":"Shell","origin":{"kind":"builtIn"},
 //!   "input":{..}}`, plus `"via":"<subagent chain>"` when the call came from a deeper subagent
-//!   the child is relaying for, and `"run"` with that subagent's run id;
-//! - child stdin: `{"type":"clearance_response","id":7,"allow":false,"reason":".."}`.
+//!   the child is relaying for, `"run"` with that subagent's run id, `"task"` with what it works
+//!   on, `"page"` with the web page a browser call acts on, and `"check":true` when the child's
+//!   own rules let the call run and only the parent's may not;
+//! - child stdin: `{"type":"clearance_response","id":7,"allow":false,"reason":".."}`;
+//! - child stdout: `{"type":"clearance_withdrawn","id":7}` when nobody waits for the answer any
+//!   more (the deeper subagent ended), so the question leaves the person's screen too.
 //!
 //! The parent's own gate decides (its config rules, its session grants, its
 //! card), so an `always` answered once covers every subagent. Everything that
@@ -19,17 +23,18 @@ use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use hoocode_agent_types::ToolOrigin;
-use hoocode_code_permissions::{ClearanceRelay, EnsureHelperAnswer, RelayRequest};
+use hoocode_code_permissions::{mutation_path, ClearanceRelay, EnsureHelperAnswer, RelayRequest};
 use serde_json::{json, Value};
 
 /// `type` of the child's request line.
 pub const REQUEST_TYPE: &str = "clearance_request";
 /// `type` of the parent's answer line.
 pub const RESPONSE_TYPE: &str = "clearance_response";
+/// `type` of the child's line that takes a request back.
+pub const WITHDRAWN_TYPE: &str = "clearance_withdrawn";
 /// `type` of a child's EnsureHelper request line (spec D5): the child asks
 /// its parent for the socket path of a shared tier C helper.
 pub const ENSURE_REQUEST_TYPE: &str = "native_ensure_helper";
@@ -43,33 +48,46 @@ pub const NO_UI_REASON: &str =
 const PARENT_GONE: &str = "Tool needs approval, but the parent hoocode is no longer reachable.";
 /// Why a call is denied when the task ended while it waited.
 pub const CANCELLED_REASON: &str = "The subagent ended before the call was answered.";
+/// Why a call too large to relay is denied.
+const TOO_LARGE: &str =
+    "This call needs approval and is too large to ask about. Split it into smaller calls.";
 /// A request line larger than this is denied rather than relayed.
 const MAX_REQUEST_LINE: usize = 4 * 1024 * 1024;
+/// A file tool's request line larger than this names the file only.
+const LARGE_REQUEST_LINE: usize = 256 * 1024;
 /// How often a waiting request checks whether it was cancelled.
 const POLL: Duration = Duration::from_millis(250);
 
 /// The child's request line (without the newline). `origin` is where the tool comes from; the
-/// parent gates on it, never on the name.
-pub fn request_line(
-    id: u64,
-    tool: &str,
-    origin: &ToolOrigin,
-    input: &Value,
-    via: Option<&str>,
-    run: Option<&str>,
-) -> String {
+/// parent gates on it, never on the name. The session and the call that started the subagent
+/// stay out: they are the child's own, and the parent knows which of its own they came from.
+pub fn request_line(id: u64, request: &RelayRequest) -> String {
     let mut line = json!({
-        "type": REQUEST_TYPE, "id": id, "tool": tool,
-        "origin": serde_json::to_value(origin).unwrap_or(Value::Null), "input": input,
+        "type": REQUEST_TYPE, "id": id, "tool": request.tool,
+        "origin": serde_json::to_value(&request.origin).unwrap_or(Value::Null),
+        "input": request.input,
     });
     if let Some(map) = line.as_object_mut() {
-        for (key, value) in [("via", via), ("run", run)] {
+        for (key, value) in [
+            ("via", &request.via),
+            ("run", &request.run),
+            ("task", &request.task),
+            ("page", &request.page),
+        ] {
             if let Some(value) = value {
-                map.insert(key.into(), Value::String(value.to_string()));
+                map.insert(key.into(), Value::String(value.clone()));
             }
+        }
+        if request.check {
+            map.insert("check".into(), Value::Bool(true));
         }
     }
     line.to_string()
+}
+
+/// The child's line that takes request `id` back.
+pub fn withdrawn_line(id: u64) -> String {
+    json!({"type": WITHDRAWN_TYPE, "id": id}).to_string()
 }
 
 /// A child's EnsureHelper request line for `plugin` (spec D5): the parent
@@ -165,6 +183,60 @@ pub fn parse_response(line: &str) -> Option<(u64, Option<String>)> {
         ),
     };
     Some((id, verdict))
+}
+
+/// How long this process has waited for a person, which its time limit leaves out.
+pub fn own_wait() -> &'static Arc<WaitClock> {
+    static OWN: LazyLock<Arc<WaitClock>> = LazyLock::new(Arc::default);
+    &OWN
+}
+
+/// Time spent waiting for a person. Waits that overlap count once.
+#[derive(Debug, Default)]
+pub struct WaitClock {
+    state: Mutex<Waits>,
+}
+
+#[derive(Debug, Default)]
+struct Waits {
+    open: usize,
+    since: Option<Instant>,
+    before: Duration,
+}
+
+impl WaitClock {
+    fn state(&self) -> MutexGuard<'_, Waits> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A wait begins. It lasts until the guard is dropped.
+    pub fn begin(self: &Arc<Self>) -> Waiting {
+        let mut state = self.state();
+        state.open += 1;
+        state.since.get_or_insert_with(Instant::now);
+        Waiting(self.clone())
+    }
+
+    /// Everything waited so far, an open wait included.
+    pub fn total(&self) -> Duration {
+        let state = self.state();
+        state.before + state.since.map_or(Duration::ZERO, |since| since.elapsed())
+    }
+}
+
+/// One open wait of a [`WaitClock`].
+pub struct Waiting(Arc<WaitClock>);
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let mut state = self.0.state();
+        state.open = state.open.saturating_sub(1);
+        if state.open == 0 {
+            if let Some(since) = state.since.take() {
+                state.before += since.elapsed();
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -328,15 +400,29 @@ impl ClearanceRelay for ChildRelay {
             }
             state.pending.insert(id, reply);
         }
-        let line = request_line(
-            id,
-            &request.tool,
-            &request.origin,
-            &request.input,
-            request.via.as_deref(),
-            request.run.as_deref(),
-        );
-        if line.len() > MAX_REQUEST_LINE || !self.write_line(&line) {
+        let mut line = request_line(id, request);
+        // A file tool is asked about by its path: a large file's text stays here.
+        if let (true, "Write" | "Edit", Some(path)) = (
+            line.len() > LARGE_REQUEST_LINE,
+            request.tool.as_str(),
+            mutation_path(&request.input),
+        ) {
+            let input = json!({"path": path});
+            line = request_line(
+                id,
+                &RelayRequest {
+                    input,
+                    ..request.clone()
+                },
+            );
+        }
+        if line.len() > MAX_REQUEST_LINE {
+            self.state().pending.remove(&id);
+            return Some(TOO_LARGE.to_string());
+        }
+        // The run's time limit stands still while it waits for a person.
+        let _waiting = own_wait().begin();
+        if !self.write_line(&line) {
             self.state().pending.remove(&id);
             return Some(PARENT_GONE.to_string());
         }
@@ -351,6 +437,9 @@ impl ClearanceRelay for ChildRelay {
             let pinged = last_ping.elapsed() >= self.ping_every;
             if gone || (pinged && !self.write_line(r#"{"ping":true}"#)) {
                 self.state().pending.remove(&id);
+                if gone {
+                    self.write_line(&withdrawn_line(id));
+                }
                 return Some(if gone { CANCELLED_REASON } else { PARENT_GONE }.to_string());
             }
             if pinged {
@@ -363,6 +452,26 @@ impl ClearanceRelay for ChildRelay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waits_that_overlap_count_once() {
+        let clock = Arc::new(WaitClock::default());
+        assert_eq!(clock.total(), Duration::ZERO);
+        let started = Instant::now();
+        let (one, two) = (clock.begin(), clock.begin());
+        std::thread::sleep(Duration::from_millis(30));
+        drop(one);
+        assert!(clock.total() >= Duration::from_millis(30));
+        drop(two);
+        let waited = clock.total();
+        assert!(waited <= started.elapsed(), "two waits were added up");
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(
+            clock.total(),
+            waited,
+            "the clock ran on with nobody waiting"
+        );
+    }
 
     /// The child relay is the parent channel: EnsureHelper goes up it.
     #[test]
