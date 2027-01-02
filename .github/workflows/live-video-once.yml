@@ -1,0 +1,44 @@
+name: Live video once
+
+# Throwaway branch, never merged. This push only looks: is there a Magic Hour key, and does the
+# free estimate accept it? Nothing is created and nothing is charged.
+
+on:
+  push:
+    branches: [agent/live-video-once]
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      K1: ${{ secrets.MAGIC_HOUR_API_KEY }}
+      K2: ${{ secrets.MAGICHOUR_API_KEY }}
+      K3: ${{ secrets.MAGIC_HOUR_KEY }}
+      K4: ${{ secrets.MAGICHOUR_KEY }}
+      K5: ${{ secrets.MAGIC_HOUR }}
+      K6: ${{ secrets.MAGICHOUR }}
+      K7: ${{ secrets.MAGIC_HOUR_API }}
+      K8: ${{ secrets.MAGIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Which name holds a key, and does the free estimate take it
+        run: |
+          python3 - <<'PY'
+          import os, sys, urllib.parse
+          sys.path.insert(0, "scripts/live")
+          import check_video_models as c
+          names = ["MAGIC_HOUR_API_KEY", "MAGICHOUR_API_KEY", "MAGIC_HOUR_KEY", "MAGICHOUR_KEY",
+                   "MAGIC_HOUR", "MAGICHOUR", "MAGIC_HOUR_API", "MAGIC_API_KEY"]
+          found = [(n, os.environ.get(f"K{i}", "")) for i, n in enumerate(names, 1)]
+          found = [(n, k) for n, k in found if k]
+          print("secrets set:", [n for n, _ in found] or "none of the names tried")
+          for name, key in found:
+              print(name, "clean:", key == key.strip() and "=" not in key)
+              q = urllib.parse.urlencode({"tool": "text-to-video", "model": c.MODEL,
+                  "resolution": c.RESOLUTION, "end_seconds": 5, "audio": "false"})
+              print("estimate:", c.api(key.strip(), f"/estimate/video?{q}"))
+          PY
