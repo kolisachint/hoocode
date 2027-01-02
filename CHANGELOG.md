@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (2027-01-02)
+- **`BrowserSnapshot` right after a click reads the new page.** An agent that clicked a link or sent a form and looked at once got the old page's text under the new address. A click or Enter now also says where the tab went.
+
 ## [1.0.33] - 2027-01-02
 
 ### Changed: one naming rule for tools (2027-01-02)
