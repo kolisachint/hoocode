@@ -9,6 +9,8 @@
 #   (one per line); the test creates/deletes entries mid-run.
 # - Sessions containing "slow" sleep 30 s (timeout tests lower the timeout
 #   via HOO_BROWSER_CALL_TIMEOUT_SECS).
+# - `$FAKE_ARGV_LOG.leaving`: when this file exists, the next `snapshot` answers as a page that
+#   is just being replaced: the old text with the new address. It deletes the file.
 set -u
 
 # 1x1 transparent PNG, written for `screenshot <path>`.
@@ -119,7 +121,14 @@ case "$cmd" in
             ok '{"tabId":"t9","total":2}'
         fi ;;
     "open") ok "{\"url\":$(jstr "${rest[0]:-about:blank}")}" ;;
-    "snapshot") ok '{"snapshot":"- link \"hi\" [ref=e1]\n- button \"go\" [ref=e2]","refs":{"e1":{"name":"hi","role":"link"},"e2":{"name":"go","role":"button"}}}' ;;
+    "snapshot")
+        leaving="${FAKE_ARGV_LOG:-}.leaving"
+        if [ -f "$leaving" ]; then
+            rm -f "$leaving"
+            ok '{"snapshot":"- heading \"Old page\"","origin":"https://new.example/"}'
+        else
+            ok '{"snapshot":"- link \"hi\" [ref=e1]\n- button \"go\" [ref=e2]","refs":{"e1":{"name":"hi","role":"link"},"e2":{"name":"go","role":"button"}}}'
+        fi ;;
     "click"|"hover"|"check"|"uncheck")
         ref="${rest[0]:-}"
         if [ "$ref" = "e999" ]; then fail '"Unknown ref: e999"'; else ok "{\"clicked\":$(jstr "$ref")}"; fi ;;

@@ -638,6 +638,30 @@ async fn fake_every_call_carries_session_and_pin_tab() {
     );
 }
 
+/// A snapshot taken while a click is opening the next page has the old text under the new
+/// address. The agent gets the new page's text.
+#[tokio::test]
+async fn fake_snapshot_of_a_page_being_replaced_is_taken_again() {
+    let dir = test_tmp("leaving");
+    let argv_log = dir.join("argv.log");
+    let fake = fake_wrapper(&dir, &argv_log, None, None);
+    let (_helper, socket) = start_helper(&fake, &dir).await;
+    let root = connect(&socket, ROOT_TOKEN).await;
+    let open = serde_json::json!({"url": "https://old.example/"});
+    call(&root, "BrowserOpen", open).await.expect("open");
+    std::fs::write(dir.join("argv.log.leaving"), "").expect("hook");
+    let snapshot = call(&root, "BrowserSnapshot", serde_json::json!({}))
+        .await
+        .expect("snapshot");
+    let text = text_of(&snapshot);
+    assert!(text.contains("go") && !text.contains("Old page"), "{text}");
+    let lines = argv_lines(&argv_log);
+    assert!(
+        lines[lines.len() - 2].contains("wait --load load --timeout"),
+        "waits for the new page first: {lines:?}"
+    );
+}
+
 #[tokio::test]
 async fn fake_agent_browser_config_is_helper_owned() {
     // N6: every agent-browser child runs with `AGENT_BROWSER_CONFIG`

@@ -36,6 +36,12 @@ use crate::error::HooError;
 use crate::exec::{self, ExecOutput};
 use crate::state::{AgentRecord, State};
 
+/// How long a click or Enter gets to start another page before the tab's address is read.
+const AFTER_CLICK: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// How long a call waits for the page that a click opened, in milliseconds.
+const LOAD_WAIT_MS: &str = "5000";
+
 /// Shared helper state behind the MCP server.
 #[derive(Clone)]
 pub struct Helper {
@@ -535,7 +541,15 @@ impl Helper {
                 None,
             )?;
             let child_started = std::time::Instant::now();
-            let data = self.run_session_command(&argv, deadline).await;
+            let mut data = self.run_session_command(&argv, deadline).await;
+            // The address is read after the text, so a page that was just replacing another gives
+            // the old text under its own address. Look again once it is there.
+            if tool == "BrowserSnapshot" && self.is_new_page(&session, &data).await {
+                self.wait_for_load(&session, deadline).await;
+                if let Ok(again) = self.run_session_command(&argv, deadline).await {
+                    data = Ok(again);
+                }
+            }
             (child_started.elapsed(), data.map(ExecOutput::Json))
         };
         let total = started.elapsed();
@@ -581,6 +595,10 @@ impl Helper {
                         Some("click" | "press")
                     )
                 {
+                    // A link or a form takes a moment to start the next page.
+                    if crate::text::may_leave_page(args) {
+                        tokio::time::sleep(AFTER_CLICK).await;
+                    }
                     if let Some(change) = self.what_changed(&session, deadline).await {
                         text.push_str(&change);
                     }
@@ -611,11 +629,13 @@ impl Helper {
                 .to_owned()
         };
         let mut text = String::new();
+        let mut moved = false;
         let mut state = self.inner.state.lock().await;
         for tab in tabs {
             let url = field(tab, "url");
             if tab.get("active") == Some(&Value::Bool(true)) {
                 if state.saw_url(session, &url) {
+                    moved = true;
                     text.push_str(&format!(" The tab is now at {url}"));
                 }
             } else if state.saw_target(session, &field(tab, "targetId")) {
@@ -624,7 +644,33 @@ impl Helper {
                 ));
             }
         }
+        drop(state);
+        if moved && !self.wait_for_load(session, deadline).await {
+            text.push_str(" (still loading)");
+        }
         Some(text)
+    }
+
+    /// Whether the answer is from another address than the agent last saw the tab at.
+    async fn is_new_page(&self, session: &str, data: &Result<Value, HooError>) -> bool {
+        let Some(origin) = data
+            .as_ref()
+            .ok()
+            .and_then(|data| data.get("origin"))
+            .and_then(Value::as_str)
+        else {
+            return false;
+        };
+        self.inner.state.lock().await.saw_url(session, origin)
+    }
+
+    /// Waits until the tab's page has loaded, for a few seconds at most. True when it has.
+    async fn wait_for_load(&self, session: &str, deadline: std::time::Instant) -> bool {
+        let argv = self.session_argv(
+            session,
+            &["wait", "--load", "load", "--timeout", LOAD_WAIT_MS],
+        );
+        self.run_session_command(&argv, deadline).await.is_ok()
     }
 
     /// Hidden `browser_cli {args}`: raw passthrough scoped to the caller's

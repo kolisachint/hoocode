@@ -41,6 +41,17 @@ pub fn waited_for_time(args: &Value) -> bool {
     })
 }
 
+/// Whether a `BrowserAct` call can take the tab to another page: a click, or a key that presses
+/// what has the focus.
+pub fn may_leave_page(args: &Value) -> bool {
+    let arg = |name: &str| args.get(name).and_then(Value::as_str).unwrap_or_default();
+    match arg("action") {
+        "click" => true,
+        "press" => matches!(arg("value"), "Enter" | "NumpadEnter" | " " | "Space"),
+        _ => false,
+    }
+}
+
 fn acted(args: &Value, data: &Value) -> String {
     let arg = |name: &str| args.get(name).and_then(Value::as_str).unwrap_or_default();
     let (reference, value) = (arg("ref"), arg("value"));
@@ -176,6 +187,18 @@ mod tests {
         data["lifecycle"] =
             json!({"settings": {"changes": [{"requested": "http://user:pw@proxy:1"}]}});
         data
+    }
+
+    #[test]
+    fn a_click_or_enter_may_open_a_page_and_typing_does_not() {
+        assert!(may_leave_page(&json!({"action": "click", "ref": "e1"})));
+        assert!(may_leave_page(
+            &json!({"action": "press", "value": "Enter"})
+        ));
+        assert!(!may_leave_page(&json!({"action": "press", "value": "a"})));
+        assert!(!may_leave_page(
+            &json!({"action": "fill", "ref": "e1", "value": "Enter"})
+        ));
     }
 
     #[test]
