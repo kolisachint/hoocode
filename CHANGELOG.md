@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.33] - 2027-01-02
+
 ### Changed: one naming rule for tools (2027-01-02)
 - **The browser tools are `BrowserOpen`, `BrowserSnapshot`, `BrowserAct`, `BrowserScreenshot`, `BrowserTabs`, `BrowserWait`, `BrowserNav` and `BrowserEval`,** like `WebFetch` and every other tool of hoocode. The old names (`browser_open`) still work in permission rules, modes, agents and `--tools`.
 - **A call to an MCP server shows the tool and its server:** `● create_issue mcp:github`, not `mcp__github__create_issue mcp:github`.
