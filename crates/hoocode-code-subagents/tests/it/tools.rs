@@ -215,7 +215,7 @@ async fn progress_events_drive_roster_activity() {
     };
     let cwd = std::env::current_dir().unwrap();
 
-    // tool start sets the activity, tool end clears it
+    // a call says what the agent does, and that stays until it does something else
     store.clear();
     upsert("run-1", "explore#1");
     let pool = get_subagent_pool(&cwd, &[]);
@@ -224,13 +224,13 @@ async fn progress_events_drive_roster_activity() {
         "run-1",
         json!({"type": "tool_execution_start", "toolName": "Read"}),
     );
-    assert_eq!(activity_of("run-1").as_deref(), Some("Read"));
+    assert_eq!(activity_of("run-1").as_deref(), Some("reading"));
     progress(
         &pool,
         "run-1",
         json!({"type": "tool_execution_end", "toolName": "Read"}),
     );
-    assert_eq!(activity_of("run-1").as_deref(), Some(""));
+    assert_eq!(activity_of("run-1").as_deref(), Some("reading"));
 
     // thinking between turns; terminal events clear
     progress(
@@ -238,7 +238,7 @@ async fn progress_events_drive_roster_activity() {
         "run-1",
         json!({"type": "tool_execution_start", "toolName": "Shell"}),
     );
-    assert_eq!(activity_of("run-1").as_deref(), Some("Shell"));
+    assert_eq!(activity_of("run-1").as_deref(), Some("running"));
     progress(&pool, "run-1", json!({"type": "turn_end"}));
     assert_eq!(activity_of("run-1").as_deref(), Some("thinking"));
     pool.emit_for_testing(
@@ -263,7 +263,7 @@ async fn progress_events_drive_roster_activity() {
         "task_done",
         json!({"agent_type": "explore", "task_id": "run-2"}),
     );
-    assert_eq!(activity_of("run-1").as_deref(), Some("Read"));
+    assert_eq!(activity_of("run-1").as_deref(), Some("reading"));
     assert_eq!(activity_of("run-2").as_deref(), Some(""));
 
     // a run with no roster row is a no-op

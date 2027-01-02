@@ -677,7 +677,7 @@ pub fn subject_of(args: &Value) -> String {
 }
 
 /// The argument a tool line names: its path, command or pattern.
-fn tool_subject(args: Option<&Value>) -> String {
+pub(crate) fn tool_subject(args: Option<&Value>) -> String {
     let Some(args) = args else {
         return String::new();
     };

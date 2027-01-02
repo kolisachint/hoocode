@@ -113,6 +113,8 @@ pub struct TaskAgent {
     pub state: Option<TaskAgentState>,
     /// Live activity of a running subagent; `""` clears it.
     pub activity: Option<String>,
+    /// When `activity` last changed (epoch ms).
+    pub activity_at: Option<u64>,
     pub stats: Option<AgentStats>,
     /// Which attempt this is (1 for the first try, 2 for a fallback retry).
     pub attempt: Option<u32>,
@@ -173,6 +175,9 @@ pub struct Task {
     /// can read it without asking the producer. A detached session row keeps its
     /// session file here, which its detail names.
     pub log_path: Option<PathBuf>,
+    /// The run that reports this row and the row's id there, for work a
+    /// subagent started itself (`None`: this process started it).
+    pub reported_by: Option<(String, u64)>,
 }
 
 /// `CreateTaskOptions`.
@@ -187,6 +192,10 @@ pub struct CreateTaskOptions {
     pub key: Option<String>,
     /// The row's output file (see [`Task::log_path`]).
     pub log_path: Option<PathBuf>,
+    /// See [`Task::reported_by`].
+    pub reported_by: Option<(String, u64)>,
+    /// When the work began (epoch ms), when that was before this row was made.
+    pub started_at: Option<u64>,
 }
 
 /// `TaskPatch`: `None` leaves a field alone, except `note`, where
@@ -217,6 +226,8 @@ pub struct TaskAgentPatch {
     pub kind: Option<TaskAgentKind>,
     pub state: Option<TaskAgentState>,
     pub activity: Option<String>,
+    /// When the activity began; the time of the patch when unset.
+    pub activity_at: Option<u64>,
     pub stats: Option<AgentStats>,
     pub attempt: Option<u32>,
     pub model: Option<String>,
@@ -369,8 +380,9 @@ fn apply_agent_patch(agent: &mut TaskAgent, patch: TaskAgentPatch) {
     if patch.state.is_some() {
         agent.state = patch.state;
     }
-    if patch.activity.is_some() {
+    if patch.activity.is_some() && patch.activity != agent.activity {
         agent.activity = patch.activity;
+        agent.activity_at = Some(patch.activity_at.unwrap_or_else(now_ms));
     }
     if patch.stats.is_some() {
         agent.stats = patch.stats;
@@ -466,13 +478,14 @@ impl TaskStore {
             linked_task_id: options.linked_task_id,
             note: None,
             todo_content: None,
-            created_at: now,
+            created_at: options.started_at.unwrap_or(now),
             updated_at: now,
             usage: None,
             key: options.key,
             next_at: None,
             action: None,
             log_path: options.log_path,
+            reported_by: options.reported_by,
         };
         state.next_id += 1;
         state.tasks.push(task.clone());
@@ -565,6 +578,7 @@ impl TaskStore {
                     next_at: None,
                     action: None,
                     log_path: options.log_path,
+                    reported_by: options.reported_by,
                 });
                 state.tasks.len() - 1
             }
@@ -696,6 +710,10 @@ impl TaskStore {
                     role: patch.role,
                     kind,
                     state: patch.state,
+                    activity_at: patch
+                        .activity
+                        .is_some()
+                        .then(|| patch.activity_at.unwrap_or_else(now_ms)),
                     activity: patch.activity,
                     stats: patch.stats,
                     attempt: patch.attempt,
