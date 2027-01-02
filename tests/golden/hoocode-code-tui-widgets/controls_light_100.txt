@@ -1,4 +1,4 @@
-  Keys  ?   plain   ctrl   leader   alt  151 bindings · 34 shown
+  Keys  ?   plain   ctrl   leader   alt  152 bindings · 34 shown
  Prompt
    ctrl+x 0      Go to the main chat
    ctrl+x 1      Go to task 1

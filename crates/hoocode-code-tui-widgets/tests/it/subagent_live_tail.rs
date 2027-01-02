@@ -5,7 +5,9 @@
 
 use hoocode_ai_types::Content;
 use hoocode_code_subagents::live::{apply, remember_run};
-use hoocode_code_tui_widgets::tool_execution::{ToolExecutionComponent, ToolExecutionOptions};
+use hoocode_code_tui_widgets::tool_execution::{
+    ToolExecutionComponent, ToolExecutionOptions, WorkEnd,
+};
 use hoocode_code_tui_widgets::tool_signal::ToolResult;
 use hoocode_code_tui_widgets::tools::registered_tool_definition;
 use hoocode_tui_render::golden::render_golden;
@@ -154,5 +156,12 @@ fn a_block_of_a_live_run_is_not_frozen_until_the_run_settles() {
     assert!(!block.is_freezable(), "a live run keeps its block unfrozen");
     event(json!({"type": "task_done"}));
     block.refresh();
+    assert!(!block.is_freezable(), "its result is still on the way");
+    let result = ToolResult {
+        content: vec![Content::text("Found it.")],
+        details: json!(null),
+        is_error: false,
+    };
+    block.settle_background(result, WorkEnd::Done);
     assert!(block.is_freezable(), "a settled run's block may freeze");
 }

@@ -35,6 +35,8 @@ pub struct SubagentTaskNode {
     pub started_at: Option<u64>,
     /// The run behind the node, for a subagent.
     pub run: Option<RunFacts>,
+    /// The tool call that started it.
+    pub call: Option<String>,
     pub children: Vec<SubagentTaskNode>,
 }
 
@@ -164,6 +166,9 @@ impl SubagentTaskNode {
         if let Some(run) = &self.run {
             map.insert("run".into(), run.to_json());
         }
+        if let Some(call) = &self.call {
+            map.insert("call".into(), Value::from(call.clone()));
+        }
         map.insert(
             "children".into(),
             Value::Array(self.children.iter().map(Self::to_json).collect()),
@@ -214,6 +219,7 @@ pub fn build_task_forest(tasks: &[Task]) -> Vec<SubagentTaskNode> {
             usage: task.usage,
             started_at: None,
             run: None,
+            call: task.call.clone(),
             children: children
                 .get(&task.id)
                 .map(|kids| kids.iter().map(|k| to_node(k, children)).collect())

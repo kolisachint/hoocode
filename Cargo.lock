@@ -2493,6 +2493,7 @@ dependencies = [
 name = "hoocode-code-tui-widgets"
 version = "1.0.30"
 dependencies = [
+ "base64 0.23.1",
  "hoocode-agent-types",
  "hoocode-ai-types",
  "hoocode-code-agent-session",

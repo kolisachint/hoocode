@@ -388,6 +388,8 @@ fn focused_hints() -> Vec<KeyHint> {
 #[derive(Debug, Default)]
 pub struct TranscriptFocus {
     focused_call: Option<String>,
+    /// The focused row has a file that the `openFile` key opens.
+    has_file: bool,
 }
 
 impl TranscriptFocus {
@@ -409,6 +411,16 @@ impl TranscriptFocus {
     /// Focus the block with this tool call id.
     pub fn focus(&mut self, call_id: &str) {
         self.focused_call = Some(call_id.to_string());
+        self.has_file = false;
+    }
+
+    /// Whether the focused row has a picture or clip to open.
+    pub fn set_has_file(&mut self, has_file: bool) {
+        self.has_file = has_file;
+    }
+
+    pub fn has_file(&self) -> bool {
+        self.focused_call.is_some() && self.has_file
     }
 
     /// Drop the focus.
@@ -475,6 +487,8 @@ pub enum FocusIntent {
     Toggle,
     /// `y`: copy the focused block's raw output.
     Copy,
+    /// `o`: open the focused row's picture or clip in the desktop's viewer.
+    OpenFile,
 }
 
 /// The status line's left slot for a pinned view: `search  query  1 match`
@@ -812,6 +826,11 @@ impl ScrollView {
             }
             if matches(data, "app.scroll.copyFocused") {
                 self.queue_focus(FocusIntent::Copy);
+                return true;
+            }
+            let has_file = self.focus.as_ref().is_some_and(|f| f.borrow().has_file());
+            if has_file && matches(data, "app.scroll.openFile") {
+                self.queue_focus(FocusIntent::OpenFile);
                 return true;
             }
             // Esc clears the focus only and stays pinned: it never stops the

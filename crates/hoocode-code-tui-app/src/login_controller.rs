@@ -330,9 +330,30 @@ pub fn is_openable_url(url: &str) -> bool {
 /// `openUrl`: the desktop's default handler, no shell, detached; failures
 /// are silent (the URL is on screen either way).
 pub fn open_url(url: &str) {
-    if !is_openable_url(url) {
-        return;
+    if is_openable_url(url) {
+        hand_to_desktop(url);
     }
+}
+
+/// Opens a picture or clip that hoocode saved. Returns false when the file is
+/// gone or is no picture or clip.
+pub fn open_media_file(path: &str) -> bool {
+    let media = std::path::Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            ["png", "jpg", "jpeg", "webp", "gif", "mp4"]
+                .contains(&ext.to_ascii_lowercase().as_str())
+        });
+    let there =
+        media && std::path::Path::new(path).is_absolute() && std::path::Path::new(path).is_file();
+    if there {
+        hand_to_desktop(path);
+    }
+    there
+}
+
+fn hand_to_desktop(url: &str) {
     #[cfg(target_os = "macos")]
     let (command, args) = ("open", vec![url]);
     #[cfg(target_os = "windows")]

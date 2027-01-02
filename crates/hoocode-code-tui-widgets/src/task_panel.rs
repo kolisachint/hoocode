@@ -655,7 +655,13 @@ impl TaskPanelComponent {
     fn draw(&mut self, width: usize) -> Vec<String> {
         let st = PaneStyle::current();
         let open = self.focused;
-        let rows = self.rows(open);
+        let cap = row_cap(self.screen_rows, open);
+        let mut rows = self.rows(open);
+        let more = rows.len().saturating_sub(cap);
+        if !open {
+            // No scrolling here: what still runs is never the part left out.
+            drop_ended(&mut rows, more);
+        }
         let picked = self.pick_in(&rows).filter(|_| open);
         self.selected = picked.map(|at| rows[at].id).or(self.selected);
         // The pane adds a 3-column gutter, and a row ends one column early.
@@ -669,7 +675,7 @@ impl TaskPanelComponent {
                 facts.push(Span::styled("/agents  ", st.text_style()));
             }
             facts.push(Span::styled(
-                self.list.facts(self.place, false),
+                self.list.facts(self.place, self.reply_open),
                 st.dim_style(),
             ));
             pane.facts = Line::from(facts);
@@ -696,9 +702,7 @@ impl TaskPanelComponent {
                 row_line(item, inner, width, picked == Some(at))
             })
             .collect();
-        let cap = row_cap(self.screen_rows, open);
         pane.max_visible = Some(cap);
-        let more = pane.rows.len().saturating_sub(cap);
         if more > 0 {
             pane.bottom.push(Line::from(Span::styled(
                 format!("  {more} more"),
@@ -707,6 +711,16 @@ impl TaskPanelComponent {
         }
         pane.style = Some(st);
         pane.render(width)
+    }
+}
+
+/// Drops up to `most` rows of work that ended, the last ones first.
+fn drop_ended(rows: &mut Vec<Item>, most: usize) {
+    for _ in 0..most {
+        match rows.iter().rposition(|item| item.state.is_over()) {
+            Some(at) => drop(rows.remove(at)),
+            None => return,
+        }
     }
 }
 

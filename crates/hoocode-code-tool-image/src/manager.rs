@@ -152,7 +152,7 @@ fn reserve(
         }
     };
     if let Some(store) = rows {
-        publish_start(store, &claim.key, prompt, model);
+        publish_start(store, &claim.key, call_id, prompt, model);
     }
     claim
 }
@@ -207,7 +207,7 @@ fn short_title(prompt: &str) -> String {
     }
 }
 
-fn publish_start(store: &TaskStore, key: &str, prompt: &str, model: &str) {
+fn publish_start(store: &TaskStore, key: &str, call: &str, prompt: &str, model: &str) {
     store.upsert_keyed(
         key,
         &short_title(prompt),
@@ -215,6 +215,7 @@ fn publish_start(store: &TaskStore, key: &str, prompt: &str, model: &str) {
             source: Some(TaskSource::Image),
             key: Some(key.to_owned()),
             subagent_mode: Some(model.to_owned()),
+            call: Some(call.to_owned()),
             ..Default::default()
         },
         TaskPatch {

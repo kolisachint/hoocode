@@ -58,40 +58,11 @@ fn fg_ansi(token: &str) -> String {
     theme().get_fg_ansi(token).to_string()
 }
 
-fn find<'a>(lines: &'a [String], needle: &str) -> &'a String {
-    lines
-        .iter()
-        .find(|l| strip(l).contains(needle))
-        .unwrap_or_else(|| panic!("{needle} not in {lines:?}"))
-}
-
-fn sub(mode: &str, agent: Option<&str>) -> CreateTaskOptions {
-    CreateTaskOptions {
-        source: Some(TaskSource::Subagent),
-        subagent_mode: Some(mode.into()),
-        agent: agent.map(str::to_string),
-        ..Default::default()
-    }
-}
-
 fn set_status(id: u64, status: TaskStatus) {
     task_store().update(
         id,
         TaskPatch {
             status: Some(status),
-            ..Default::default()
-        },
-    );
-}
-
-fn running_agent(id: &str, name: &str, activity: Option<&str>) {
-    task_store().upsert_agent(
-        id,
-        name,
-        TaskAgentKind::Subagent,
-        TaskAgentPatch {
-            state: Some(TaskAgentState::Running),
-            activity: activity.map(str::to_string),
             ..Default::default()
         },
     );

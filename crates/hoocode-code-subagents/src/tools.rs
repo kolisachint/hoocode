@@ -262,7 +262,7 @@ fn mark_dispatch_failed(task_id: u64, run_id: &str) {
     crate::live_tree::close(run_id);
 }
 
-fn create_dispatch_task(summary: &str, subagent_type: &str, run_id: &str) -> u64 {
+fn create_dispatch_task(call_id: &str, summary: &str, subagent_type: &str, run_id: &str) -> u64 {
     task_store()
         .create(
             summary,
@@ -271,6 +271,7 @@ fn create_dispatch_task(summary: &str, subagent_type: &str, run_id: &str) -> u64
                 subagent_mode: Some(subagent_type.to_string()),
                 agent: Some(run_id.to_string()),
                 linked_task_id: linked_todo_id(),
+                call: Some(call_id.to_string()),
                 ..Default::default()
             },
         )
@@ -1076,7 +1077,7 @@ async fn execute_task_inner(
     if let Some(provider) = model.as_ref().map(|m| m.provider.clone()) {
         if let Some(exhaustion) = get_provider_exhaustion(&provider) {
             let run_id = new_dispatch_task_id();
-            let task_id = create_dispatch_task(&summary, &subagent_type, &run_id);
+            let task_id = create_dispatch_task(&call_id, &summary, &subagent_type, &run_id);
             register_subagent_dispatch(&run_id, &label);
             task_store().update(
                 task_id,
@@ -1153,7 +1154,7 @@ async fn execute_task_inner(
         let run_id = new_dispatch_task_id();
         // This run continues the same session, so its label resumes that session too.
         subagent_inbox().bind_label_in(session.as_deref(), &label, &session_id);
-        let task_id = create_dispatch_task(&summary, &subagent_type, &run_id);
+        let task_id = create_dispatch_task(&call_id, &summary, &subagent_type, &run_id);
         register_subagent_dispatch(&run_id, &label);
         set_status(task_id, TaskStatus::InProgress);
         announce_run(&call_id, &run_id, &subagent_type, &on_update);
@@ -1265,7 +1266,7 @@ async fn execute_task_inner(
     let pool_task_id = new_dispatch_task_id();
     // The label is what the model sees; it resumes this run's session.
     subagent_inbox().bind_label_in(session.as_deref(), &label, &pool_task_id);
-    let task_id = create_dispatch_task(&summary, &subagent_type, &pool_task_id);
+    let task_id = create_dispatch_task(&call_id, &summary, &subagent_type, &pool_task_id);
     register_subagent_dispatch(&pool_task_id, &label);
     set_status(task_id, TaskStatus::InProgress);
     announce_run(&call_id, &pool_task_id, &subagent_type, &on_update);

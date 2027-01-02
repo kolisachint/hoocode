@@ -81,6 +81,13 @@ impl Attached {
         !self.main_in
     }
 
+    /// Whether the run on screen still works.
+    pub(super) fn is_running(&self) -> bool {
+        self.task_id
+            .and_then(|id| task_store().find_last(|task| task.id == id))
+            .is_some_and(|task| task.status.is_active())
+    }
+
     /// The parked transcript's tool blocks (the half not on screen).
     pub(super) fn parked_blocks(&self) -> Vec<hoocode_code_tui_widgets::tool_chain::ToolBlock> {
         let mut blocks: Vec<_> = self

@@ -174,7 +174,11 @@ fn pending_write_preview_matches_the_finished_one_when_open() {
     finished.set_expanded(true);
     let finished_rows = rows(&mut finished);
 
-    assert_eq!(pending_rows, finished_rows, "preview matches the body");
+    assert_eq!(
+        pending_rows[1..],
+        finished_rows[1..],
+        "preview matches the body"
+    );
     assert!(
         strip(&pending_rows[1]).contains("import sys"),
         "{pending_rows:?}"

@@ -260,6 +260,11 @@ pub fn app_keybindings() -> Vec<KeybindingEntry> {
             "Copy the focused block's raw output (pinned view)",
         ),
         entry(
+            "app.scroll.openFile",
+            &["o"],
+            "Open the picture or clip of the focused row (pinned view)",
+        ),
+        entry(
             "app.scroll.focusNewest",
             &["ctrl+x u"],
             "Focus the newest tool block and pin the view",

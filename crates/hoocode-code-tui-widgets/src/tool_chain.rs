@@ -82,6 +82,48 @@ fn shell_trailer_exit(text: &str) -> Option<i32> {
         .ok()
 }
 
+/// ` · enter show · o open the file`, on a focused picture or clip.
+fn file_keys() -> String {
+    [
+        ("app.scroll.expandFocused", "show"),
+        ("app.scroll.openFile", "open the file"),
+    ]
+    .iter()
+    .filter_map(|(id, does)| {
+        let key = hoocode_code_tui_keybindings::key_text(id);
+        (!key.is_empty()).then(|| format!(" \u{b7} {key} {does}"))
+    })
+    .collect()
+}
+
+/// Most rows one note takes under its row.
+const NOTE_ROWS: usize = 2;
+
+/// A note under a closed row (why it failed, the file it made): dim, at the
+/// body's column, wrapped and then cut.
+fn note_rows(note: &str, width: usize, palette: &Palette) -> Vec<String> {
+    let indent = " ".repeat(tool_row::BODY_INDENT);
+    let room = width.saturating_sub(tool_row::BODY_INDENT).max(1);
+    let plain = hoocode_tui_util::strip_vt_control_characters(note);
+    let mut lines = hoocode_tui_util::wrap_text_with_ansi(&plain, room);
+    if lines.len() > NOTE_ROWS {
+        lines.truncate(NOTE_ROWS);
+        if let Some(last) = lines.last_mut() {
+            let longer = format!("{last} {}", fold::ELLIPSIS);
+            *last = hoocode_tui_util::truncate_to_width(&longer, room, fold::ELLIPSIS, false);
+        }
+    }
+    lines
+        .into_iter()
+        .map(|line| {
+            row(
+                vec![Span::raw(indent.clone()), Span::styled(line, palette.dim())],
+                width,
+            )
+        })
+        .collect()
+}
+
 /// A subagent's own call under its row, indented 3: `   ● Read path`,
 /// `   ⊗ Shell cmd  exit 1 · reason`. One row per call through the header
 /// cut order: the target shortens, then a failed call's reason cuts at a
@@ -401,6 +443,16 @@ impl ToolChainComponent {
             // A collapsed block is its header row. The body (and an Agent
             // call's child rows) opens on the toggle.
             let mut shown_body = false;
+            if !open {
+                let has_file = block.borrow().saved_file().is_some();
+                for mut note in block.borrow().notes() {
+                    if focused && has_file {
+                        note.push_str(&file_keys());
+                    }
+                    out.extend(note_rows(&note, w, palette));
+                    shown_body = true;
+                }
+            }
             if open && tool == "Agent" {
                 for sub in block.borrow().settled_sub_steps() {
                     out.extend(sub_step_rows(&sub, w, palette));

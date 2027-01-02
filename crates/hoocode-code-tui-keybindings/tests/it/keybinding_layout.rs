@@ -245,6 +245,7 @@ const SCROLL_SCOPE: &[&str] = &[
     "app.scroll.focusNext",
     "app.scroll.expandFocused",
     "app.scroll.copyFocused",
+    "app.scroll.openFile",
 ];
 
 const SCOPES: &[(&str, &[&str])] = &[
@@ -706,7 +707,7 @@ fn families() -> Vec<(&'static str, Regex)> {
         ("Go", r"^app\.(session\.(resume|tree|new|fork|changeDirectory)|settings\.open|hotkeys)"),
         (
             "Overlays",
-            r"^app\.(options\.|inside\.|subagent\.(view|resume)$|settings\.toggle$|panel\.(unfold|fold|up|down|open|cancel|exit)$|scroll\.(lineUp|lineDown|exit|searchInView|searchNext|searchPrevious|focusPrevious|focusNext|expandFocused|copyFocused|focusNewest|toggleAll)|session\.(toggle|rename|delete)|models\.|tree\.)",
+            r"^app\.(options\.|inside\.|subagent\.(view|resume)$|settings\.toggle$|panel\.(unfold|fold|up|down|open|cancel|exit)$|scroll\.(lineUp|lineDown|exit|searchInView|searchNext|searchPrevious|focusPrevious|focusNext|expandFocused|copyFocused|openFile|focusNewest|toggleAll)|session\.(toggle|rename|delete)|models\.|tree\.)",
         ),
         ("Lists", r"^app\.list\."),
         ("Dialogs", r"^app\.dialog\."),

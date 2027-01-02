@@ -169,7 +169,7 @@ fn short_title(prompt: &str) -> String {
     }
 }
 
-fn publish_start(store: &TaskStore, key: &str, title: &str, model: &str) {
+fn publish_start(store: &TaskStore, key: &str, call: &str, title: &str, model: &str) {
     store.upsert_keyed(
         key,
         title,
@@ -177,6 +177,7 @@ fn publish_start(store: &TaskStore, key: &str, title: &str, model: &str) {
             source: Some(TaskSource::Video),
             key: Some(key.to_owned()),
             subagent_mode: Some(model.to_owned()),
+            call: Some(call.to_owned()),
             ..Default::default()
         },
         TaskPatch {
@@ -286,7 +287,7 @@ pub fn placeholder(
         }
     };
     if let Some(store) = options.rows {
-        publish_start(store, &claim.key, &title, &model);
+        publish_start(store, &claim.key, &call.id, &title, &model);
     }
     let id = format_id(claim.id);
     let path = claim.dir.join(format!("{id}.mp4"));
@@ -372,7 +373,7 @@ pub fn execute(
     if let Some(store) = options.rows {
         if store.find_keyed(&claim.key).is_none() {
             let model = text_of(&args, "model").unwrap_or_default();
-            publish_start(store, &claim.key, "(video)", &model);
+            publish_start(store, &claim.key, &call_id, "(video)", &model);
         }
     }
     let (id, key, rows) = (format_id(claim.id), claim.key.clone(), options.rows);

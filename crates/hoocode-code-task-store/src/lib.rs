@@ -182,6 +182,9 @@ pub struct Task {
     /// The run that reports this row and the row's id there, for work a
     /// subagent started itself (`None`: this process started it).
     pub reported_by: Option<(String, u64)>,
+    /// The tool call that started it, so its row in the chat can say how it
+    /// stands.
+    pub call: Option<String>,
 }
 
 /// `CreateTaskOptions`.
@@ -203,6 +206,8 @@ pub struct CreateTaskOptions {
     /// How and when (epoch ms) the work ended, for work that was over before
     /// this row was made.
     pub ended: Option<(TaskStatus, u64)>,
+    /// See [`Task::call`].
+    pub call: Option<String>,
 }
 
 /// `TaskPatch`: `None` leaves a field alone, except `note`, where
@@ -494,6 +499,7 @@ impl TaskStore {
             action: None,
             log_path: options.log_path,
             reported_by: options.reported_by,
+            call: options.call,
         };
         state.next_id += 1;
         state.tasks.push(task.clone());
@@ -587,6 +593,7 @@ impl TaskStore {
                     action: None,
                     log_path: options.log_path,
                     reported_by: options.reported_by,
+                    call: options.call,
                 });
                 state.tasks.len() - 1
             }
@@ -636,7 +643,17 @@ impl TaskStore {
         removed
     }
 
-    /// The row with `key`, if there is one.
+    /// The newest row that the tool call `call` started.
+    pub fn find_call(&self, call: &str) -> Option<Task> {
+        self.find_last(|task| task.call.as_deref() == Some(call))
+    }
+
+    /// The newest row that `is` holds for.
+    pub fn find_last(&self, is: impl Fn(&Task) -> bool) -> Option<Task> {
+        self.lock().tasks.iter().rev().find(|t| is(t)).cloned()
+    }
+
+    /// The row with `key`.
     pub fn find_keyed(&self, key: &str) -> Option<Task> {
         self.lock()
             .tasks
