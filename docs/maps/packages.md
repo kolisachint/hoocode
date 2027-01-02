@@ -135,7 +135,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `agent-loop` | Agent loop for hoocode agents | 1 | 4239 / 424 | keep |
 | `agent-mcp` | MCP client for hoocode agents on rmcp: stdio and Streamable HTTP servers, tool calls with progress, caps and deadlines | 3 | 2038 / 1990 | keep |
 | `agent-session` | Session trees for hoocode agents: entry format, storage, repositories | 2 | 2414 / 0 | keep |
-| `agent-types` | Shared types for hoocode agents | 25 | 1977 / 0 | keep |
+| `agent-types` | Shared types for hoocode agents | 26 | 2046 / 0 | keep |
 
 ### Coding agent (`code-*`, `app-server*`)
 
@@ -164,7 +164,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `code-session` | Session handling for the hoocode coding agent | 6 | 2527 / 1121 | keep |
 | `code-settings` | Global and project settings.json for the hoocode coding agent | 9 | 2473 / 1955 | keep |
 | `code-subagents` | Subagent orchestration for the hoocode coding agent | 3 | 13963 / 13136 | keep |
-| `code-task-store` | In-process task store for the hoocode coding agent (TodoWrite plan items, subagent runs) | 9 | 1423 / 0 | keep |
+| `code-task-store` | In-process task store for the hoocode coding agent (TodoWrite plan items, subagent runs) | 9 | 1468 / 0 | keep |
 | `code-tool-api` | Shared tool plumbing for the hoocode coding agent: tool definitions, output truncation, path resolution | 13 | 1157 / 125 | keep |
 | `code-tool-bash` | The Shell tool for the hoocode coding agent: shell resolution, process-tree kill, streamed and truncated output, background jobs (ShellOutput, ShellKill) | 5 | 3228 / 1911 | keep |
 | `code-tool-image` | The Image and Video tools for the hoocode coding agent: makes images and short videos in the background | 2 | 4515 / 2703 | keep |
@@ -181,7 +181,7 @@ in those tables; the generator keeps each crate's Status by name.
 |---|---|---|---|---|
 | `code-tui-app` | The coding agent's interactive mode on the hoocode TUI | 1 | 32741 / 8712 | keep |
 | `code-tui-keybindings` | The coding agent's keyboard map: app keybindings, keybindings.json loading and hint text | 4 | 2134 / 2407 | keep |
-| `code-tui-selectors` | The coding agent's pickers and dialogs on the hoocode TUI | 1 | 9437 / 6392 | keep |
+| `code-tui-selectors` | The coding agent's pickers and dialogs on the hoocode TUI | 1 | 9454 / 6415 | keep |
 | `code-tui-theme` | Color themes for the hoocode coding agent's interactive mode | 6 | 3042 / 3383 | keep |
 | `code-tui-widgets` | The coding agent's chat transcript widgets on the hoocode TUI | 2 | 15980 / 11262 | keep |
 
