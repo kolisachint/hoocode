@@ -1112,7 +1112,7 @@ impl Tui {
 
     /// Mark the query where it appears in a row about to be painted, slicing
     /// by display column so the row's own styling survives. A matched row
-    /// also carries the Mission Control contact marker (M8e3): `◂ contact`.
+    /// also carries the marker `◂ match`.
     /// The marker is plain text (a shape, not a colour, per the NO_COLOR
     /// rules); the frame cuts the row to the body width, so long rows keep
     /// the highlight and drop the marker first.
@@ -1141,7 +1141,7 @@ impl Tui {
             cursor_col = end_col;
         }
         out.push_str(&slice_by_column(line, cursor_col, usize::MAX / 2, false));
-        out.push_str(" \u{25c2} contact");
+        out.push_str(" \u{25c2} match");
         out
     }
 
@@ -3679,12 +3679,12 @@ mod tests {
         // the count still found the row.
         let marked = Tui::highlight_scroll_matches("İSTANBUL", "i");
         assert!(marked.contains("\x1b[7m"), "{marked:?}");
-        assert!(marked.contains("◂ contact"), "{marked:?}");
+        assert!(marked.contains("◂ match"), "{marked:?}");
         let marked = Tui::highlight_scroll_matches("launch 🚀 now", "🚀");
         assert!(marked.contains("\x1b[7m"), "{marked:?}");
-        assert!(marked.contains("◂ contact"), "{marked:?}");
+        assert!(marked.contains("◂ match"), "{marked:?}");
         let plain = Tui::highlight_scroll_matches("nothing here", "z");
-        assert!(!plain.contains("contact"), "{plain:?}");
+        assert!(!plain.contains("match"), "{plain:?}");
     }
 
     #[test]

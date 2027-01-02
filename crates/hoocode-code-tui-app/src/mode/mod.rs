@@ -1630,7 +1630,7 @@ impl Mode {
                     }
                     AppEvent::Dialog(DialogRequest::HideAskOptions) => self.hide_ask_options(None),
                     AppEvent::Dialog(DialogRequest::Clearance { id, info, reply }) => {
-                        self.show_clearance_card(id, info, reply)
+                        self.show_clearance_card(id, *info, reply)
                     }
                     AppEvent::Dialog(DialogRequest::HideClearance(id)) => self.hide_clearance(id),
                     AppEvent::Login(update) => self.handle_login_update(update),

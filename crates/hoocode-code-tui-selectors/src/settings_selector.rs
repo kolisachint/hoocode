@@ -346,6 +346,9 @@ type ValueFn = Box<dyn FnMut(&str)>;
 /// The shared `(id, value)` change handler.
 type ChangeHandler = Rc<dyn Fn(&str, &str)>;
 
+/// The shared `(name, on)` handler of an on/off row.
+type SwitchHandler = Rc<dyn Fn(&str, bool)>;
+
 /// A submenu builder, shareable between the rows built from one leaf.
 type SubmenuBuilder = Rc<dyn Fn(&str, DoneSlot) -> ComponentHandle>;
 
@@ -1936,7 +1939,7 @@ impl SettingsSelectorComponent {
 
         // The tool and flag rows, together near the top.
         let mut top: Vec<Leaf> = Vec::new();
-        let set_tool: Rc<dyn Fn(&str, bool)> = {
+        let set_tool: SwitchHandler = {
             let callback = callback.clone();
             let surface = surface.clone();
             let tools = tools_state.clone();
@@ -1955,7 +1958,7 @@ impl SettingsSelectorComponent {
                 surface.refresh();
             })
         };
-        let set_group: Rc<dyn Fn(&str, bool)> = {
+        let set_group: SwitchHandler = {
             let callback = callback.clone();
             let groups = groups_state.clone();
             Rc::new(move |id: &str, enabled: bool| {

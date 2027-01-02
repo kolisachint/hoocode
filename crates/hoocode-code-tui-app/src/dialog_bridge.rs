@@ -44,7 +44,7 @@ pub enum DialogRequest {
     /// card already up keeps its place and this one waits behind it.
     Clearance {
         id: u64,
-        info: ClearanceInfo,
+        info: Box<ClearanceInfo>,
         reply: mpsc::Sender<ClearanceChoice>,
     },
     /// The asker stopped waiting (its subagent ended): take the card down, or
@@ -110,7 +110,11 @@ fn ask_clearance(id: u64, info: ClearanceInfo, cancelled: Option<&AtomicBool>) -
         reason: reason.map(str::to_string),
     };
     let (reply, answer) = mpsc::channel();
-    if !send(DialogRequest::Clearance { id, info, reply }) {
+    if !send(DialogRequest::Clearance {
+        id,
+        info: Box::new(info),
+        reply,
+    }) {
         return deny(None);
     }
     let Some(cancelled) = cancelled else {

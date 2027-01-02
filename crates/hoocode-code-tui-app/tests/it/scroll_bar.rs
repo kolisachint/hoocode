@@ -120,12 +120,17 @@ fn search_shows_the_query_matches_and_keys() {
     let _g = lock(Some("dark"));
     let text = row(&searching("beta item 25", false, 1));
     assert!(
-        text.starts_with(" search  beta item 25  1 match  enter next · esc close"),
+        text.starts_with(" search beta item 25 1 match · esc close"),
         "{text:?}"
     );
     let typing = row(&searching("beta", true, 3));
     assert!(
-        typing.starts_with(" search  beta  3 matches  enter find · esc close"),
+        typing.starts_with(" search beta 3 matches · enter find · esc close"),
         "{typing:?}"
+    );
+    let found = row(&searching("beta", false, 3));
+    assert!(
+        found.starts_with(" search beta 1 of 3 · n p move · esc close"),
+        "{found:?}"
     );
 }

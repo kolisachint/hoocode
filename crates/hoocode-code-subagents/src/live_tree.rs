@@ -112,7 +112,10 @@ pub struct TreeReporter {
 impl TreeReporter {
     pub fn start(send: impl Fn(Value) -> bool + Send + 'static) -> Self {
         let (changed, changes) = mpsc::channel::<()>();
-        std::thread::spawn(move || report_changes(&changes, &send));
+        // Without the thread the parent shows this run without its tree.
+        let _ = hoocode_runtime::spawn_named_thread("hoocode-live-tree", move || {
+            report_changes(&changes, &send)
+        });
         Self {
             _changes: task_store().subscribe(move || {
                 let _ = changed.send(());
