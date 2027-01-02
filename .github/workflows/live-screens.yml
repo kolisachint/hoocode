@@ -1,0 +1,42 @@
+name: Live screens (throwaway)
+
+# Not for merging. Records today's terminal screens on a real model for a design review.
+# Runs on a push to this one branch only. Image and Video are off: nothing makes media.
+
+on:
+  push:
+    branches: [agent/tui-live-check]
+
+concurrency:
+  group: live-screens
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  live-screens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: mozilla-actions/sccache-action@v0.0.11
+      - name: Toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: evals
+          cache-targets: false
+      - run: cargo build --locked -p hoocode-code-main
+      - name: Each kind of work on the model chosen for it
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: python3 scripts/live/check_model_choice.py --spend --runs 4 --jobs 8 2>&1 | sed "s/$OPENCODE_API_KEY/[key]/g"
