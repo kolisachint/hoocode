@@ -1,7 +1,7 @@
-  Tree  /tree  3 entries
-   user       what does the wrap crate do?                user  message 3 of 3 · you are here
-   assistant  It wraps text greedily.                     add a width check to wrap_text
- › user       add a width check to wrap_text
+  Tree  /tree  3 entries · you are at the end
+   You     what does the wrap crate do?                   You  entry 3 of 3
+   Reply   It wraps text greedily.                        add a width check to wrap_text
+ › You     add a width check to wrap_text  you are here
  ▏ filter
  ↑↓ move · enter go here · / search · esc close · f1 more
 --- styles ---
@@ -10,19 +10,20 @@ r0 c1-6 fg=#f8f8fb bg=#00625c bold
 r0 c7 fg=#2b2f36 bg=#dfdfea
 r0 c8-12 fg=#555763 bg=#dfdfea
 r0 c13-14 fg=#2b2f36 bg=#dfdfea
-r0 c15-23 fg=#555763 bg=#dfdfea
-r0 c24-99 fg=#2b2f36 bg=#dfdfea
+r0 c15-44 fg=#555763 bg=#dfdfea
+r0 c45-99 fg=#2b2f36 bg=#dfdfea
 r1 c0-56 fg=#2b2f36 bg=#dfdfea
-r1 c57-61 fg=#2b2f36 bg=#cdd2e6
-r1 c62-92 fg=#555763 bg=#cdd2e6
-r1 c93-99 fg=#2b2f36 bg=#cdd2e6
+r1 c57-60 fg=#2b2f36 bg=#cdd2e6
+r1 c61-74 fg=#555763 bg=#cdd2e6
+r1 c75-99 fg=#2b2f36 bg=#cdd2e6
 r2 c0-56 fg=#2b2f36 bg=#dfdfea
 r2 c57-99 fg=#2b2f36 bg=#cdd2e6
 r3 c0 fg=#2b2f36 bg=#b6d5d5
 r3 c1 fg=#00625c bg=#b6d5d5
 r3 c2 fg=#2b2f36 bg=#b6d5d5
-r3 c3-43 fg=#2b2f36 bg=#b6d5d5 bold
-r3 c44-55 fg=#2b2f36 bg=#b6d5d5
+r3 c3-40 fg=#2b2f36 bg=#b6d5d5 bold
+r3 c41-54 fg=#555763 bg=#b6d5d5
+r3 c55 fg=#2b2f36 bg=#b6d5d5
 r3 c56 fg=#2b2f36 bg=#dfdfea
 r3 c57-99 fg=#2b2f36 bg=#cdd2e6
 r4 c0-1 fg=#2b2f36 bg=#cfd1df

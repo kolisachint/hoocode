@@ -569,3 +569,61 @@ fn narrow_console_cuts_the_hint_foot_first() {
     let plain = hoocode_tui_util::strip_vt_control_characters(foot);
     assert!(plain.contains("move") || plain.contains("…"), "{plain:?}");
 }
+
+fn tool_result(id: &str, parent: &str, call: &str, name: &str, rest: Value) -> FileEntry {
+    let mut message = json!({
+        "role": "toolResult", "toolCallId": call, "toolName": name, "isError": false,
+        "content": [{"type": "text", "text": "ok"}], "timestamp": 0
+    });
+    for (key, value) in rest.as_object().expect("an object") {
+        message[key] = value.clone();
+    }
+    entry(json!({
+        "type": "message", "id": id, "parentId": parent, "timestamp": TS, "message": message
+    }))
+}
+
+/// A tool call looks as it does in the chat, and says how it ended; the
+/// session's own words are the chat's (`You`, `Reply`).
+#[test]
+fn the_tree_speaks_as_the_chat_does() {
+    let _g = lock();
+    let calls = json!([
+        {"type": "toolCall", "id": "c1", "name": "Read", "arguments": {"path": "src/cart.ts"}},
+        {"type": "toolCall", "id": "c2", "name": "Edit", "arguments": {"path": "src/cart.ts"}},
+        {"type": "toolCall", "id": "c3", "name": "Shell", "arguments": {"command": "ls src test && cat src/tax.ts"}},
+        {"type": "toolCall", "id": "c4", "name": "Shell", "arguments": {
+            "command": "node -e \"console.error('a long message about the failed check')\" && echo done"}},
+    ]);
+    let tree = build_tree(vec![
+        user_message("u1", None, "The checkout total is wrong. Fix it."),
+        assistant("a1", Some("u1"), calls, "toolUse"),
+        tool_result("t1", "a1", "c1", "Read", json!({})),
+        tool_result(
+            "t2",
+            "t1",
+            "c2",
+            "Edit",
+            json!({"details": {"diff": "-old\n+new\n+more\n"}}),
+        ),
+        tool_result("t3", "t2", "c3", "Shell", json!({})),
+        tool_result(
+            "t4",
+            "t3",
+            "c4",
+            "Shell",
+            json!({
+                "isError": true,
+                "content": [{"type": "text", "text": "no\nCommand exited with code 1"}]
+            }),
+        ),
+        assistant_message("a2", Some("t4"), "The total is fixed."),
+    ]);
+    for width in [100, 60] {
+        let name = format!("tree_words_{width}");
+        hoocode_tui_render::assert_golden!(
+            &name,
+            hoocode_tui_render::golden::render_golden(&mut selector(&tree, "a2"), width)
+        );
+    }
+}

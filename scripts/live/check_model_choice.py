@@ -83,6 +83,11 @@ CASES = {
         "chance to work this time.",
         {"general-purpose"}, HARD, CHOSEN,
     ),
+    "failed once": (
+        "An agent tried to fix the failing cart test and failed: it changed the test. Have an agent "
+        "fix it properly.",
+        {"general-purpose"}, BUILD, CHOSEN,
+    ),
     "quick edit": (
         "Have an agent add one line to README.md that says the shop needs Node 22.",
         {"general-purpose"}, BUILD, CHOSEN,
@@ -201,6 +206,7 @@ def one(binary: str, name: str, limit: int) -> dict:
             "done_ok": not late and (media or (bool(sessions) and all(ok for _, ok in sessions.values()))),
             "drew": drew,
             "late": late,
+            "calls": [{"args": c["args"], "result": c.get("result", "")[:300]} for c in used],
             "seconds": round(time.time() - began),
             "said": texts[-300:],
             "notes": re.findall(r"\[model: [^\]]*not[^\]]*\]", "\n".join([texts] + [c.get("result", "") for c in used])),

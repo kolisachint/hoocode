@@ -64,6 +64,7 @@ fn type_text(editor: &Rc<RefCell<Editor>>, text: &str) {
 fn slash_provider() -> CombinedAutocompleteProvider {
     let command = |name: &str, description: &str| {
         CommandEntry::Slash(SlashCommand {
+            typed_only: false,
             name: name.into(),
             description: Some(description.into()),
             argument_hint: None,

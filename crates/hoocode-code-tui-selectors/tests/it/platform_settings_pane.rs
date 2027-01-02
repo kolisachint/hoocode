@@ -267,7 +267,7 @@ fn set_platform_removes_the_key_on_an_empty_selection() {
 }
 
 #[test]
-fn finds_a_setting_through_the_category_that_holds_it() {
+fn a_search_finds_a_setting_inside_its_group() {
     let _g = lock();
     let pane = pane(&[], |_| {});
     let list = pane.settings_list();
@@ -276,9 +276,11 @@ fn finds_a_setting_through_the_category_that_holds_it() {
         list.borrow()
             .filtered_items()
             .iter()
-            .map(|i| i.id.clone())
+            .map(|i| i.label.clone())
             .collect()
     };
-    assert!(filtered("theme").contains(&"cat-interface".to_string()));
-    assert!(filtered("platform").contains(&"cat-plugins".to_string()));
+    assert_eq!(filtered("theme"), ["Interface › Theme"]);
+    assert_eq!(filtered("platform"), ["Plugins › Platform"]);
+    // With no search the groups are back, and their rows are out of sight.
+    assert!(filtered("").iter().all(|label| !label.contains('›')));
 }

@@ -361,6 +361,8 @@ struct Leaf {
     keywords: Option<String>,
     values: Option<Vec<String>>,
     submenu: Option<SubmenuBuilder>,
+    /// The group it is in, on a row the top level shows only for a search.
+    group: Option<String>,
 }
 
 impl Leaf {
@@ -380,6 +382,7 @@ impl Leaf {
             keywords: None,
             values: Some(values),
             submenu: None,
+            group: None,
         }
     }
 
@@ -409,6 +412,7 @@ impl Leaf {
             keywords: None,
             values: None,
             submenu: Some(submenu),
+            group: None,
         }
     }
 
@@ -417,15 +421,23 @@ impl Leaf {
         self
     }
 
-    fn keywords(mut self, keywords: String) -> Self {
-        self.keywords = Some(keywords);
-        self
+    /// This row as the top level's search finds it: `Group › Label`.
+    fn found_in(&self, group: &str) -> Self {
+        Self {
+            keywords: Some(self.label.clone()),
+            group: Some(group.to_string()),
+            ..self.clone()
+        }
     }
 
     fn to_item(&self) -> SettingItem {
         SettingItem {
             id: self.id.clone(),
-            label: self.label.clone(),
+            label: match &self.group {
+                Some(group) => format!("{group} › {}", self.label),
+                None => self.label.clone(),
+            },
+            found_only: self.group.is_some(),
             description: self.description.clone(),
             current_value: self.current_value.clone(),
             value_suffix: self.value_suffix.clone(),
@@ -749,21 +761,13 @@ fn tools_summary(tools: &[ToolToggleInfo]) -> String {
     }
 }
 
-/// `ToolsSubmenu`: group switches first, then one on/off row per tool. The
-/// last core tool cannot be turned off. `image_detail` and `video_detail` are the `Image` and
-/// `Video` rows' texts.
-fn tools_submenu(
+/// The rows of the Tools pane: the group switches, then a row for each tool.
+fn tool_leaves(
     tools: &[ToolToggleInfo],
     groups: &[ToolGroupInfo],
     image_detail: &str,
     video_detail: &str,
-    on_change: impl Fn(&str, bool) + 'static,
-    on_group_change: impl Fn(&str, bool) + 'static,
-    slot: DoneSlot,
-) -> ComponentHandle {
-    let enabled: Rc<RefCell<HashMap<String, bool>>> = Rc::new(RefCell::new(
-        tools.iter().map(|t| (t.name.clone(), t.enabled)).collect(),
-    ));
+) -> Vec<Leaf> {
     let group_items = groups.iter().map(|group| {
         let id = format!("{GROUP_PREFIX}{}", group.id);
         Leaf::cycle(
@@ -776,7 +780,6 @@ fn tools_submenu(
             if group.enabled { "on" } else { "off" }.into(),
             strings(&["on", "off"]),
         )
-        .to_item()
     });
     // Rows in hoocode-ts's order (see `tool_row_sort_key`), whatever order the caller gave.
     let mut tools: Vec<&ToolToggleInfo> = tools.iter().collect();
@@ -808,9 +811,34 @@ fn tools_submenu(
             tool.tokens
                 .map(|t| format!("{} tok/turn", token_count(t as u64))),
         )
-        .to_item()
     });
-    let items: Vec<SettingItem> = group_items.chain(tool_items).collect();
+    group_items.chain(tool_items).collect()
+}
+
+/// Whether `name` is the last core tool that is on, by `enabled`: it stays on.
+fn is_last_core_tool(name: &str, enabled: impl Fn(&str) -> bool) -> bool {
+    CORE_TOOLS.contains(&name) && !CORE_TOOLS.iter().any(|n| *n != name && enabled(n))
+}
+
+/// `ToolsSubmenu`: group switches first, then one on/off row per tool. The
+/// last core tool cannot be turned off. `image_detail` and `video_detail` are the `Image` and
+/// `Video` rows' texts.
+fn tools_submenu(
+    tools: &[ToolToggleInfo],
+    groups: &[ToolGroupInfo],
+    image_detail: &str,
+    video_detail: &str,
+    on_change: impl Fn(&str, bool) + 'static,
+    on_group_change: impl Fn(&str, bool) + 'static,
+    slot: DoneSlot,
+) -> ComponentHandle {
+    let enabled: Rc<RefCell<HashMap<String, bool>>> = Rc::new(RefCell::new(
+        tools.iter().map(|t| (t.name.clone(), t.enabled)).collect(),
+    ));
+    let items: Vec<SettingItem> = tool_leaves(tools, groups, image_detail, video_detail)
+        .iter()
+        .map(Leaf::to_item)
+        .collect();
     let max = items.len().min(12);
     let reverts: Rc<RefCell<Vec<(String, String)>>> = Rc::default();
     let pending = reverts.clone();
@@ -824,18 +852,12 @@ fn tools_submenu(
                 on_group_change(group, want);
                 return;
             }
-            if !want && CORE_TOOLS.contains(&id) {
-                let enabled = enabled.borrow();
-                let remaining = CORE_TOOLS
-                    .iter()
-                    .filter(|n| **n != id && enabled.get(**n).copied().unwrap_or(false))
-                    .count();
-                if remaining == 0 {
-                    pending
-                        .borrow_mut()
-                        .push((id.to_string(), "on".to_string()));
-                    return;
-                }
+            let is_on = |n: &str| enabled.borrow().get(n).copied().unwrap_or(false);
+            if !want && is_last_core_tool(id, is_on) {
+                pending
+                    .borrow_mut()
+                    .push((id.to_string(), "on".to_string()));
+                return;
             }
             enabled.borrow_mut().insert(id.to_string(), want);
             on_change(id, want);
@@ -899,6 +921,7 @@ fn tool_settings_submenu(
             value_suffix: None,
             keywords: None,
             values: None,
+            group: None,
             submenu: None,
         }
         .to_item(),
@@ -1488,6 +1511,12 @@ pub struct SettingsSelectorComponent {
     /// The tools as the pane has changed them. The Tools submenu and its row's
     /// `N on · M off` value read this, so a toggle holds when the submenu reopens.
     tools: Rc<RefCell<Vec<ToolToggleInfo>>>,
+    /// The tool groups and the rows of the other groups, as the pane has changed
+    /// them: a row that a search shows reads its value here.
+    groups: Rc<RefCell<Vec<ToolGroupInfo>>>,
+    leaves: Rc<RefCell<Vec<Leaf>>>,
+    /// Opened on one setting alone (`/theme`): done when that one closes.
+    only: bool,
 }
 
 impl SettingsSelectorComponent {
@@ -1907,14 +1936,59 @@ impl SettingsSelectorComponent {
 
         // The tool and flag rows, together near the top.
         let mut top: Vec<Leaf> = Vec::new();
-        {
-            let config = config.clone();
+        let set_tool: Rc<dyn Fn(&str, bool)> = {
             let callback = callback.clone();
             let surface = surface.clone();
+            let tools = tools_state.clone();
+            Rc::new(move |name: &str, enabled: bool| {
+                if let Some(tool) = tools.borrow_mut().iter_mut().find(|t| t.name == name) {
+                    tool.enabled = enabled;
+                }
+                emit(
+                    &callback,
+                    SettingsChange::ToolEnabled {
+                        name: name.to_string(),
+                        enabled,
+                    },
+                );
+                // Applied live by the host: the surface is stale.
+                surface.refresh();
+            })
+        };
+        let set_group: Rc<dyn Fn(&str, bool)> = {
+            let callback = callback.clone();
+            let groups = groups_state.clone();
+            Rc::new(move |id: &str, enabled: bool| {
+                if let Some(group) = groups.borrow_mut().iter_mut().find(|g| g.id == id) {
+                    group.enabled = enabled;
+                }
+                emit(
+                    &callback,
+                    SettingsChange::ToolGroup {
+                        id: id.to_string(),
+                        enabled,
+                    },
+                )
+            })
+        };
+        // What a search shows besides the top rows: every row of every group.
+        let found: RefCell<Vec<Leaf>> = RefCell::new(
+            tool_leaves(
+                &config.tools,
+                &config.tool_groups,
+                &image_detail,
+                &video_detail,
+            )
+            .iter()
+            .map(|leaf| leaf.found_in("Tools"))
+            .collect(),
+        );
+        {
             let image_detail = image_detail.clone();
             let video_detail = video_detail.clone();
             let tools_state = tools_state.clone();
             let groups_state = groups_state.clone();
+            let (set_tool, set_group) = (set_tool.clone(), set_group.clone());
             top.push(
                 Leaf::opens(
                     "tools",
@@ -1922,44 +1996,14 @@ impl SettingsSelectorComponent {
                     "Enable or disable tools and tool groups (web, browser), each priced by what its schema costs per turn. Changes persist across sessions.",
                     tools_summary(&config.tools),
                     Rc::new(move |_current: &str, slot: DoneSlot| {
-                        let tool_callback = callback.clone();
-                        let group_callback = callback.clone();
-                        let surface = surface.clone();
-                        let tools_now = tools_state.clone();
-                        let groups_now = groups_state.clone();
+                        let (set_tool, set_group) = (set_tool.clone(), set_group.clone());
                         tools_submenu(
                             &tools_state.borrow(),
                             &groups_state.borrow(),
                             &image_detail,
                             &video_detail,
-                            move |name, enabled| {
-                                if let Some(tool) =
-                                    tools_now.borrow_mut().iter_mut().find(|t| t.name == name)
-                                {
-                                    tool.enabled = enabled;
-                                }
-                                emit(
-                                    &tool_callback,
-                                    SettingsChange::ToolEnabled {
-                                        name: name.to_string(),
-                                        enabled,
-                                    },
-                                );
-                                // Applied live by the host: the surface is stale.
-                                surface.refresh();
-                            },
-                            move |id, enabled| {
-                                if let Some(group) = groups_now.borrow_mut().iter_mut().find(|g| g.id == id) {
-                                    group.enabled = enabled;
-                                }
-                                emit(
-                                    &group_callback,
-                                    SettingsChange::ToolGroup {
-                                        id: id.to_string(),
-                                        enabled,
-                                    },
-                                )
-                            },
+                            move |name, enabled| set_tool(name, enabled),
+                            move |id, enabled| set_group(id, enabled),
                             slot,
                         )
                     }),
@@ -1968,15 +2012,6 @@ impl SettingsSelectorComponent {
                     initial_surface.as_ref().map(|s| {
                         format!("{} tok/turn", token_count(s.tool_schema_tokens as u64))
                     }),
-                )
-                // A filter for a tool's name finds the Tools row (the tools live in its submenu).
-                .keywords(
-                    config
-                        .tools
-                        .iter()
-                        .map(|t| t.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" "),
                 ),
             );
         }
@@ -2096,13 +2131,9 @@ impl SettingsSelectorComponent {
                     .collect()
             };
             let n = members.len();
-            // The member labels ride along as search text, so searching for a
-            // setting lands on the category that holds it.
-            let keywords = members
-                .iter()
-                .map(|m| m.label.clone())
-                .collect::<Vec<_>>()
-                .join(" ");
+            found
+                .borrow_mut()
+                .extend(members.iter().map(|leaf| leaf.found_in(label)));
             let leaves = leaves.clone();
             let apply_change = apply_change.clone();
             let name = label.to_string();
@@ -2139,7 +2170,6 @@ impl SettingsSelectorComponent {
                     ListSubmenu::new(list, &name).handle()
                 }),
             )
-            .keywords(keywords)
         };
         let ids = |ids: &[&str]| -> Vec<String> { strings(ids) };
 
@@ -2214,14 +2244,38 @@ impl SettingsSelectorComponent {
             ]),
         ));
 
+        let max = top.len().min(10);
+        top.extend(found.into_inner());
         let items: Vec<SettingItem> = top.iter().map(Leaf::to_item).collect();
-        let max = items.len().min(10);
         let cancel_callback = callback.clone();
         let list = new_list(
             items,
             max,
             true,
-            move |id, value| apply_change(id, value),
+            {
+                let (tools, leaves) = (tools_state.clone(), leaves.clone());
+                move |id, value| {
+                    let want = value == "on";
+                    if let Some(group) = id.strip_prefix(GROUP_PREFIX) {
+                        set_group(group, want);
+                    } else if tools.borrow().iter().any(|t| t.name == id) {
+                        // A refused change shows nothing: the row's value is read
+                        // from the tools each time the pane draws.
+                        let is_on =
+                            |n: &str| tools.borrow().iter().any(|t| t.name == n && t.enabled);
+                        let last = !want && is_last_core_tool(id, is_on);
+                        if !last {
+                            set_tool(id, want);
+                        }
+                    } else {
+                        // The group's pane shows the value the next time it opens.
+                        if let Some(leaf) = leaves.borrow_mut().iter_mut().find(|l| l.id == id) {
+                            leaf.current_value = value.to_string();
+                        }
+                        apply_change(id, value);
+                    }
+                }
+            },
             move || emit(&cancel_callback, SettingsChange::Cancel),
         );
 
@@ -2229,6 +2283,9 @@ impl SettingsSelectorComponent {
             surface,
             list,
             tools: tools_state,
+            groups: groups_state,
+            leaves,
+            only: false,
         }
     }
 
@@ -2237,6 +2294,31 @@ impl SettingsSelectorComponent {
     /// are applied, since the pane's own re-measure ran before them.
     pub fn refresh_token_surface(&self) {
         self.surface.refresh();
+    }
+
+    /// Opens one setting's own pane and nothing else (`/theme`).
+    pub fn open_only(&mut self, id: &str) {
+        self.only = self.list.borrow_mut().open(id);
+    }
+
+    /// Whether the one setting it was opened on has closed.
+    pub fn is_done(&self) -> bool {
+        self.only && !self.list.borrow().has_submenu()
+    }
+
+    /// The values of the rows a search shows, as the groups' own panes left them.
+    fn sync_found_rows(&self) {
+        let mut list = self.list.borrow_mut();
+        let on = |enabled: bool| if enabled { "on" } else { "off" };
+        for tool in self.tools.borrow().iter() {
+            list.update_value(&tool.name, on(tool.enabled));
+        }
+        for group in self.groups.borrow().iter() {
+            list.update_value(&format!("{GROUP_PREFIX}{}", group.id), on(group.enabled));
+        }
+        for leaf in self.leaves.borrow().iter() {
+            list.update_value(&leaf.id, &leaf.current_value);
+        }
     }
 
     /// `getSettingsList()`: the list the keyboard goes to.
@@ -2259,10 +2341,18 @@ impl Component for SettingsSelectorComponent {
         if self.list.borrow().has_submenu() {
             return self.list.borrow_mut().render(width);
         }
+        self.sync_found_rows();
         let width = width as usize;
         let list = self.list.borrow();
-        // `  Settings  /settings  ` before the count.
-        let count = self.surface.count_for_width(23, width);
+        let count = if list.query_text().is_empty() {
+            // `  Settings  /settings  ` before the count.
+            self.surface.count_for_width(23, width)
+        } else {
+            match list.filtered_items().len() {
+                1 => "1 match".to_string(),
+                n => format!("{n} matches"),
+            }
+        };
         let mut console = settings_console(&list, "Settings · /settings", count, width);
         drop(list);
         if !console.detail.is_empty() {
@@ -2310,16 +2400,26 @@ fn settings_console(list: &SettingsList, name: &str, count: String, width: usize
     if list.search_enabled() {
         console.query = Some(query_row(&query, false));
     }
-    let max_label = list
-        .items()
-        .iter()
-        .map(|item| visible_width(&item.label))
-        .max()
-        .unwrap_or(0)
-        .min(30);
     let selected = list.selected();
     let window = list.window();
     let items = list.filtered_items();
+    // The labels shown, or with no match the whole list's. A row a search found
+    // in a group has the group's name before it.
+    let longest = |items: &[&SettingItem]| {
+        items
+            .iter()
+            .map(|item| visible_width(&item.label))
+            .max()
+            .unwrap_or(0)
+    };
+    let max_label = if items.iter().any(|item| item.found_only) {
+        let label = longest(&items).min(inner / 2);
+        // The group's name takes room: the list gets the label and a short value.
+        console.list_width = Some(label + 16);
+        label
+    } else {
+        longest(&items).min(30)
+    };
     console.rows = window
         .clone()
         .filter_map(|i| {

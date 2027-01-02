@@ -35,12 +35,15 @@ pub struct AutocompleteItem {
 
 pub type ArgumentCompletionsFn = Box<dyn Fn(&str) -> Option<Vec<AutocompleteItem>>>;
 
+#[derive(Default)]
 pub struct SlashCommand {
     pub name: String,
     pub description: Option<String>,
     pub argument_hint: Option<String>,
     /// Returns `None` if no argument completion is available for this command.
     pub get_argument_completions: Option<ArgumentCompletionsFn>,
+    /// Listed only once its whole name is typed (a command nobody needs to find).
+    pub typed_only: bool,
 }
 
 /// A registered command: either a full [`SlashCommand`] (with optional
@@ -51,6 +54,10 @@ pub enum CommandEntry {
 }
 
 impl CommandEntry {
+    fn typed_only(&self) -> bool {
+        matches!(self, CommandEntry::Slash(cmd) if cmd.typed_only)
+    }
+
     fn name(&self) -> &str {
         match self {
             CommandEntry::Slash(cmd) => &cmd.name,
@@ -552,9 +559,21 @@ impl AutocompleteProvider for CombinedAutocompleteProvider {
 
             if space_index.is_none() {
                 let prefix = hoocode_tui_util::text_slice::suffix_from(&text_before_cursor, 1);
+                // A whole command name is that command, whatever else is close to it:
+                // the menu lists it first, then only the ones that go on from it.
+                let typed = self.commands.iter().any(|cmd| cmd.name() == prefix);
+                let listed = |cmd: &&CommandEntry| {
+                    if typed {
+                        cmd.name() == prefix
+                            || (cmd.name().starts_with(prefix) && !cmd.typed_only())
+                    } else {
+                        !cmd.typed_only()
+                    }
+                };
                 let command_items: Vec<AutocompleteItem> = self
                     .commands
                     .iter()
+                    .filter(listed)
                     .map(|cmd| {
                         let name = cmd.name().to_string();
                         let hint = cmd.argument_hint();
@@ -573,7 +592,13 @@ impl AutocompleteProvider for CombinedAutocompleteProvider {
                     })
                     .collect();
 
-                let filtered = fuzzy_filter(&command_items, prefix, |item| item.value.clone());
+                let filtered = if typed {
+                    let mut items = command_items.clone();
+                    items.sort_by_key(|item| item.value != prefix);
+                    items
+                } else {
+                    fuzzy_filter(&command_items, prefix, |item| item.value.clone())
+                };
                 // Names drew a blank: match descriptions too, so `/quit`
                 // answers an `exit` and `/update` answers a `release`.
                 let filtered = if filtered.is_empty() {

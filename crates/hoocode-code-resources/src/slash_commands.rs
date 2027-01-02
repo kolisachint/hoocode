@@ -37,6 +37,14 @@ pub const BUILTIN_SLASH_COMMANDS: &[BuiltinSlashCommand] = &[
         description: "Models: one for the chat, one for each kind of work",
     },
     BuiltinSlashCommand {
+        name: "mcp",
+        description: "MCP servers: state, tools, sign-in",
+    },
+    BuiltinSlashCommand {
+        name: "theme",
+        description: "Pick the colours, with a live preview",
+    },
+    BuiltinSlashCommand {
         name: "export",
         description: "Export the session to a JSONL file: /export <file.jsonl>",
     },

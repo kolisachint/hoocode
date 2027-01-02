@@ -81,6 +81,7 @@ fn settings_theme(cursor: &str, band: bool) -> SettingsListTheme {
 
 fn setting(id: &str, label: &str, value: &str) -> SettingItem {
     SettingItem {
+        found_only: false,
         id: id.into(),
         label: label.into(),
         description: None,

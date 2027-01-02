@@ -409,8 +409,22 @@ impl Mode {
         self.tui.set_focus(Some(list));
     }
 
+    /// `/theme`: the Theme pane alone. Leaving it closes the pane.
+    pub(super) fn show_theme_picker(&mut self) {
+        self.show_settings_selector();
+        if let Some(ActivePicker::Settings(selector)) = &self.picker {
+            selector.borrow_mut().open_only("theme");
+        }
+    }
+
     /// Apply what the settings pane asked for.
     pub(super) fn poll_settings_selector(&mut self) {
+        let done = matches!(&self.picker, Some(ActivePicker::Settings(s)) if s.borrow().is_done());
+        if done {
+            self.settings_changes
+                .borrow_mut()
+                .push(SettingsChange::Cancel);
+        }
         let changes = std::mem::take(&mut *self.settings_changes.borrow_mut());
         if changes.is_empty() {
             return;

@@ -2607,6 +2607,7 @@ mod editor_component {
 
         fn command(name: &str, completer: Option<ArgumentCompletionsFn>) -> CommandEntry {
             CommandEntry::Slash(SlashCommand {
+                typed_only: false,
                 name: name.into(),
                 description: Some(format!("{name} description")),
                 argument_hint: None,

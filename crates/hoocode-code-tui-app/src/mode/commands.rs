@@ -35,6 +35,7 @@ pub(super) enum BuiltinCommand {
     Compact,
     Model,
     Settings,
+    Theme,
     Login,
     Logout,
     Copy,
@@ -77,6 +78,7 @@ impl BuiltinCommand {
             // `/scoped-models` is the old name of the model list.
             "model" | "scoped-models" => Self::Model,
             "settings" => Self::Settings,
+            "theme" => Self::Theme,
             "login" => Self::Login,
             "logout" => Self::Logout,
             "copy" => Self::Copy,
@@ -158,6 +160,7 @@ impl Mode {
                 self.handle_model_command(search);
             }
             BuiltinCommand::Settings => self.show_settings_selector(),
+            BuiltinCommand::Theme => self.show_theme_picker(),
             BuiltinCommand::Login => self.show_oauth_selector(LoginMode::Login),
             BuiltinCommand::Logout => self.show_oauth_selector(LoginMode::Logout),
             BuiltinCommand::Copy => self.handle_copy_command(text),

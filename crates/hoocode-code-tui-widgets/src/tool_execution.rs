@@ -54,7 +54,7 @@ use hoocode_tui_ratatui::core::text::Span;
 /// The exit code of a failed Shell result: our tool reports it as
 /// `Command exited with code N` on the last line. Timeouts and aborts name
 /// no code.
-fn shell_exit_code(error_text: &str) -> Option<i32> {
+pub fn shell_exit_code(error_text: &str) -> Option<i32> {
     error_text
         .lines()
         .rev()

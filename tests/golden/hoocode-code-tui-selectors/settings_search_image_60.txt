@@ -1,0 +1,51 @@
+  Settings  /settings  3 matches
+ › Tools › Image                  off
+   Image display › Auto-resize images  true
+   Image display › Block images   false
+ Tools › Image
+ current   off
+ price     612 tok/turn
+ …
+ image
+ ↑↓ move · space toggle · enter open · esc close
+--- styles ---
+r0 c0 fg=#e5e5e7 bg=#303043
+r0 c1-10 fg=#14141c bg=#5cc8bb bold
+r0 c11 fg=#e5e5e7 bg=#303043
+r0 c12-20 fg=#a7a7a7 bg=#303043
+r0 c21-22 fg=#e5e5e7 bg=#303043
+r0 c23-31 fg=#a7a7a7 bg=#303043
+r0 c32-59 fg=#e5e5e7 bg=#303043
+r1 c0 fg=#e5e5e7 bg=#2c3f47
+r1 c1 fg=#5cc8bb bg=#2c3f47
+r1 c2 fg=#e5e5e7 bg=#2c3f47
+r1 c3-15 fg=#e5e5e7 bg=#2c3f47 bold
+r1 c16-33 fg=#e5e5e7 bg=#2c3f47
+r1 c34-36 fg=#a7a7a7 bg=#2c3f47
+r1 c37-59 fg=#e5e5e7 bg=#2c3f47
+r2 c0-38 fg=#e5e5e7 bg=#303043
+r2 c39-42 fg=#a7a7a7 bg=#303043
+r2 c43-59 fg=#e5e5e7 bg=#303043
+r3 c0-33 fg=#e5e5e7 bg=#303043
+r3 c34-38 fg=#a7a7a7 bg=#303043
+r3 c39-59 fg=#e5e5e7 bg=#303043
+r4 c0-59 fg=#e5e5e7 bg=#363854
+r5 c0 fg=#e5e5e7 bg=#363854
+r5 c1-10 fg=#a7a7a7 bg=#363854
+r5 c11-59 fg=#e5e5e7 bg=#363854
+r6 c0 fg=#e5e5e7 bg=#363854
+r6 c1-10 fg=#a7a7a7 bg=#363854
+r6 c11-59 fg=#e5e5e7 bg=#363854
+r7 c0 fg=#e5e5e7 bg=#363854
+r7 c1 fg=#a7a7a7 bg=#363854
+r7 c2-59 fg=#e5e5e7 bg=#363854
+r8 c0-59 fg=#e5e5e7 bg=#393949
+r9 c0-2 fg=#e5e5e7 bg=#303043
+r9 c3-10 fg=#a7a7a7 bg=#303043
+r9 c11-15 fg=#e5e5e7 bg=#303043
+r9 c16-25 fg=#a7a7a7 bg=#303043
+r9 c26-30 fg=#e5e5e7 bg=#303043
+r9 c31-38 fg=#a7a7a7 bg=#303043
+r9 c39-41 fg=#e5e5e7 bg=#303043
+r9 c42-47 fg=#a7a7a7 bg=#303043
+r9 c48-59 fg=#e5e5e7 bg=#303043
