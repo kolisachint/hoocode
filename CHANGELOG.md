@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.32] - 2027-01-02
+
 ### Changed: one list for everything that runs (2027-01-02)
 - **Agents, shell jobs, pictures and clips are in one list above the prompt, at every depth.** Before, only the agents you started yourself were counted, and the rest sat in tabs. A shell job shows what it does and its newest line, not its whole command.
 - **`ctrl+x` and a number goes into a task, `esc` goes up one level.** The path at the top says where you are (`main › Review cart › Review tax`).
