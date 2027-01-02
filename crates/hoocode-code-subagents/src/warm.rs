@@ -27,8 +27,9 @@ use serde_json::Value;
 use tokio::task::JoinHandle;
 
 use crate::depth::{
-    current_subagent_depth, pool_concurrency_for_depth, resolve_max_subagent_depth,
-    tool_allowlist_needs_mcp, ProcessEnv, SubagentEnv, SUBAGENT_DEPTH_ENV, SUBAGENT_SKIP_MCP_ENV,
+    current_subagent_depth, inherited_tier_base, pool_concurrency_for_depth,
+    resolve_max_subagent_depth, tool_allowlist_needs_mcp, ProcessEnv, SubagentEnv,
+    SUBAGENT_DEPTH_ENV, SUBAGENT_SKIP_MCP_ENV,
 };
 use crate::limits::DEFAULT_QUEUE_PER_SLOT;
 use crate::limits::{SubagentLimitSettings, SubagentLimits};
@@ -556,6 +557,7 @@ impl WarmSubagentPool {
                 effort: options.effort.clone(),
                 pin,
                 inherited: options.inherited_model.clone().filter(|m| !m.is_empty()),
+                tier_base: inherited_tier_base(&ProcessEnv),
             },
             self.inner.settings.as_ref(),
             &self.inner.available_models,

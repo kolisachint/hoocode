@@ -58,6 +58,7 @@ fn req(ask: Option<&str>, pin: Option<&str>, inherited: Option<&str>) -> ModelRe
         effort: None,
         pin: pin.map(String::from),
         inherited: inherited.map(String::from),
+        tier_base: None,
     }
 }
 
@@ -301,12 +302,58 @@ fn a_cheap_pin_without_a_scope_reads_as_fast() {
     // The agent's `model: cheap` used to fall through to the inherited model,
     // because only fast, standard and capable were parsed for a pin.
     let s = select_model(
-        &req(None, Some("cheap"), Some("other/solo")),
+        &req(None, Some("cheap"), Some("acme/big")),
         None,
         &available(),
         &[],
     );
     assert_eq!(s.model.as_deref(), Some("acme/tiny"));
+}
+
+/// Without a scope a tier stays with the session's provider and never costs more than its model:
+/// one OpenCode key serves Go and Zen, and a Go session's subagents went to Zen's priciest.
+#[test]
+fn an_unscoped_tier_stays_on_the_sessions_provider_and_price() {
+    let mut models = available();
+    models.push(model("acme", "trial-free", false, 0.0));
+    let tier = |ask: &str, inherited: &str| {
+        select_model(&req(Some(ask), None, Some(inherited)), None, &models, &[])
+            .model
+            .unwrap()
+    };
+    assert_eq!(tier("fast", "acme/big"), "acme/tiny");
+    assert_eq!(tier("standard", "acme/big"), "acme/mid");
+    assert_eq!(tier("capable", "acme/big"), "acme/big");
+    assert_eq!(tier("capable", "acme/mid"), "acme/mid");
+    for ask in ["fast", "standard", "capable"] {
+        assert_eq!(tier(ask, "other/solo"), "other/solo");
+        assert_eq!(tier(ask, "acme/trial-free"), "acme/trial-free");
+    }
+    // At one price, the model the user chose wins.
+    models.push(model("other", "aaa", false, 1.0));
+    let request = req(None, Some("standard"), Some("other/solo"));
+    let s = select_model(&request, None, &models, &[]);
+    assert!(s.model.as_deref() != Some("acme/mid"), "{:?}", s.model);
+    let request = req(None, Some("fast"), Some("other/solo"));
+    let s = select_model(&request, None, &models, &[]);
+    assert_eq!(s.model.as_deref(), Some("other/solo"));
+}
+
+/// A nested dispatch reads its tiers against the root's model, so `standard` does not step down
+/// one model per level.
+#[test]
+fn a_nested_tier_is_read_against_the_roots_model() {
+    let mut request = req(None, Some("standard"), Some("acme/mid"));
+    request.tier_base = Some("acme/big".into());
+    let s = select_model(&request, None, &available(), &[]);
+    assert_eq!(s.model.as_deref(), Some("acme/mid"));
+    request.tier_base = None;
+    let s = select_model(&request, None, &available(), &[]);
+    assert_eq!(s.model.as_deref(), Some("acme/mid"));
+    request.inherited = Some("acme/tiny".into());
+    request.tier_base = Some("acme/big".into());
+    let s = select_model(&request, None, &available(), &[]);
+    assert_eq!(s.model.as_deref(), Some("acme/mid"));
 }
 
 // --- hard limit and empty scope ---------------------------------------------------

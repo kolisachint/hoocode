@@ -108,7 +108,7 @@ fn cmp_f64(a: f64, b: f64) -> Ordering {
 /// `capable` is the configured default model when available, else the
 /// priciest (ties: larger context window, then id); `fast` and `standard` are
 /// the cheapest and the upper median of the models priced at or below
-/// `capable` (ties: smaller context window, then id).
+/// `capable` (ties: `capable` itself, then smaller context window, then id).
 pub fn derive_default_model_categories(
     available: &[Model],
     settings: Option<&CategorySettings>,
@@ -138,6 +138,7 @@ pub fn derive_default_model_categories(
         .collect();
     candidates.sort_by(|a, b| {
         cmp_f64(combined_price(a), combined_price(b))
+            .then_with(|| std::ptr::eq(*b, capable).cmp(&std::ptr::eq(*a, capable)))
             .then(a.context_window.cmp(&b.context_window))
             .then(a.id.cmp(&b.id))
     });
@@ -195,6 +196,9 @@ pub struct ModelRequest {
     /// The dispatching session's own model (`provider/id`): the default when
     /// nothing else applies, and the model an inherited-model retry runs on.
     pub inherited: Option<String>,
+    /// The root session's model, when the dispatching session is itself a subagent. Tiers are
+    /// read against it, so `standard` means the same model at every depth. `None`: `inherited`.
+    pub tier_base: Option<String>,
 }
 
 /// The model a dispatch runs on.
@@ -307,18 +311,29 @@ fn names_available_model(ask: &str, available: &[Model]) -> bool {
         .any(|m| m.id == ask || format!("{}/{}", m.provider, m.id) == ask || m.id.contains(ask))
 }
 
+/// The unscoped tiers: the models a category picks from, and the settings that name `capable`.
+struct Tiers<'a> {
+    models: &'a [Model],
+    settings: Option<&'a CategorySettings>,
+}
+
+impl Tiers<'_> {
+    fn pick(&self, tier: ModelCategoryName) -> Option<String> {
+        resolve_model_category(derived_category(tier), self.settings, Some(self.models))
+    }
+}
+
 /// The explicit ask: a category, a scoped name, or a model reference.
 fn pick_ask<'a>(
     ask: &str,
     settings: Option<&CategorySettings>,
+    tiers: &Tiers<'_>,
     available: &'a [Model],
     scope: &'a [ResolvedScoped],
 ) -> Result<Pick<'a>, String> {
     if let Some(tier) = ModelCategoryName::parse(ask) {
         if scope.is_empty() {
-            let reference =
-                resolve_model_category(derived_category(tier), settings, Some(available));
-            return Ok(concrete_pick(reference, available));
+            return Ok(concrete_pick(tiers.pick(tier), available));
         }
         return match pick_tier(tier, settings, scope) {
             Some((scoped, fallback)) => Ok(scoped_pick(
@@ -346,13 +361,14 @@ fn pick_ask<'a>(
 fn pick_pin<'a>(
     pin: &str,
     settings: Option<&CategorySettings>,
+    tiers: &Tiers<'_>,
     available: &'a [Model],
     scope: &'a [ResolvedScoped],
 ) -> Option<Pick<'a>> {
     if scope.is_empty() {
         // `cheap` has no derived default of its own, so it reads as `fast`.
         let reference = match ModelCategoryName::parse(pin) {
-            Some(tier) => resolve_model_category(derived_category(tier), settings, Some(available)),
+            Some(tier) => tiers.pick(tier),
             None => resolve_model_reference(pin, settings, Some(available)),
         };
         return Some(concrete_pick(reference, available));
@@ -389,6 +405,31 @@ fn pick_default<'a>(
     scoped_pick(scoped, note)
 }
 
+/// What a tier may pick without a scope: the models of the session's own provider, with its
+/// model (`base`) as `capable`. So a subagent never runs on another account, or on a model that
+/// costs more than the one the user chose (2027-01-02: a Go session's subagents went to a Zen
+/// model the account had switched off). Models with no price (free trials, media models) count
+/// only when the session's own model has none either. `None` when the session's model is not
+/// known: the tiers then come from every available model.
+fn session_tiers(
+    base: Option<&str>,
+    available: &[Model],
+) -> Option<(Vec<Model>, CategorySettings)> {
+    let base = base?;
+    let own = available.iter().find(|m| model_ref(m) == base)?;
+    let free = combined_price(own) <= 0.0;
+    let models = available
+        .iter()
+        .filter(|m| m.provider == own.provider && (free || combined_price(m) > 0.0))
+        .cloned()
+        .collect();
+    let settings = CategorySettings {
+        default_provider: Some(own.provider.clone()),
+        default_model: Some(own.id.clone()),
+    };
+    Some((models, settings))
+}
+
 /// Chooses the model and effort for one dispatch (decisions 6 to 14 and 17 of
 /// the scoped-models design).
 ///
@@ -403,10 +444,22 @@ pub fn select_model(
     available: &[Model],
     scope: &[ResolvedScoped],
 ) -> ModelSelection {
+    let base = non_empty(request.tier_base.as_deref()).or(request.inherited.as_deref());
+    let own = session_tiers(base, available);
+    let tiers = match &own {
+        Some((models, settings)) => Tiers {
+            models,
+            settings: Some(settings),
+        },
+        None => Tiers {
+            models: available,
+            settings,
+        },
+    };
     let mut selection = ModelSelection::default();
     let mut found = None;
     if let Some(ask) = non_empty(request.ask.as_deref()) {
-        match pick_ask(ask, settings, available, scope) {
+        match pick_ask(ask, settings, &tiers, available, scope) {
             Ok(pick) => found = Some(pick),
             Err(error) => selection.error = Some(error),
         }
@@ -416,7 +469,7 @@ pub fn select_model(
         None => {
             let mut pin_note = None;
             let pinned = non_empty(request.pin.as_deref()).and_then(|pin| {
-                let pick = pick_pin(pin, settings, available, scope);
+                let pick = pick_pin(pin, settings, &tiers, available, scope);
                 if pick.is_none() {
                     pin_note = Some(format!("the agent's model {pin} is not a scoped model"));
                 }

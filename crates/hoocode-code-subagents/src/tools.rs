@@ -1165,6 +1165,7 @@ async fn execute_task_inner(
             effort: effort.clone(),
             pin: None,
             inherited: model_ref.clone(),
+            tier_base: None,
         },
     );
     if let Some(error) = &selection.error {

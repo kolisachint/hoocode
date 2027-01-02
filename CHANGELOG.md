@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The model searches with `rg` in Shell.** Tool lists, modes and subagents that name `CodeSearch` (or Claude's `Grep` and `Glob`) get `Shell:read-only`: a Shell that runs only commands that read. Use it yourself with `--tools Read,Shell:read-only`.
 - The "Semantic search" switch is gone from `/settings`. It did nothing.
 
+### Fixed: subagents ran on a provider you did not choose (2027-01-02)
+- **Without scoped models, a subagent stays on your session's provider** and never costs more than the model you picked. One OpenCode key serves both Go and Zen, so a Go session's subagents could be sent to a Zen model that bills per use. An agent's `fast`, `standard` or `capable` is now read against your session's model, at every depth.
+- **A model your account has switched off** no longer fails the subagent: it runs once more on your session's model.
+
 ## [1.0.30] - 2026-12-25
 
 ### Fixed: a turn whose retry worked (2026-12-26)

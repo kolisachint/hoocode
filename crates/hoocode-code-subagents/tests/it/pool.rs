@@ -1406,6 +1406,10 @@ fn fallback_error_matches_region_rejections() {
     assert!(SubagentPool::is_inherited_model_fallback_error(&failed(
         "region restricted"
     )));
+    // OpenCode, seen live on 2027-01-02: the workspace has the model switched off.
+    assert!(SubagentPool::is_inherited_model_fallback_error(&failed(
+        "Task failed: 403 Model access is disabled for gpt-5.4-mini in this workspace."
+    )));
 }
 
 /// A provider that failed the turn without saying why. This killed the one
