@@ -244,7 +244,7 @@ webpki-roots = "1"
 webtools-core = { version = "0.7.3", default-features = false }
 webtools-fetch = { version = "0.7.3", default-features = false }
 webtools-search = { version = "0.7.3", default-features = false }
-windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+windows-sys = { version = "0.101", features = ["Win32_System_Console"] }
 
 # WASM extension host (the only crate that links wasmtime; see docs/design/plugins.md).
 wasmtime = { version = "=48.0.9", default-features = false, features = ["std", "runtime", "cranelift", "component-model", "async", "parallel-compilation"] }
