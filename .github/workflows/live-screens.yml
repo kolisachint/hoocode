@@ -1,6 +1,6 @@
 name: Live screens (throwaway)
 
-# Not for merging. Runs the released hoocode, installed from npm, on a real model and records
+# Not for merging. Runs hoocode built from pull request 268 on a real model and records
 # its screens. Runs on a push to this one branch only. Image and Video are off: nothing makes media.
 
 on:
@@ -14,43 +14,42 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
 jobs:
-  released:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {os: macos-15, set: short}
-          - {os: macos-15-intel, set: short}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+  branch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
     steps:
       - uses: actions/checkout@v7
-      - run: python3 -m venv /tmp/v && /tmp/v/bin/pip install -q pyte && echo /tmp/v/bin >> "$GITHUB_PATH"
-      - name: Install the released version
+      - uses: actions/checkout@v7
+        with:
+          ref: agent/after-release-check
+          path: src
+      - uses: mozilla-actions/sccache-action@v0.0.11
+      - name: Build
         run: |
-          npm install -g hoocode@1.0.32
-          hoocode --version
-          file -L "$(find "$(npm root -g)" -path '*hoocode-*/bin/hoocode' | head -1)"
-          uname -sm
+          cd src && git log --oneline -1 && rustup toolchain install && cargo build --locked -p hoocode-code-main
+          echo "$PWD/target/debug" >> "$GITHUB_PATH"
+      - run: command -v tmux || sudo apt-get install -y tmux
       - name: Record the screens on Muse Ember 1.1
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           mkdir -p out
-          command -v timeout || { timeout() { shift; "$@"; }; }
           run() { timeout 900 python3 scripts/tui/live_screens.py out "$@" > "out/$1$2.log" 2>&1 || echo "$1$2 exit $?" ; }
-          if [ "${{ matrix.set }}" = full ]; then
-            run walk 100 40 & run walk 60 34 & run ask 60 34 & wait
-            run esc 100 40 & run natural 100 40 & wait
-          else
-            run walk 100 40
-          fi
+          run walk 100 40 & run walk 60 34 & run natural 100 40 & wait
           tail -n 40 out/*.log
       # The reviewer reads run logs, not artifacts. Everything in out/ is scrubbed of the key.
       - name: Recordings
         if: always()
         run: |
           find out -name '*.lock' -delete
-          rm -rf out/*/records
+          rm -rf out/*/records/home/themes
           tar c out | python3 -c "import sys,lzma,base64; d=base64.b64encode(lzma.compress(sys.stdin.buffer.read(),preset=9)).decode(); [print('REC '+d[i:i+2000]) for i in range(0,len(d),2000)]"
