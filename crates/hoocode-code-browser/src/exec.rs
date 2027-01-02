@@ -13,7 +13,7 @@ use tokio::process::Command;
 use crate::error::{short_stderr, HooError};
 
 /// Per-call timeout for the agent-browser child, under hoocode's 60 s
-/// tool budget (M1). `browser_wait` is capped below this (see MAX_WAIT_MS).
+/// tool budget (M1). `BrowserWait` is capped below this (see MAX_WAIT_MS).
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// Total budget for one tool call (M1): acquire-wait + window new + the
@@ -47,7 +47,7 @@ pub fn call_timeout() -> Duration {
         .unwrap_or(CALL_TIMEOUT)
 }
 
-/// `browser_wait` ceiling in ms: the whole CLI run (spawn, connect, wait)
+/// `BrowserWait` ceiling in ms: the whole CLI run (spawn, connect, wait)
 /// must fit inside [`CALL_TIMEOUT`].
 pub const MAX_WAIT_MS: u64 = 40_000;
 
@@ -118,7 +118,7 @@ pub fn ensure_agent_browser_config(sock_dir: &Path) -> std::io::Result<PathBuf> 
 /// race, N7: the CLI already respawns the daemon and retries once itself;
 /// this covers the leftover race where that retry also met a starting
 /// daemon). Everything else is excluded, even when it looks transient:
-/// - page/model JS errors from `browser_eval` and the daemon's own
+/// - page/model JS errors from `BrowserEval` and the daemon's own
 ///   `"Failed to connect to CDP at …"`: different shape (exit 0, or no
 ///   colon after `connect`), so the prefix never matches them — retrying a
 ///   mutating command (click twice, open twice) could double-execute.
@@ -189,26 +189,34 @@ pub fn tool_argv(
         argv.extend(parts.iter().map(|s| (*s).to_owned()));
     };
     match tool {
-        "browser_open" => {
+        "BrowserOpen" => {
             let url = str_arg("url")
                 .filter(|u| !u.is_empty())
-                .ok_or_else(|| HooError::Failed("browser_open needs \"url\"".into()))?;
+                .ok_or_else(|| HooError::Failed("BrowserOpen needs \"url\"".into()))?;
             refuse_dash("url", &url)?;
+            crate::text::check_url(&url).map_err(HooError::Failed)?;
             // `open` takes one positional (`scan_single`): `--` ends option
             // parsing so the url is always data, never a flag.
             push(&mut argv, &["open", "--", &url]);
         }
-        "browser_snapshot" => {
+        "BrowserSnapshot" => {
             push(&mut argv, &["snapshot"]);
             if bool_arg("interactive") {
                 push(&mut argv, &["--interactive"]);
             }
         }
-        "browser_act" => {
+        "BrowserAct" => {
             let action = str_arg("action").unwrap_or_default();
             let reference = str_arg("ref")
                 .filter(|r| !r.is_empty())
-                .ok_or_else(|| HooError::Failed("browser_act needs \"ref\"".into()))?;
+                // A key goes to the page, not to an element.
+                .or_else(|| (action == "press").then(String::new))
+                .ok_or_else(|| HooError::Failed("BrowserAct needs \"ref\"".into()))?;
+            if action == "press" && reference.is_empty() && str_arg("value").is_none() {
+                return Err(HooError::Failed(
+                    "BrowserAct press needs \"value\", the key".into(),
+                ));
+            }
             // Refs come from snapshots (`e3`); a leading `-` would parse as
             // a flag in the CLI (`scan_single` rejects it), so refuse early.
             refuse_dash("ref", &reference)?;
@@ -224,13 +232,13 @@ pub fn tool_argv(
                 "uncheck" => push(&mut argv, &["uncheck", "--", &reference]),
                 "fill" => {
                     let value = str_arg("value").ok_or_else(|| {
-                        HooError::Failed("browser_act fill needs \"value\"".into())
+                        HooError::Failed("BrowserAct fill needs \"value\"".into())
                     })?;
                     push(&mut argv, &["fill", &reference, "--", &value]);
                 }
                 "select" => {
                     let value = str_arg("value").ok_or_else(|| {
-                        HooError::Failed("browser_act select needs \"value\"".into())
+                        HooError::Failed("BrowserAct select needs \"value\"".into())
                     })?;
                     refuse_dash("value", &value)?;
                     push(&mut argv, &["select", &reference, &value]);
@@ -243,12 +251,12 @@ pub fn tool_argv(
                 }
                 _ => {
                     return Err(HooError::Failed(format!(
-                        "browser_act action must be one of click|fill|select|check|uncheck|hover|press, got {action:?}"
+                        "BrowserAct action must be one of click|fill|select|check|uncheck|hover|press, got {action:?}"
                     )));
                 }
             }
         }
-        "browser_screenshot" => {
+        "BrowserScreenshot" => {
             push(&mut argv, &["screenshot"]);
             if bool_arg("full_page") {
                 push(&mut argv, &["--full"]);
@@ -257,7 +265,7 @@ pub fn tool_argv(
                 shot_path.ok_or_else(|| HooError::Spawn("screenshot needs a file path".into()))?;
             argv.push(path.to_string_lossy().into_owned());
         }
-        "browser_tabs" => {
+        "BrowserTabs" => {
             let action = str_arg("action").unwrap_or_default();
             match action.as_str() {
                 "list" => push(&mut argv, &["tab", "list"]),
@@ -270,12 +278,12 @@ pub fn tool_argv(
                 }
                 _ => {
                     return Err(HooError::Failed(format!(
-                        "browser_tabs action must be one of list|close|adopt, got {action:?}"
+                        "BrowserTabs action must be one of list|close|adopt, got {action:?}"
                     )));
                 }
             }
         }
-        "browser_wait" => {
+        "BrowserWait" => {
             push(&mut argv, &["wait"]);
             if let Some(text) = str_arg("text").filter(|t| !t.is_empty()) {
                 // `--text` consumes the next token as its value: a leading
@@ -291,7 +299,7 @@ pub fn tool_argv(
             } else if let Some(ms) = args.get("ms").and_then(Value::as_u64) {
                 if ms > MAX_WAIT_MS {
                     return Err(HooError::Failed(format!(
-                        "browser_wait ms={ms} exceeds the {MAX_WAIT_MS} ms per-call cap; wait again instead"
+                        "BrowserWait ms={ms} exceeds the {MAX_WAIT_MS} ms per-call cap; wait again instead"
                     )));
                 }
                 argv.push(ms.to_string());
@@ -299,21 +307,21 @@ pub fn tool_argv(
                 argv.push("1000".to_owned());
             }
         }
-        "browser_nav" => {
+        "BrowserNav" => {
             let action = str_arg("action").unwrap_or_default();
             match action.as_str() {
                 "back" | "forward" | "reload" => argv.push(action),
                 _ => {
                     return Err(HooError::Failed(format!(
-                        "browser_nav action must be one of back|forward|reload, got {action:?}"
+                        "BrowserNav action must be one of back|forward|reload, got {action:?}"
                     )));
                 }
             }
         }
-        "browser_eval" => {
+        "BrowserEval" => {
             let js = str_arg("js")
                 .filter(|j| !j.is_empty())
-                .ok_or_else(|| HooError::Failed("browser_eval needs \"js\"".into()))?;
+                .ok_or_else(|| HooError::Failed("BrowserEval needs \"js\"".into()))?;
             // `eval` reads its first token for `-b`/`--base64`/`--stdin`
             // and has no `--` handling: a script starting with `-` goes
             // over as base64 (`eval -b`) so it cannot misparse as a flag.
@@ -335,7 +343,7 @@ pub fn tool_argv(
 /// management (`session`, `state`, `tab` switching, `close`), provisioning
 /// (`connect`, `install`, `upgrade`, `dashboard`), window management
 /// (`window new`) and state files stay out of reach. Closing and windowing
-/// go through the tools (`browser_tabs close`, tab leases), never the CLI:
+/// go through the tools (`BrowserTabs close`, tab leases), never the CLI:
 /// a CLI `close` would desync the lease the helper still tracks.
 const ALLOWED_CLI_COMMANDS: &[&str] = &[
     "open",
@@ -522,11 +530,11 @@ pub fn scope_cli_args(
     // B3: fork tab scoping present
     // B3: safe mode refuses `tab` entirely — upstream `tab list` shows
     // the whole shared browser (other agents' URLs), and the helper's
-    // own safe `browser_tabs` list is the only listing. Scoped mode
+    // own safe `BrowserTabs` list is the only listing. Scoped mode
     // allows `tab list`: the fork scopes it to owned tabs.
     if raw.first().is_some_and(|first| first == "tab") && !scoped {
         return Err(HooError::Refused(
-            "browser_cli: `tab` is not available in safe mode (this agent-browser is upstream, not the fork with tab scoping); use browser_tabs"
+            "browser_cli: `tab` is not available in safe mode (this agent-browser is upstream, not the fork with tab scoping); use BrowserTabs"
                 .into(),
         ));
     }
@@ -650,7 +658,7 @@ fn check_command_rest(command: &str, first_positional: Option<&str>) -> Result<(
     // tabs around the helper; only listing stays.
     if command == "tab" && first_positional.is_some_and(|s| s != "list") {
         return Err(HooError::Refused(
-            "browser_cli: only `tab list` is allowed (use browser_tabs to close)".into(),
+            "browser_cli: only `tab list` is allowed (use BrowserTabs to close)".into(),
         ));
     }
     Ok(())
@@ -673,7 +681,7 @@ fn disallowed_hint(command: &str) -> &'static str {
     match command {
         "session" => "sessions are managed by the helper",
         "state" => "state files are managed by the helper",
-        "close" => "close your sessions with browser_tabs close",
+        "close" => "close your sessions with BrowserTabs close",
         "window" => "windows are managed by the helper (one per tab lease)",
         "connect" | "install" | "upgrade" | "dashboard" | "doctor" | "profiles" => {
             "browser provisioning is managed by the helper"
@@ -752,6 +760,15 @@ pub async fn run_command(
             if let Some(error) = envelope_connect_failure(&envelope) {
                 return Err(HooError::NotSent(error));
             }
+        }
+        // agent-browser's own reason, without the envelope around it.
+        if let Some(error) = serde_json::from_str::<Value>(raw_stdout.trim())
+            .ok()
+            .as_ref()
+            .and_then(|envelope| envelope.get("error"))
+            .and_then(Value::as_str)
+        {
+            return Err(HooError::Failed(error.to_owned()));
         }
         let stdout = short_stderr(&raw_stdout);
         let detail = match (stderr.is_empty(), stdout.is_empty()) {
@@ -1008,7 +1025,7 @@ mod tests {
 
     #[test]
     fn globals_come_first() {
-        let full = argv("browser_snapshot", json!({}));
+        let full = argv("BrowserSnapshot", json!({}));
         assert_eq!(
             &full[..7],
             &[
@@ -1026,47 +1043,47 @@ mod tests {
     #[test]
     fn open_snapshot_act_shapes() {
         assert_eq!(
-            tail("browser_open", json!({"url": "https://x.example/"})),
+            tail("BrowserOpen", json!({"url": "https://x.example/"})),
             vec!["open", "--", "https://x.example/"]
         );
-        assert_eq!(tail("browser_snapshot", json!({})), vec!["snapshot"]);
+        assert_eq!(tail("BrowserSnapshot", json!({})), vec!["snapshot"]);
         assert_eq!(
-            tail("browser_snapshot", json!({"interactive": true})),
+            tail("BrowserSnapshot", json!({"interactive": true})),
             vec!["snapshot", "--interactive"]
         );
         assert_eq!(
-            tail("browser_act", json!({"action": "click", "ref": "e3"})),
+            tail("BrowserAct", json!({"action": "click", "ref": "e3"})),
             vec!["click", "--", "e3"]
         );
         assert_eq!(
             tail(
-                "browser_act",
+                "BrowserAct",
                 json!({"action": "fill", "ref": "e3", "value": "hi"})
             ),
             vec!["fill", "e3", "--", "hi"]
         );
         assert_eq!(
             tail(
-                "browser_act",
+                "BrowserAct",
                 json!({"action": "select", "ref": "e3", "value": "a"})
             ),
             vec!["select", "e3", "a"]
         );
         assert_eq!(
-            tail("browser_act", json!({"action": "check", "ref": "e3"})),
+            tail("BrowserAct", json!({"action": "check", "ref": "e3"})),
             vec!["check", "--", "e3"]
         );
         assert_eq!(
-            tail("browser_act", json!({"action": "uncheck", "ref": "e3"})),
+            tail("BrowserAct", json!({"action": "uncheck", "ref": "e3"})),
             vec!["uncheck", "--", "e3"]
         );
         assert_eq!(
-            tail("browser_act", json!({"action": "hover", "ref": "e3"})),
+            tail("BrowserAct", json!({"action": "hover", "ref": "e3"})),
             vec!["hover", "--", "e3"]
         );
         assert_eq!(
             tail(
-                "browser_act",
+                "BrowserAct",
                 json!({"action": "press", "ref": "e1", "value": "Enter"})
             ),
             vec!["press", "Enter"]
@@ -1075,7 +1092,7 @@ mod tests {
             Path::new("ab"),
             "e",
             "s",
-            "browser_act",
+            "BrowserAct",
             &json!({"action": "fill", "ref": "e1"}),
             None
         )
@@ -1084,7 +1101,7 @@ mod tests {
             Path::new("ab"),
             "e",
             "s",
-            "browser_act",
+            "BrowserAct",
             &json!({"action": "bogus", "ref": "e1"}),
             None
         )
@@ -1098,7 +1115,7 @@ mod tests {
             Path::new("ab"),
             "e",
             "s",
-            "browser_screenshot",
+            "BrowserScreenshot",
             &json!({}),
             Some(&path),
         )
@@ -1108,7 +1125,7 @@ mod tests {
             Path::new("ab"),
             "e",
             "s",
-            "browser_screenshot",
+            "BrowserScreenshot",
             &json!({"full_page": true}),
             Some(&path),
         )
@@ -1118,7 +1135,7 @@ mod tests {
             Path::new("ab"),
             "e",
             "s",
-            "browser_screenshot",
+            "BrowserScreenshot",
             &json!({}),
             None
         )
@@ -1138,7 +1155,7 @@ mod tests {
             Path::new("ab"),
             "e",
             "s",
-            "browser_wait",
+            "BrowserWait",
             &json!({"ms": 40_000}),
             None
         )
@@ -1147,7 +1164,7 @@ mod tests {
             Path::new("ab"),
             "e",
             "s",
-            "browser_wait",
+            "BrowserWait",
             &json!({"ms": 40_001}),
             None
         )
@@ -1156,58 +1173,55 @@ mod tests {
 
     #[test]
     fn wait_variants() {
-        assert_eq!(tail("browser_wait", json!({})), vec!["wait", "1000"]);
+        assert_eq!(tail("BrowserWait", json!({})), vec!["wait", "1000"]);
+        assert_eq!(tail("BrowserWait", json!({"ms": 500})), vec!["wait", "500"]);
         assert_eq!(
-            tail("browser_wait", json!({"ms": 500})),
-            vec!["wait", "500"]
-        );
-        assert_eq!(
-            tail("browser_wait", json!({"text": "done"})),
+            tail("BrowserWait", json!({"text": "done"})),
             vec!["wait", "--text", "done"]
         );
         assert_eq!(
-            tail("browser_wait", json!({"ref": "e2"})),
+            tail("BrowserWait", json!({"ref": "e2"})),
             vec!["wait", "e2"]
         );
         assert_eq!(
-            tail("browser_wait", json!({"load": "networkidle"})),
+            tail("BrowserWait", json!({"load": "networkidle"})),
             vec!["wait", "--load", "networkidle"]
         );
     }
 
     #[test]
     fn nav_eval_tabs_shapes() {
-        assert_eq!(tail("browser_nav", json!({"action": "back"})), vec!["back"]);
+        assert_eq!(tail("BrowserNav", json!({"action": "back"})), vec!["back"]);
         assert_eq!(
-            tail("browser_nav", json!({"action": "reload"})),
+            tail("BrowserNav", json!({"action": "reload"})),
             vec!["reload"]
         );
         assert!(tool_argv(
             Path::new("ab"),
             "e",
             "s",
-            "browser_nav",
+            "BrowserNav",
             &json!({"action": "sideways"}),
             None
         )
         .is_err());
         assert_eq!(
-            tail("browser_eval", json!({"js": "1+1"})),
+            tail("BrowserEval", json!({"js": "1+1"})),
             vec!["eval", "1+1"]
         );
         assert_eq!(
-            tail("browser_tabs", json!({"action": "list"})),
+            tail("BrowserTabs", json!({"action": "list"})),
             vec!["tab", "list"]
         );
         assert_eq!(
-            tail("browser_tabs", json!({"action": "close"})),
+            tail("BrowserTabs", json!({"action": "close"})),
             vec!["close"]
         );
         assert!(tool_argv(
             Path::new("ab"),
             "e",
             "s",
-            "browser_tabs",
+            "BrowserTabs",
             &json!({"action": "adopt"}),
             None
         )
@@ -1221,23 +1235,23 @@ mod tests {
         // refused outright (M3). `select` has no `--` handling and `press`
         // takes its key literally, so a leading `-` there is never data.
         for (tool, args) in [
-            ("browser_open", json!({"url": "--profile"})),
-            ("browser_act", json!({"action": "click", "ref": "--json"})),
+            ("BrowserOpen", json!({"url": "--profile"})),
+            ("BrowserAct", json!({"action": "click", "ref": "--json"})),
             (
-                "browser_act",
+                "BrowserAct",
                 json!({"action": "fill", "ref": "-e", "value": "x"}),
             ),
             (
-                "browser_act",
+                "BrowserAct",
                 json!({"action": "select", "ref": "e3", "value": "--x"}),
             ),
             (
-                "browser_act",
+                "BrowserAct",
                 json!({"action": "press", "ref": "e1", "value": "--json"}),
             ),
-            ("browser_wait", json!({"ref": "--state"})),
-            ("browser_wait", json!({"text": "--foo"})),
-            ("browser_wait", json!({"load": "--foo"})),
+            ("BrowserWait", json!({"ref": "--state"})),
+            ("BrowserWait", json!({"text": "--foo"})),
+            ("BrowserWait", json!({"load": "--foo"})),
         ] {
             assert!(
                 tool_argv(Path::new("ab"), "e", "s", tool, &args, None).is_err(),
@@ -1250,7 +1264,7 @@ mod tests {
             Path::new("ab"),
             "e",
             "s",
-            "browser_eval",
+            "BrowserEval",
             &json!({"js": "-1 + -2"}),
             None,
         )

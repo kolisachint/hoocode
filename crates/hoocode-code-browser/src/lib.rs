@@ -17,6 +17,7 @@ pub mod error;
 pub mod exec;
 pub mod server;
 pub mod state;
+pub mod text;
 
 use std::path::{Path, PathBuf};
 
@@ -61,18 +62,23 @@ fn env_required(name: &str) -> Result<String, HooError> {
     })
 }
 
+/// A setting of the browser from the environment: `HOOCODE_BROWSER_<name>`, else
+/// `HOO_BROWSER_<name>`, its name while the browser was a plugin.
+pub(crate) fn setting(name: &str) -> Option<String> {
+    ["HOOCODE_BROWSER_", "HOO_BROWSER_"]
+        .iter()
+        .find_map(|prefix| std::env::var(format!("{prefix}{name}")).ok())
+}
+
 /// The plugin data dir: `HOO_BROWSER_DATA` (from `mcp.json` env
 /// `${PLUGIN_DATA}`), else `PLUGIN_DATA`, else the per-session runtime dir
 /// (the helper socket's parent, removed by hoocode at session end). No
 /// `/tmp` fallback (M4): a predictable shared dir would leak browsing state
 /// across sessions and users.
 fn data_dir(runtime: &Path) -> PathBuf {
-    for name in ["HOO_BROWSER_DATA", "PLUGIN_DATA"] {
-        if let Ok(dir) = std::env::var(name) {
-            let dir = PathBuf::from(dir);
-            if !dir.as_os_str().is_empty() {
-                return dir;
-            }
+    for dir in [setting("DATA"), std::env::var("PLUGIN_DATA").ok()] {
+        if let Some(dir) = dir.filter(|dir| !dir.is_empty()) {
+            return PathBuf::from(dir);
         }
     }
     runtime.to_owned()
@@ -204,7 +210,7 @@ async fn run_async(argv: &[String]) -> Result<(), HooError> {
     if !scoped {
         eprintln!(
             "hoo-browser: safe mode — the agent-browser here is upstream, not the fork with tab scoping. \
-             Lease closes take only the lease's bound tab, browser_tabs list shows only your own tabs, \
+             Lease closes take only the lease's bound tab, BrowserTabs list shows only your own tabs, \
              and browser_cli tab is refused. For full isolation use the fork agent-browser (see README)."
         );
     }
@@ -219,7 +225,9 @@ async fn run_async(argv: &[String]) -> Result<(), HooError> {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            if !parent_alive(parent_pid) {
+            // Without its browser the helper can do nothing. It ends, and the next call starts a
+            // new one.
+            if !parent_alive(parent_pid) || watcher.browser_closed().await {
                 watcher.shutdown_fast().await;
                 std::process::exit(0);
             }

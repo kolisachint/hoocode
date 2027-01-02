@@ -237,14 +237,14 @@ async fn fake_lists_eight_tools_and_hides_cli() {
     let names: Vec<String> = tools.tools.iter().map(|t| t.name.to_string()).collect();
     assert_eq!(names.len(), 8, "the hidden browser_cli must not be listed");
     for expected in [
-        "browser_open",
-        "browser_snapshot",
-        "browser_act",
-        "browser_screenshot",
-        "browser_tabs",
-        "browser_wait",
-        "browser_nav",
-        "browser_eval",
+        "BrowserOpen",
+        "BrowserSnapshot",
+        "BrowserAct",
+        "BrowserScreenshot",
+        "BrowserTabs",
+        "BrowserWait",
+        "BrowserNav",
+        "BrowserEval",
     ] {
         assert!(names.contains(&expected.to_owned()), "missing {expected}");
     }
@@ -259,7 +259,7 @@ async fn fake_leases_limits_and_names() {
     // Any free slot opens directly; tab 1 is the default.
     let open = call(
         &peer,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://x.example/"}),
     )
     .await
@@ -268,7 +268,7 @@ async fn fake_leases_limits_and_names() {
     for tab in 2..=4 {
         let result = call(
             &peer,
-            "browser_open",
+            "BrowserOpen",
             serde_json::json!({"url": "https://x.example/", "tab": tab}),
         )
         .await
@@ -278,7 +278,7 @@ async fn fake_leases_limits_and_names() {
     // The 5th tab is over the per-agent limit.
     let over = call(
         &peer,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://x.example/", "tab": 5}),
     )
     .await
@@ -289,12 +289,12 @@ async fn fake_leases_limits_and_names() {
         text_of(&over)
     );
     // A never-opened slot errors with the open-it hint.
-    let skip = call(&peer, "browser_snapshot", serde_json::json!({"tab": 9}))
+    let skip = call(&peer, "BrowserSnapshot", serde_json::json!({"tab": 9}))
         .await
         .expect("protocol ok");
     assert!(is_error(&skip));
     // Snapshot carries the canned tree with refs.
-    let snapshot = call(&peer, "browser_snapshot", serde_json::json!({}))
+    let snapshot = call(&peer, "BrowserSnapshot", serde_json::json!({}))
         .await
         .expect("snapshot");
     assert!(!is_error(&snapshot));
@@ -305,7 +305,7 @@ async fn fake_leases_limits_and_names() {
     // Unknown refs come back as tool errors, not protocol errors.
     let bad = call(
         &peer,
-        "browser_act",
+        "BrowserAct",
         serde_json::json!({"action": "click", "ref": "e999"}),
     )
     .await
@@ -316,16 +316,16 @@ async fn fake_leases_limits_and_names() {
 
 #[tokio::test]
 async fn fake_open_any_free_slot_and_hint_on_free_slots() {
-    // Any free slot opens directly: `browser_open` with tab 3 first works
+    // Any free slot opens directly: `BrowserOpen` with tab 3 first works
     // (no need to fill lower slots), and other tools on a free slot
-    // error with a hint to open it via `browser_open`.
+    // error with a hint to open it via `BrowserOpen`.
     let dir = test_tmp("anyslot");
     let (_helper, socket) =
         start_helper(&manifest_dir().join("tests/fake-agent-browser.sh"), &dir).await;
     let peer = connect(&socket, ROOT_TOKEN).await;
     let third = call(
         &peer,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://x.example/", "tab": 3}),
     )
     .await
@@ -336,17 +336,17 @@ async fn fake_open_any_free_slot_and_hint_on_free_slots() {
         text_of(&third)
     );
     for tab in [1, 2, 4] {
-        let snap = call(&peer, "browser_snapshot", serde_json::json!({"tab": tab}))
+        let snap = call(&peer, "BrowserSnapshot", serde_json::json!({"tab": tab}))
             .await
             .expect("protocol ok");
         assert!(is_error(&snap), "tab {tab} is still free");
         let text = text_of(&snap);
         assert!(
-            text.contains(&format!("tab {tab} is not open")) && text.contains("browser_open"),
-            "free slots hint at browser_open, got: {text}"
+            text.contains(&format!("tab {tab} is not open")) && text.contains("BrowserOpen"),
+            "free slots hint at BrowserOpen, got: {text}"
         );
     }
-    let snap = call(&peer, "browser_snapshot", serde_json::json!({"tab": 3}))
+    let snap = call(&peer, "BrowserSnapshot", serde_json::json!({"tab": 3}))
         .await
         .expect("snapshot tab 3");
     assert!(!is_error(&snap), "tab 3 works: {}", text_of(&snap));
@@ -360,12 +360,12 @@ async fn fake_screenshot_returns_image_content() {
     let peer = connect(&socket, ROOT_TOKEN).await;
     call(
         &peer,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://x.example/"}),
     )
     .await
     .expect("open");
-    let shot = call(&peer, "browser_screenshot", serde_json::json!({}))
+    let shot = call(&peer, "BrowserScreenshot", serde_json::json!({}))
         .await
         .expect("screenshot");
     assert!(!is_error(&shot), "screenshot failed: {}", text_of(&shot));
@@ -427,17 +427,17 @@ async fn fake_parallel_agents_cross_agent_refused_and_lifecycle() {
     let child2 = connect(&socket, "child-2-token").await;
 
     // Two agents in parallel, two tabs each (leases: child-1 gets *-1, *-2).
-    // Only `browser_open` creates tabs: each agent opens its slots, then
+    // Only `BrowserOpen` creates tabs: each agent opens its slots, then
     // snapshots them.
     let (r1, r2) = tokio::join!(
         call(
             &child1,
-            "browser_open",
+            "BrowserOpen",
             serde_json::json!({"url": "https://a.example/", "tab": 1})
         ),
         call(
             &child2,
-            "browser_open",
+            "BrowserOpen",
             serde_json::json!({"url": "https://b.example/", "tab": 1})
         ),
     );
@@ -446,20 +446,20 @@ async fn fake_parallel_agents_cross_agent_refused_and_lifecycle() {
     let (r1, r2) = tokio::join!(
         call(
             &child1,
-            "browser_open",
+            "BrowserOpen",
             serde_json::json!({"url": "https://a.example/", "tab": 2})
         ),
         call(
             &child2,
-            "browser_open",
+            "BrowserOpen",
             serde_json::json!({"url": "https://b.example/", "tab": 2})
         ),
     );
     assert!(!is_error(&r1.expect("child1 open tab2")));
     assert!(!is_error(&r2.expect("child2 open tab2")));
     let (r1, r2) = tokio::join!(
-        call(&child1, "browser_snapshot", serde_json::json!({"tab": 2})),
-        call(&child2, "browser_snapshot", serde_json::json!({"tab": 2})),
+        call(&child1, "BrowserSnapshot", serde_json::json!({"tab": 2})),
+        call(&child2, "BrowserSnapshot", serde_json::json!({"tab": 2})),
     );
     assert!(!is_error(&r1.expect("child1 tab2")));
     assert!(!is_error(&r2.expect("child2 tab2")));
@@ -486,13 +486,13 @@ async fn fake_parallel_agents_cross_agent_refused_and_lifecycle() {
 
     // agentEnded closes that agent's sessions and drops its token.
     notify_ended(&helper, &root, "root/task-2", "child-2-token").await;
-    let ended_call = call(&child2, "browser_snapshot", serde_json::json!({})).await;
+    let ended_call = call(&child2, "BrowserSnapshot", serde_json::json!({})).await;
     assert!(
         ended_call.is_err(),
         "ended agent's token must be unknown: {ended_call:?}"
     );
     // The other agent is unaffected.
-    let still_there = call(&child1, "browser_snapshot", serde_json::json!({}))
+    let still_there = call(&child1, "BrowserSnapshot", serde_json::json!({}))
         .await
         .expect("child1 survives");
     assert!(!is_error(&still_there));
@@ -500,14 +500,14 @@ async fn fake_parallel_agents_cross_agent_refused_and_lifecycle() {
     // Root adopts child1's tabs, then child1 ending loses nothing.
     let adopt = call(
         &root,
-        "browser_tabs",
+        "BrowserTabs",
         serde_json::json!({"action": "adopt", "from": "root/task-1"}),
     )
     .await
     .expect("adopt");
     assert!(!is_error(&adopt), "adopt failed: {}", text_of(&adopt));
     notify_ended(&helper, &root, "root/task-1", "child-1-token").await;
-    let list = call(&root, "browser_tabs", serde_json::json!({"action": "list"}))
+    let list = call(&root, "BrowserTabs", serde_json::json!({"action": "list"}))
         .await
         .expect("list");
     assert!(!is_error(&list));
@@ -584,7 +584,7 @@ async fn fake_every_call_carries_session_and_pin_tab() {
     for tab in [1, 2] {
         let opened = call(
             &child,
-            "browser_open",
+            "BrowserOpen",
             serde_json::json!({"url": "https://x.example/", "tab": tab}),
         )
         .await
@@ -595,7 +595,7 @@ async fn fake_every_call_carries_session_and_pin_tab() {
             text_of(&opened)
         );
     }
-    call(&child, "browser_snapshot", serde_json::json!({}))
+    call(&child, "BrowserSnapshot", serde_json::json!({}))
         .await
         .expect("snapshot tab 1");
     let cli = call(
@@ -651,12 +651,12 @@ async fn fake_agent_browser_config_is_helper_owned() {
     let peer = connect(&socket, ROOT_TOKEN).await;
     call(
         &peer,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://x.example/"}),
     )
     .await
     .expect("open");
-    call(&peer, "browser_snapshot", serde_json::json!({}))
+    call(&peer, "BrowserSnapshot", serde_json::json!({}))
         .await
         .expect("snapshot");
     let argv_calls = argv_lines(&argv_log);
@@ -705,7 +705,7 @@ async fn fake_window_new_failure_rolls_the_lease_back() {
     let child = connect(&socket, "child-1-token").await;
     call(
         &child,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://x.example/"}),
     )
     .await
@@ -714,7 +714,7 @@ async fn fake_window_new_failure_rolls_the_lease_back() {
     std::fs::write(&fail_file, "root_task-1-2\n").expect("fail file");
     let bad = call(
         &child,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://x.example/", "tab": 2}),
     )
     .await
@@ -746,7 +746,7 @@ async fn fake_window_new_failure_rolls_the_lease_back() {
         1,
         "a failed window new must run exactly once: {calls:?}"
     );
-    let tab1 = call(&child, "browser_snapshot", serde_json::json!({}))
+    let tab1 = call(&child, "BrowserSnapshot", serde_json::json!({}))
         .await
         .expect("tab 1 survives");
     assert!(!is_error(&tab1));
@@ -755,7 +755,7 @@ async fn fake_window_new_failure_rolls_the_lease_back() {
     std::fs::remove_file(&fail_file).expect("unfail");
     let tab2 = call(
         &child,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://x.example/", "tab": 2}),
     )
     .await
@@ -792,7 +792,7 @@ async fn fake_connect_phase_failure_retries_window_new_once() {
     let retry = connect(&socket, "retry-token").await;
     let opened = call(
         &retry,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://x.example/"}),
     )
     .await
@@ -843,7 +843,7 @@ async fn fake_post_send_failure_never_retries() {
     let agent = connect(&socket, "noretry-token").await;
     let opened = call(
         &agent,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://x.example/"}),
     )
     .await
@@ -885,14 +885,14 @@ async fn fake_page_error_mentioning_connect_is_never_retried() {
     let peer = connect(&socket, ROOT_TOKEN).await;
     call(
         &peer,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://x.example/"}),
     )
     .await
     .expect("open");
     let failed = call(
         &peer,
-        "browser_eval",
+        "BrowserEval",
         serde_json::json!({"js": "FAILCONNECT-PAGE"}),
     )
     .await
@@ -909,7 +909,7 @@ async fn fake_page_error_mentioning_connect_is_never_retried() {
         1,
         "a page failure runs exactly once (never retried): {calls:?}"
     );
-    let snapshot = call(&peer, "browser_snapshot", serde_json::json!({}))
+    let snapshot = call(&peer, "BrowserSnapshot", serde_json::json!({}))
         .await
         .expect("snapshot");
     assert!(
@@ -930,7 +930,7 @@ async fn fake_closing_a_tab_keeps_the_others() {
     for tab in [1, 2] {
         call(
             &child,
-            "browser_open",
+            "BrowserOpen",
             serde_json::json!({"url": "https://x.example/", "tab": tab}),
         )
         .await
@@ -938,20 +938,20 @@ async fn fake_closing_a_tab_keeps_the_others() {
     }
     let closed = call(
         &child,
-        "browser_tabs",
+        "BrowserTabs",
         serde_json::json!({"action": "close", "tab": 1}),
     )
     .await
     .expect("close tab 1");
     assert!(!is_error(&closed), "close failed: {}", text_of(&closed));
     // Tab 2 is unaffected (no renumbering); tab 1 reopens fresh.
-    let tab2 = call(&child, "browser_snapshot", serde_json::json!({"tab": 2}))
+    let tab2 = call(&child, "BrowserSnapshot", serde_json::json!({"tab": 2}))
         .await
         .expect("tab 2");
     assert!(!is_error(&tab2), "tab 2 must survive: {}", text_of(&tab2));
     let reopened = call(
         &child,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://y.example/", "tab": 1}),
     )
     .await
@@ -1075,17 +1075,17 @@ async fn fake_safe_mode_closes_only_the_bound_tab() {
     let peer = connect(&socket, ROOT_TOKEN).await;
     call(
         &peer,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://x.example/"}),
     )
     .await
     .expect("open");
-    let list = call(&peer, "browser_tabs", serde_json::json!({"action": "list"}))
+    let list = call(&peer, "BrowserTabs", serde_json::json!({"action": "list"}))
         .await
         .expect("list");
     let text = text_of(&list);
     assert!(
-        text.contains("TGT-root-1"),
+        text.contains("tab 1: https://own.example/root-1"),
         "safe listing keeps the bound entry: {text}"
     );
     assert!(
@@ -1094,7 +1094,7 @@ async fn fake_safe_mode_closes_only_the_bound_tab() {
     );
     call(
         &peer,
-        "browser_tabs",
+        "BrowserTabs",
         serde_json::json!({"action": "close", "tab": 1}),
     )
     .await
@@ -1120,12 +1120,12 @@ async fn fake_scoped_mode_closes_every_listed_target() {
     let peer = connect(&socket, ROOT_TOKEN).await;
     call(
         &peer,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://x.example/"}),
     )
     .await
     .expect("open");
-    let list = call(&peer, "browser_tabs", serde_json::json!({"action": "list"}))
+    let list = call(&peer, "BrowserTabs", serde_json::json!({"action": "list"}))
         .await
         .expect("list");
     let text = text_of(&list);
@@ -1135,7 +1135,7 @@ async fn fake_scoped_mode_closes_every_listed_target() {
     );
     call(
         &peer,
-        "browser_tabs",
+        "BrowserTabs",
         serde_json::json!({"action": "close", "tab": 1}),
     )
     .await
@@ -1169,7 +1169,7 @@ async fn fake_browser_cli_tab_follows_the_mode() {
     );
     call(
         &peer,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://x.example/"}),
     )
     .await
@@ -1328,7 +1328,7 @@ async fn fake_close_lists_targets_before_closing_the_session() {
         let opened = loop {
             match call(
                 &child_peer,
-                "browser_open",
+                "BrowserOpen",
                 serde_json::json!({"url": "https://x.example/"}),
             )
             .await
@@ -1355,7 +1355,7 @@ async fn fake_close_lists_targets_before_closing_the_session() {
         let before = argv_lines(&argv_log).len();
         let done = call(
             &child_peer,
-            "browser_tabs",
+            "BrowserTabs",
             serde_json::json!({"action": "close", "tab": 1}),
         )
         .await
@@ -1423,7 +1423,7 @@ async fn fake_spawn_failure_is_tool_error() {
     let root = connect(&socket, ROOT_TOKEN).await;
     let failed = call(
         &root,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://x.example/"}),
     )
     .await
@@ -1486,7 +1486,7 @@ async fn fake_call_timeout_is_tool_error() {
     let timed = loop {
         let result = call(
             &slow,
-            "browser_open",
+            "BrowserOpen",
             serde_json::json!({"url": "https://x.example/"}),
         )
         .await;
@@ -1566,21 +1566,21 @@ async fn fake_registration_scoping_and_ending_rules() {
     send_ended(&child, "root").await;
     send_ended(&child, "root/task-1").await;
     send_session_ending(&child).await;
-    let root_list = call(&root, "browser_tabs", serde_json::json!({"action": "list"}))
+    let root_list = call(&root, "BrowserTabs", serde_json::json!({"action": "list"}))
         .await
         .expect("root survives sibling ends");
     assert!(!is_error(&root_list));
-    // Only `browser_open` creates tabs: the child opens its slot, then
+    // Only `BrowserOpen` creates tabs: the child opens its slot, then
     // other tools resolve it.
     let child_open = call(
         &child,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://x.example/"}),
     )
     .await
     .expect("protocol ok");
     assert!(!is_error(&child_open));
-    let child_snap = call(&child, "browser_snapshot", serde_json::json!({}))
+    let child_snap = call(&child, "BrowserSnapshot", serde_json::json!({}))
         .await
         .expect("child survives self end");
     assert!(!is_error(&child_snap));
@@ -1810,7 +1810,7 @@ async fn fake_daemons_die_on_session_ending() {
     let root = connect(&socket, ROOT_TOKEN).await;
     let opened = call(
         &root,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://x.example/"}),
     )
     .await
@@ -1839,7 +1839,7 @@ async fn fake_daemons_die_on_sigterm() {
     let root = connect(&socket, ROOT_TOKEN).await;
     let opened = call(
         &root,
-        "browser_open",
+        "BrowserOpen",
         serde_json::json!({"url": "https://x.example/"}),
     )
     .await
@@ -1952,12 +1952,8 @@ fn transient_daemon_race(text: &str) -> bool {
 }
 
 fn ref_for(result_text: &str, label: &str) -> Option<String> {
-    // The tool result is pretty-printed JSON: parse it and scan the real
-    // snapshot lines, which look like: - link "go to two" [ref=eN].
-    // (Scanning the raw JSON misfires: one JSON line holds every tree line.)
-    let value: Value = serde_json::from_str(result_text).ok()?;
-    let snapshot = value.get("snapshot")?.as_str()?;
-    for line in snapshot.lines() {
+    // A tree line looks like: - link "go to two" [ref=eN]
+    for line in result_text.lines() {
         if line.contains(label) {
             if let Some(at) = line.find("[ref=") {
                 let rest = &line[at + 5..];
@@ -2104,7 +2100,7 @@ async fn real_no_steal_suite() {
     ];
 
     // Open the local page, snapshot, click the link by ref, land on /two.
-    let mut open = call(&root, "browser_open", serde_json::json!({"url": page}))
+    let mut open = call(&root, "BrowserOpen", serde_json::json!({"url": page}))
         .await
         .expect("open");
     // Cold start: the first command can meet a daemon that is not
@@ -2112,12 +2108,12 @@ async fn real_no_steal_suite() {
     // The helper never auto-retries those (the command may have run);
     // the test re-issues once like a user, and the warm daemon lands it.
     if is_error(&open) && transient_daemon_race(&text_of(&open)) {
-        open = call(&root, "browser_open", serde_json::json!({"url": page}))
+        open = call(&root, "BrowserOpen", serde_json::json!({"url": page}))
             .await
             .expect("open retry");
     }
     assert!(!is_error(&open), "open failed: {}", text_of(&open));
-    let snapshot = call(&root, "browser_snapshot", serde_json::json!({}))
+    let snapshot = call(&root, "BrowserSnapshot", serde_json::json!({}))
         .await
         .expect("snapshot");
     assert!(
@@ -2129,13 +2125,13 @@ async fn real_no_steal_suite() {
     let link = ref_for(&tree, "go to two").expect("link ref in snapshot");
     let click = call(
         &root,
-        "browser_act",
+        "BrowserAct",
         serde_json::json!({"action": "click", "ref": link}),
     )
     .await
     .expect("click");
     assert!(!is_error(&click), "click failed: {}", text_of(&click));
-    let after = call(&root, "browser_snapshot", serde_json::json!({}))
+    let after = call(&root, "BrowserSnapshot", serde_json::json!({}))
         .await
         .expect("snapshot 2");
     assert!(
@@ -2145,7 +2141,7 @@ async fn real_no_steal_suite() {
     );
 
     // Screenshot returns a real PNG.
-    let shot = call(&root, "browser_screenshot", serde_json::json!({}))
+    let shot = call(&root, "BrowserScreenshot", serde_json::json!({}))
         .await
         .expect("screenshot");
     assert!(!is_error(&shot), "screenshot failed: {}", text_of(&shot));
@@ -2162,16 +2158,16 @@ async fn real_no_steal_suite() {
     assert!(base64_decode(&image.data).starts_with(&[0x89, b'P', b'N', b'G']));
 
     // Back to /one, press the button via its ref, confirm the label flips.
-    call(&root, "browser_nav", serde_json::json!({"action": "back"}))
+    call(&root, "BrowserNav", serde_json::json!({"action": "back"}))
         .await
         .expect("back");
-    let back = call(&root, "browser_snapshot", serde_json::json!({}))
+    let back = call(&root, "BrowserSnapshot", serde_json::json!({}))
         .await
         .expect("snapshot 3");
     let button = ref_for(&text_of(&back), "press me").expect("button ref");
     let press = call(
         &root,
-        "browser_act",
+        "BrowserAct",
         serde_json::json!({"action": "click", "ref": button}),
     )
     .await
@@ -2180,7 +2176,7 @@ async fn real_no_steal_suite() {
     // The click runs JS; the tree should show the new label.
     let mut flipped = false;
     for _ in 0..10 {
-        let again = call(&root, "browser_snapshot", serde_json::json!({}))
+        let again = call(&root, "BrowserSnapshot", serde_json::json!({}))
             .await
             .expect("re-snapshot");
         if text_of(&again).contains("clicked") {
@@ -2204,7 +2200,7 @@ async fn real_no_steal_suite() {
                 let peer = connect(&socket, &token).await;
                 let mut opened = call(
                     &peer,
-                    "browser_open",
+                    "BrowserOpen",
                     serde_json::json!({"url": url, "tab": tab}),
                 )
                 .await;
@@ -2218,18 +2214,18 @@ async fn real_no_steal_suite() {
                         tokio::time::sleep(Duration::from_millis(500)).await;
                         opened = call(
                             &peer,
-                            "browser_open",
+                            "BrowserOpen",
                             serde_json::json!({"url": url, "tab": tab}),
                         )
                         .await;
                     }
                 }
-                let snap = call(&peer, "browser_snapshot", serde_json::json!({"tab": tab})).await;
+                let snap = call(&peer, "BrowserSnapshot", serde_json::json!({"tab": tab})).await;
                 // location.href proves the tab really is this agent's page:
                 // a shared or stolen session would show another query.
                 let href = call(
                     &peer,
-                    "browser_eval",
+                    "BrowserEval",
                     serde_json::json!({"js": "location.href", "tab": tab}),
                 )
                 .await;
@@ -2272,21 +2268,21 @@ async fn real_no_steal_suite() {
         );
     }
 
-    // H4: `browser_tabs close` closes the lease's windows too: the
+    // H4: `BrowserTabs close` closes the lease's windows too: the
     // DevTools /json endpoint loses at least one page target. A close
     // fans out to a `tab list` (capped at 15 s) plus one DevTools close
     // per target, so poll past that worst case instead of racing it.
     let pages_full = cdp_page_targets(&endpoint).await;
     let closed_tab = call(
         &children[0],
-        "browser_tabs",
+        "BrowserTabs",
         serde_json::json!({"action": "close", "tab": 2}),
     )
     .await
     .expect("close tab");
     assert!(
         !is_error(&closed_tab),
-        "browser_tabs close failed: {}",
+        "BrowserTabs close failed: {}",
         text_of(&closed_tab)
     );
     let mut pages_closed = pages_full;
@@ -2299,7 +2295,7 @@ async fn real_no_steal_suite() {
     }
     assert!(
         pages_closed < pages_full,
-        "browser_tabs close must close windows too: {pages_closed} vs {pages_full} page targets"
+        "BrowserTabs close must close windows too: {pages_closed} vs {pages_full} page targets"
     );
 
     // Cross-agent access is refused over the CLI fallback too.
@@ -2340,7 +2336,7 @@ async fn real_no_steal_suite() {
         owned_before.len()
     );
     notify_ended(&helper, &root, "root/task-3", "child-3-token").await;
-    let ended = call(&children[2], "browser_snapshot", serde_json::json!({})).await;
+    let ended = call(&children[2], "BrowserSnapshot", serde_json::json!({})).await;
     assert!(ended.is_err(), "ended agent must be unknown: {ended:?}");
     let deadline = std::time::Instant::now() + Duration::from_secs(90);
     let targets_after = loop {

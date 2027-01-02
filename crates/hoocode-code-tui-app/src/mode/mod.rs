@@ -1457,6 +1457,10 @@ impl Mode {
         hoocode_code_subagents::instance::set_clearance_relay(Some(Arc::new(
             crate::dialog_bridge::TuiClearanceRelay::new(self.session.cwd().to_path_buf()),
         )));
+        // The servers started before this screen was up: this tells of those that failed since.
+        if let Some(hub) = self.session.mcp() {
+            hub.set_notifier(crate::dialog_bridge::warn);
+        }
         self.ask_mcp_trust();
         let tx = self.tx.clone();
         on_theme_change(move || {
@@ -1618,6 +1622,7 @@ impl Mode {
                         reply,
                     }) => self.show_gate_selector(&title, options, reply),
                     AppEvent::Dialog(DialogRequest::Notify(message)) => self.show_record(&message),
+                    AppEvent::Dialog(DialogRequest::Warn(message)) => self.show_warning(&message),
                     AppEvent::Dialog(DialogRequest::AskOptions {
                         questions,
                         reply,

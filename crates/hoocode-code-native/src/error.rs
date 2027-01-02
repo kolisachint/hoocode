@@ -22,7 +22,7 @@ pub enum NativeError {
     Spawn(String),
     /// The socket never appeared, or `initialize` never succeeded, in time.
     Timeout { plugin: String, after: Duration },
-    /// The helper used up its restart budget. It stays down until the session ends.
+    /// The helper used up its restarts: calls fail until the restart window has passed.
     Down { plugin: String, reason: String },
     /// The binary could not be downloaded.
     Download(String),
@@ -51,7 +51,7 @@ impl fmt::Display for NativeError {
             Self::Unsupported(message) => write!(f, "native helpers are not supported here: {message}"),
             Self::UnknownPlugin(plugin) => write!(f, "no native helper for plugin {plugin:?}"),
             Self::UnknownAgent(agent) => write!(f, "unknown agent {agent:?}"),
-            Self::Spawn(message) => write!(f, "cannot start the helper: {message}"),
+            Self::Spawn(message) => write!(f, "{message}"),
             Self::Timeout { plugin, after } => write!(
                 f,
                 "the {plugin} helper was not ready within {}s",

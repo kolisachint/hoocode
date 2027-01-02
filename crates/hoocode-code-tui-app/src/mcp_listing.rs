@@ -6,18 +6,17 @@
 
 use hoocode_code_agent_session::mcp::{McpServerInfo, McpStatus};
 use hoocode_code_tui_widgets::text_block::{StatusRow, StatusTone, TextBlockComponent};
-use hoocode_tui_render::Component;
 
 /// The config files file-based servers come from, in heading order.
 const USER_CONFIG: &str = "~/.agents/mcp.json";
 const PROJECT_CONFIG: &str = "./.agents/mcp.json";
 
-/// The text `/mcp` shows. An empty list says where servers are configured.
-pub fn format_listing(servers: &[McpServerInfo]) -> String {
-    if servers.is_empty() {
-        return "No MCP servers. Add them to ~/.agents/mcp.json or .agents/mcp.json in the project."
-            .to_owned();
-    }
+/// What `/mcp` says without any server: where they are configured.
+pub const NO_SERVERS: &str =
+    "No MCP servers. Add them to ~/.agents/mcp.json or .agents/mcp.json in the project.";
+
+/// The block `/mcp` shows, drawn at the pane's width so that a long reason wraps under itself.
+pub fn listing(servers: &[McpServerInfo]) -> TextBlockComponent {
     let mut facts = Vec::new();
     if servers.iter().any(|s| s.source == "user") {
         facts.push(USER_CONFIG);
@@ -70,12 +69,10 @@ pub fn format_listing(servers: &[McpServerInfo]) -> String {
                 );
             }
             McpStatus::Failed(reason) => {
-                block.add_status(StatusRow::new(
-                    StatusTone::Failed,
-                    &server.name,
-                    &server.source,
-                    reason,
-                ));
+                block.add_status(
+                    StatusRow::new(StatusTone::Failed, &server.name, &server.source, reason)
+                        .with_hint("/reload to try again"),
+                );
             }
             McpStatus::Disabled => {
                 block.add_status(StatusRow::new(
@@ -87,14 +84,17 @@ pub fn format_listing(servers: &[McpServerInfo]) -> String {
             }
         }
     }
-    // Render wide so no row wraps or drops its source column here; the
-    // chat record re-wraps to the pane width.
-    block.render(u16::MAX).join("\n")
+    block
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hoocode_tui_render::Component;
+
+    fn format_listing(servers: &[McpServerInfo]) -> String {
+        listing(servers).render(100).join("\n")
+    }
 
     fn server(name: &str, source: &str, status: McpStatus, tool_count: usize) -> McpServerInfo {
         McpServerInfo {
@@ -110,8 +110,22 @@ mod tests {
     }
 
     #[test]
-    fn empty_list_says_where_to_configure_servers() {
-        assert!(format_listing(&[]).starts_with("No MCP servers."));
+    fn a_long_reason_wraps_under_itself() {
+        hoocode_code_tui_theme::init_theme(Some("dark"), false);
+        let reason = "the server stopped while it was starting. It said: Error: no token";
+        let mut block = listing(&[
+            server("mine", "user", McpStatus::Connected, 2),
+            server("dies", "user", McpStatus::Failed(reason.into()), 0),
+        ]);
+        let rows: Vec<String> = block.render(60).iter().map(|row| plain(row)).collect();
+        assert_eq!(
+            rows[2..],
+            [
+                "   ⊗ dies   user   the server stopped while it was starting.",
+                "                   It said: Error: no token",
+                "     /reload to try again",
+            ]
+        );
     }
 
     #[test]
@@ -133,7 +147,7 @@ mod tests {
                 "   ● mine        user       2 tools",
                 "   ⊗ repo-tool   project    not trusted",
                 "   ◉ remote      project    auth needed  /mcp login remote",
-                "   ⊗ broken      plugin p   exit 1",
+                "   ⊗ broken      plugin p   exit 1  /reload to try again",
                 "   ● off         project    disabled",
                 "   ● one         user       1 tool",
             ]

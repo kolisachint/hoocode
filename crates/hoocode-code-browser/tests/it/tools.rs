@@ -17,14 +17,14 @@ fn every_declared_tool_is_complete() {
     assert_eq!(
         hints,
         [
-            ("browser_open", "read"),
-            ("browser_snapshot", "read"),
-            ("browser_act", "act"),
-            ("browser_screenshot", "read"),
-            ("browser_tabs", "act"),
-            ("browser_wait", "read"),
-            ("browser_nav", "act"),
-            ("browser_eval", "dangerous"),
+            ("BrowserOpen", "read"),
+            ("BrowserSnapshot", "read"),
+            ("BrowserAct", "act"),
+            ("BrowserScreenshot", "read"),
+            ("BrowserTabs", "act"),
+            ("BrowserWait", "read"),
+            ("BrowserNav", "act"),
+            ("BrowserEval", "dangerous"),
         ]
     );
     for tool in &tools {

@@ -55,7 +55,7 @@ login can make them (each one asks first). See [images](configuration.md#images)
 [videos](configuration.md#videos).
 
 Two groups are built in but off until you turn them on in `/settings`, **Tools**: **Web**
-(`WebFetch`, `WebSearch`, see [web](configuration.md#web)) and **Browser** (`browser_*`, see
+(`WebFetch`, `WebSearch`, see [web](configuration.md#web)) and **Browser** (`BrowserOpen` and seven more, see
 [browser](browser.md)).
 
 There is no `CodeSearch` tool any more: the model searches with `rg` in Shell. A tool list, mode or

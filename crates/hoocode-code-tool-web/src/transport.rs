@@ -16,7 +16,7 @@ use webfetch_core::content_encoding::{coding_of, read_capped, ACCEPT_ENCODING};
 use webfetch_core::http::{ERROR_BODY_CAP, MAX_BODY_BYTES, USER_AGENT};
 use webfetch_core::transport::{HttpRequest, HttpResponse, Method, Transport, TransportError};
 
-use crate::args::check_url;
+use crate::args::{check_url, PUBLIC_ONLY};
 
 /// The permission side of one tool call.
 pub trait WebGate: Send + Sync {
@@ -86,8 +86,8 @@ impl GatedTransport {
                 blocking(move || resolve_and_check(&target, allow_loopback, resolve.as_ref()))
                     .await?
                     .map_err(|error| match error {
-                        CheckError::Dns(reason) => TransportError::Connect(reason),
-                        CheckError::Blocked(reason) => refused(reason),
+                        CheckError::Dns(reason) => TransportError::Connect(dns_error(reason)),
+                        CheckError::Blocked(reason) => refused(format!("{reason}. {PUBLIC_ONLY}")),
                     })?;
             // A proxy would do its own lookup, past the check above.
             let client = hoocode_ai_util::tls::http_client_builder()
@@ -125,24 +125,38 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| TransportError::Other(format!("request stopped: {e}")))
 }
 
-/// The error with its causes: reqwest's own text stops at the top level.
-fn chain(error: reqwest::Error) -> String {
-    let mut text = error.to_string();
-    let mut source = std::error::Error::source(&error);
-    while let Some(cause) = source {
-        text.push_str(&format!(": {cause}"));
-        source = cause.source();
+/// A failed lookup, with the usual reason for one behind a proxy.
+fn dns_error(reason: String) -> String {
+    let proxied = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
+    if proxied {
+        format!("{reason}. This machine uses a proxy, and the web tools do not go through one.")
+    } else {
+        reason
     }
-    text
+}
+
+/// The innermost cause, which names what failed: reqwest's own text stops at the top level.
+fn root_cause(error: &reqwest::Error) -> String {
+    let mut cause: &dyn std::error::Error = error;
+    while let Some(next) = cause.source() {
+        cause = next;
+    }
+    let text = cause.to_string();
+    match text.split_once(" (os error ") {
+        Some((text, _)) => text.to_owned(),
+        None => text,
+    }
 }
 
 fn send_error(error: reqwest::Error, url: &str) -> TransportError {
     if error.is_timeout() {
         TransportError::Timeout(url.to_owned())
     } else if error.is_connect() || error.is_request() {
-        TransportError::Connect(chain(error))
+        TransportError::Connect(format!("cannot reach {url}: {}", root_cause(&error)))
     } else {
-        TransportError::Other(chain(error))
+        TransportError::Other(format!("cannot read {url}: {}", root_cause(&error)))
     }
 }
 

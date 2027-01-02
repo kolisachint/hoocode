@@ -17,7 +17,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use hoocode_agent_mcp::{
@@ -104,6 +104,8 @@ struct Entry {
     status: McpStatus,
     client: Option<McpClient>,
     tools: Vec<ToolDefinition>,
+    /// The newest change of the server's own tool list that `tools` has.
+    listed_change: u64,
 }
 
 #[derive(Default)]
@@ -117,7 +119,7 @@ struct HubState {
     shut_down: bool,
     /// Answers elicitation requests; `None` declines them all.
     elicitation: Option<Arc<dyn ElicitationHandler>>,
-    /// Told when a server needs a login.
+    /// Told when a server did not start or needs a login.
     notifier: Option<Notifier>,
     /// Servers with a login in progress.
     logins: Vec<String>,
@@ -134,6 +136,8 @@ pub struct McpHub {
     changed: Arc<Condvar>,
     /// Publishes the task-panel rows of the servers and of in-flight calls.
     tracker: Arc<CallTracker>,
+    /// What the servers were read from, to see on `/reload` whether it changed.
+    sources: Arc<(ConfigSources, Vec<PluginServers>)>,
 }
 
 impl McpHub {
@@ -206,6 +210,7 @@ impl McpHub {
                     status,
                     client: None,
                     tools: Vec::new(),
+                    listed_change: 0,
                 }
             })
             .collect();
@@ -224,7 +229,20 @@ impl McpHub {
             state: Arc::new(Mutex::new(state)),
             changed: Arc::new(Condvar::new()),
             tracker: Arc::new(CallTracker::default()),
+            sources: Arc::new((sources.clone(), plugin_servers.to_vec())),
         }
+    }
+
+    /// Whether a new hub could do better than this one: a server failed (what stopped it may be
+    /// put right by now), or an `mcp.json` changed since this hub read it. `/reload` asks.
+    pub fn is_outdated(&self) -> bool {
+        let (sources, plugin_servers) = &*self.sources;
+        let state = lock(&self.state);
+        state
+            .entries
+            .iter()
+            .any(|entry| matches!(entry.status, McpStatus::Failed(_)))
+            || state.config != load_with_plugin_servers(sources, plugin_servers)
     }
 
     /// Publishes this hub's rows (each server's state, and each in-flight call that runs for a
@@ -254,9 +272,26 @@ impl McpHub {
         lock(&self.state).elicitation = Some(handler);
     }
 
-    /// Tells the user, through `notify`, when a server needs a login.
+    /// Tells the user, through `notify`, when a server did not start, needs a login, or has a tool
+    /// that cannot be used.
+    ///
+    /// Servers that have already failed by now are told at once, so a screen that comes up after
+    /// [`start`](Self::start) misses none.
     pub fn set_notifier(&self, notify: impl Fn(String) + Send + Sync + 'static) {
-        lock(&self.state).notifier = Some(Arc::new(notify));
+        let notices = {
+            let mut state = lock(&self.state);
+            state.notifier = Some(Arc::new(notify));
+            state.started.then(|| notices(&state))
+        };
+        self.tell(notices.unwrap_or_default());
+    }
+
+    /// Passes `notices` to the notifier, outside the hub's lock.
+    fn tell(&self, notices: Vec<String>) {
+        let notifier = lock(&self.state).notifier.clone();
+        if let Some(notify) = notifier {
+            notices.into_iter().for_each(|notice| notify(notice));
+        }
     }
 
     /// Starts the login for the `AuthNeeded` HTTP server `name` and returns at once. In the
@@ -357,7 +392,7 @@ impl McpHub {
 
     /// Start every trusted server in the background. Returns at once.
     pub fn start(&self) {
-        let jobs = {
+        let (jobs, notices) = {
             let mut state = lock(&self.state);
             if state.started || state.shut_down {
                 return;
@@ -365,8 +400,9 @@ impl McpHub {
             state.started = true;
             let jobs = connecting_jobs(&mut state);
             self.publish_rows_locked(&state);
-            jobs
+            (jobs, notices(&state))
         };
+        self.tell(notices);
         self.spawn_jobs(jobs);
     }
 
@@ -535,6 +571,11 @@ impl McpHub {
             let notifier = notifier.clone();
             let changed = changed.clone();
             let tracker = self.tracker.clone();
+            let source = CallSource {
+                tracker: self.tracker.clone(),
+                hub: Arc::downgrade(&self.state),
+                index,
+            };
             io_handle().spawn(async move {
                 let outcome = connect_and_list(&name, config, &data_dir, elicitation).await;
                 if lock(&state).shut_down {
@@ -552,7 +593,7 @@ impl McpHub {
                             _ => None,
                         };
                         let (definitions, skipped) =
-                            definitions(&client, &name, plugin, tools, &tracker);
+                            definitions(&client, &name, plugin, tools, &source);
                         if let (false, Some(notify)) = (skipped.is_empty(), &notifier) {
                             for message in skipped {
                                 notify(message);
@@ -561,29 +602,54 @@ impl McpHub {
                         let entry = &mut guard.entries[index];
                         entry.status = McpStatus::Connected;
                         entry.tools = definitions;
+                        let changes = client.tool_changes();
                         entry.client = Some(client);
                         guard.generation += 1;
                         publish_server_rows(&tracker, &guard.entries);
                         changed.notify_all();
+                        drop(guard);
+                        io_handle().spawn(follow_tool_changes(source, name, changes, notifier));
                     }
                     Err(error) => {
                         let secrets = guard.entries[index].secrets.clone();
                         let status = redact_status(status_for(&error), &secrets);
-                        let needs_login = status == McpStatus::AuthNeeded;
+                        let notice = notice_for(&name, &status);
                         guard.entries[index].status = status;
+                        // Read now and not at the start: the screen may have come up since.
+                        let notifier = guard.notifier.clone();
                         publish_server_rows(&tracker, &guard.entries);
                         changed.notify_all();
                         drop(guard);
-                        if let (true, Some(notify)) = (needs_login, notifier) {
-                            notify(format!(
-                                "MCP server {name} needs a login. In interactive mode, run /mcp login {name}. Its tools are unavailable."
-                            ));
+                        if let (Some(notice), Some(notify)) = (notice, notifier) {
+                            notify(notice);
                         }
                     }
                 }
             });
         }
     }
+}
+
+/// What the user is told about a server that did not connect.
+fn notice_for(name: &str, status: &McpStatus) -> Option<String> {
+    match status {
+        McpStatus::AuthNeeded => Some(format!(
+            "MCP server {name} needs a login. In interactive mode, run /mcp login {name}. Its tools are unavailable."
+        )),
+        McpStatus::Failed(reason) => Some(format!(
+            "MCP server {name} did not start: {reason}. Its tools are unavailable."
+        )),
+        _ => None,
+    }
+}
+
+/// The notices of the servers that have failed so far.
+fn notices(state: &HubState) -> Vec<String> {
+    state
+        .entries
+        .iter()
+        .filter_map(|entry| notice_for(&entry.name, &entry.status))
+        .collect()
 }
 
 /// The panel's row actions on this hub's rows. `Login` on a server row runs [`McpHub::login`], the
@@ -683,13 +749,15 @@ fn server_info(entry: &Entry) -> McpServerInfo {
 /// the URL it failed on, and those may carry a token.
 fn redact_status(status: McpStatus, secrets: &[String]) -> McpStatus {
     match status {
-        McpStatus::Failed(reason) => {
-            McpStatus::Failed(secrets.iter().fold(reason, |text, secret| {
-                text.replace(secret.as_str(), "<redacted>")
-            }))
-        }
+        McpStatus::Failed(reason) => McpStatus::Failed(redact(reason, secrets)),
         other => other,
     }
+}
+
+fn redact(text: String, secrets: &[String]) -> String {
+    secrets.iter().fold(text, |text, secret| {
+        text.replace(secret.as_str(), "<redacted>")
+    })
 }
 
 /// The state of a server whose connection failed: `AuthNeeded` when it wants a login (a 401 with
@@ -750,9 +818,90 @@ fn to_client_config(transport: &Transport) -> McpServerConfig {
     }
 }
 
+/// The server a tool belongs to, as the tool's calls need it. It does not keep the hub alive.
+#[derive(Clone)]
+struct CallSource {
+    tracker: Arc<CallTracker>,
+    hub: Weak<Mutex<HubState>>,
+    /// The server's place in the hub's entries.
+    index: usize,
+}
+
+/// How long a call waits, at its end, for the tool list its own change asks for.
+const RELIST_WAIT: Duration = Duration::from_secs(1);
+
+/// Lists a server's tools again each time the server says that they changed, until the
+/// connection is gone. The new list applies from the next turn, like a late server's.
+async fn follow_tool_changes(
+    source: CallSource,
+    name: String,
+    mut changes: tokio::sync::watch::Receiver<u64>,
+    notifier: Option<Notifier>,
+) {
+    while changes.changed().await.is_ok() {
+        let change = *changes.borrow_and_update();
+        let client = {
+            let Some(hub) = source.hub.upgrade() else {
+                return;
+            };
+            let state = lock(&hub);
+            if state.shut_down {
+                return;
+            }
+            state.entries[source.index].client.clone()
+        };
+        let Some(client) = client else { return };
+        let listed = client.list_tools().await;
+        let Some(hub) = source.hub.upgrade() else {
+            return;
+        };
+        let mut state = lock(&hub);
+        // A list that failed keeps the old tools; the next change asks again.
+        if let (Ok(tools), false) = (listed, state.shut_down) {
+            let plugin = match &state.entries[source.index].source {
+                Source::Plugin { id, .. } => Some(id.clone()),
+                _ => None,
+            };
+            let (tools, skipped) = definitions(&client, &name, plugin, tools, &source);
+            if let Some(notify) = &notifier {
+                skipped.into_iter().for_each(|message| notify(message));
+            }
+            state.entries[source.index].tools = tools;
+            state.generation += 1;
+            publish_server_rows(&source.tracker, &state.entries);
+        }
+        state.entries[source.index].listed_change = change;
+    }
+}
+
+impl CallSource {
+    /// Waits a moment for the tool list when the call that just ended changed it, so the model
+    /// has the new tools in its next turn and not one turn later.
+    async fn wait_for_relist(&self, client: &McpClient) {
+        let wanted = *client.tool_changes().borrow();
+        let listed = || {
+            self.hub
+                .upgrade()
+                .is_none_or(|hub| lock(&hub).entries[self.index].listed_change >= wanted)
+        };
+        let deadline = Instant::now() + RELIST_WAIT;
+        while !listed() && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// `text` without the values `${VAR}` expanded to in this server's entry.
+    fn redacted(&self, text: String) -> String {
+        match self.hub.upgrade() {
+            Some(hub) => redact(text, &lock(&hub).entries[self.index].secrets),
+            None => text,
+        }
+    }
+}
+
 /// Where a call came from, for its task-panel row.
 struct CallSite {
-    tracker: Arc<CallTracker>,
+    source: CallSource,
     server: String,
     /// The tool's name on the server (not the `mcp__<server>__<tool>` name the model sees).
     tool: String,
@@ -766,7 +915,7 @@ fn definitions(
     server: &str,
     plugin: Option<String>,
     tools: Vec<McpTool>,
-    tracker: &Arc<CallTracker>,
+    source: &CallSource,
 ) -> (Vec<ToolDefinition>, Vec<String>) {
     let mut skipped = Vec::new();
     let defs = tools
@@ -788,7 +937,7 @@ fn definitions(
             let client = client.clone();
             let handle = io_handle();
             let site = CallSite {
-                tracker: tracker.clone(),
+                source: source.clone(),
                 server: server.to_owned(),
                 tool: remote.clone(),
             };
@@ -833,7 +982,7 @@ fn call_blocking(
 ) -> Result<AgentToolResult, ToolError> {
     let cancel = CancellationToken::new();
     let _row = CallTracker::start(
-        &site.tracker,
+        &site.source.tracker,
         &site.server,
         &site.tool,
         cancel.clone(),
@@ -868,8 +1017,9 @@ fn call_blocking(
             }
         }
     });
+    handle.block_on(site.source.wait_for_relist(client));
     match outcome {
-        Err(error) => Err(error.to_string().into()),
+        Err(error) => Err(site.source.redacted(error.to_string()).into()),
         Ok(output) => output_result(output),
     }
 }
@@ -898,7 +1048,7 @@ fn progress_result(progress: &ToolProgress) -> AgentToolResult {
 }
 
 fn output_result(output: ToolOutput) -> Result<AgentToolResult, ToolError> {
-    let content: Vec<Content> = output
+    let mut content: Vec<Content> = output
         .content
         .into_iter()
         .map(|block| match block {
@@ -925,6 +1075,9 @@ fn output_result(output: ToolOutput) -> Result<AgentToolResult, ToolError> {
         };
         return Err(text.into());
     }
+    if content.is_empty() {
+        content.push(Content::text("(no output)"));
+    }
     Ok(AgentToolResult {
         content,
         details: serde_json::Value::Null,
@@ -932,7 +1085,8 @@ fn output_result(output: ToolOutput) -> Result<AgentToolResult, ToolError> {
     })
 }
 
-/// The question the trust prompt asks for one source: which servers, or what changed.
+/// The question the trust prompt asks for one source, and under it which servers, or what
+/// changed.
 pub fn trust_question(prompt: &TrustPrompt, servers: &[McpServerInfo]) -> String {
     let names: Vec<&str> = servers
         .iter()
@@ -957,16 +1111,15 @@ pub fn trust_question(prompt: &TrustPrompt, servers: &[McpServerInfo]) -> String
                 parts.push(format!("removed {}", diff.removed.join(", ")));
             }
             format!(
-                "MCP servers from {} changed since you trusted them ({}). Trust the new list?",
+                "Trust the changed MCP servers from {}?\nSince you trusted them: {}.",
                 prompt.source.label(),
                 parts.join("; ")
             )
         }
         _ => format!(
-            "Trust MCP servers from {} ({}){}? Untrusted servers do not start.",
+            "Trust MCP servers from {}?\n{}{listed}. They run on this computer with your access, so trust only ones you know. The others do not start.",
             prompt.source.label(),
             prompt.source.path().display(),
-            listed
         ),
     }
 }

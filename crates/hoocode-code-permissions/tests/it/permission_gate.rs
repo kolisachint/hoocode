@@ -234,6 +234,17 @@ fn ungated_tools_are_never_prompted_and_the_whole_command_is_described() {
         "WebSearch \"rust\""
     );
     assert_eq!(describe_tool("WebFetch", &json!({})), "WebFetch (unknown)");
+    assert_eq!(
+        describe_tool(
+            "BrowserAct",
+            &json!({"action": "fill", "ref": "e8", "value": "Sam\n\u{1b}[2J"})
+        ),
+        "BrowserAct fill e8 \"Sam [2J\""
+    );
+    assert_eq!(
+        describe_tool("BrowserEval", &json!({"js": "a()\nb()"})),
+        "BrowserEval runs this in the page:\na()\nb()"
+    );
 }
 
 // Approval channels (reliability 1.1): what a gated call that needs approval

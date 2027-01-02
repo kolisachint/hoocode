@@ -6,7 +6,8 @@ mod safe_shell;
 pub use safe_shell::is_safe_shell_command;
 
 use hoocode_agent_types::{
-    AgentToolCall, PermissionDecision, PermissionGate, ToolOrigin, ToolSelector, READ_ONLY_SHELL,
+    browser_call_subject, AgentToolCall, PermissionDecision, PermissionGate, ToolOrigin,
+    ToolSelector, READ_ONLY_SHELL,
 };
 use hoocode_code_modes::config::{self, HooConfig};
 use serde_json::Value;
@@ -285,7 +286,7 @@ pub fn reach_for(tool_name: &str, input: &Value) -> Reach {
             network: ReachCell::off(),
             pipe: ReachCell::off(),
         },
-        "WebFetch" | "WebSearch" => Reach {
+        "WebFetch" | "WebSearch" | "BrowserAct" | "BrowserNav" | "BrowserEval" => Reach {
             read: ReachCell::off(),
             write: ReachCell::off(),
             network: ReachCell::on(None),
@@ -998,7 +999,7 @@ pub fn describe_tool(tool_name: &str, input: &Value) -> String {
 /// which plugin's tool is asking (D2).
 fn describe_tool_with_origin(tool_name: &str, origin: &ToolOrigin, input: &Value) -> String {
     if let ToolOrigin::Plugin { plugin, tool: own } = origin {
-        if native_hint_for(plugin, own).is_some() {
+        if native_hint_for(plugin, own).is_some() && !origin.ships_with_hoocode() {
             return format!("plugin {plugin} tool {own}");
         }
     }
@@ -1085,6 +1086,15 @@ fn describe_tool_inner(tool_name: &str, input: &Value) -> String {
         "WebSearch" => format!("WebSearch \"{}\"", field("query")),
         "Image" => describe_image(input),
         "Video" => describe_video(input),
+        // The whole script: what the card shows is what runs.
+        "BrowserEval" => format!(
+            "BrowserEval runs this in the page:\n{}",
+            visible_text(field("js").trim())
+        ),
+        _ if tool_name.starts_with("Browser") => match browser_call_subject(tool_name, input) {
+            Some(subject) => format!("{tool_name} {}", plain_text(&subject)),
+            None => tool_name.to_string(),
+        },
         _ => tool_name.to_string(),
     }
 }
@@ -1365,7 +1375,7 @@ pub fn evaluate(
             || takes(&denied, "Edit", &ToolOrigin::BuiltIn))
     {
         return Verdict::Block(format!(
-            "Tool \"{tool_name}\" is denied in mode \"{mode}\" (it acts, and the mode denies Write/Edit)."
+            "Mode \"{mode}\" changes nothing, and {tool_name} acts on a page or service. Switch to \"/mode build\" to use it."
         ));
     }
     // Image asks like a `dangerous` native tool: skip_permissions does not let it through, and a

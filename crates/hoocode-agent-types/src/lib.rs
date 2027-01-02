@@ -17,8 +17,9 @@ pub use injected::{
 };
 pub mod tool_origin;
 pub use tool_origin::{
-    collision_notices, shell_is_read_only, upgrade_allow_list, valid_plugin_tool_name, Collision,
-    ToolOrigin, ToolSelector, ToolSelectorError, READ_ONLY_SHELL,
+    browser_call_subject, collision_notices, current_tool_name, shell_is_read_only,
+    upgrade_allow_list, valid_plugin_tool_name, Collision, ToolOrigin, ToolSelector,
+    ToolSelectorError, BROWSER_HELPER, READ_ONLY_SHELL,
 };
 
 // ---------------------------------------------------------------------------
@@ -603,8 +604,11 @@ impl AgentTools {
         self.0.is_empty()
     }
 
+    /// The tool a call names. A saved session may still call a tool by its name from before it
+    /// was renamed.
     pub fn find(&self, name: &str) -> Option<&AgentTool> {
-        self.0.iter().find(|t| t.name == name)
+        let named = |name: &str| self.0.iter().find(|t| t.name == name);
+        named(name).or_else(|| named(&current_tool_name(name)))
     }
 }
 

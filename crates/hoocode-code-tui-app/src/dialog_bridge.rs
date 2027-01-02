@@ -38,6 +38,8 @@ pub enum DialogRequest {
         reply: mpsc::Sender<Option<Vec<String>>>,
         chime: bool,
     },
+    /// Say that something the user set up does not work, as a warning row that stays.
+    Warn(String),
     /// Show the clearance card for a gated call; the answer goes back on `reply`.
     /// `id` is what [`DialogRequest::HideClearance`] withdraws it by
     /// ([`OWN_CALL`] for the main agent's calls, which are never withdrawn). A
@@ -65,6 +67,11 @@ fn sink() -> &'static Mutex<Option<Sink>> {
 /// sink returns false when the mode is gone.
 pub fn set_dialog_sink(new: Option<Sink>) {
     *sink().lock().unwrap_or_else(|e| e.into_inner()) = new;
+}
+
+/// Shows `message` as a warning row, when a screen is up.
+pub fn warn(message: String) {
+    send(DialogRequest::Warn(message));
 }
 
 fn send(request: DialogRequest) -> bool {

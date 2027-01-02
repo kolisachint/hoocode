@@ -146,6 +146,10 @@ fn min_command(cmd: &str) -> String {
             break;
         }
     }
+    // A command that short is whole already.
+    if kept.split_whitespace().eq(cmd.split_whitespace()) {
+        return kept;
+    }
     format!("{kept}…")
 }
 
@@ -236,10 +240,20 @@ pub struct HeaderOrigin {
 }
 
 impl HeaderOrigin {
+    /// The name a row calls a tool by: an MCP tool's own name, since the label after it names
+    /// the server, and any other tool's model-facing name.
+    pub fn shown_name<'a>(origin: Option<&'a ToolOrigin>, name: &'a str) -> &'a str {
+        match origin {
+            Some(origin @ ToolOrigin::Mcp { .. }) => origin.own_name(name),
+            _ => name,
+        }
+    }
+
     /// The header origin of a call from `origin`: a plugin or MCP tool gets its label and the
     /// external colour. A built-in, or a call with no origin, gets the default.
     pub fn for_origin(origin: Option<&ToolOrigin>) -> Self {
         match origin {
+            Some(origin) if origin.ships_with_hoocode() => Self::default(),
             Some(origin @ (ToolOrigin::Plugin { .. } | ToolOrigin::Mcp { .. })) => Self {
                 label: origin.label(),
                 external: true,

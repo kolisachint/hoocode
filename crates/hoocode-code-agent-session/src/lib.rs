@@ -14,6 +14,7 @@ pub mod hooks;
 pub mod mcp;
 pub mod mcp_rows;
 pub mod model_fallback;
+mod output_cap;
 pub mod output_guard;
 pub mod parked;
 pub mod plugin_source;

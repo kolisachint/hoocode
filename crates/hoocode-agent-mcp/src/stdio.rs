@@ -14,6 +14,7 @@ use std::io;
 use std::path::Path;
 use std::pin::Pin;
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -21,8 +22,9 @@ use rmcp::service::{RxJsonRpcMessage, TxJsonRpcMessage};
 use rmcp::transport::async_rw::AsyncRwTransport;
 use rmcp::transport::Transport;
 use rmcp::RoleClient;
-use tokio::io::{AsyncRead, ReadBuf};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio_util::sync::CancellationToken;
 
 /// Largest stdio message (one line of JSON), in bytes, without its newline.
 pub const MAX_STDIO_LINE_BYTES: usize = 32 * 1024 * 1024;
@@ -83,13 +85,108 @@ pub struct StdioTransport {
     child: Option<Child>,
 }
 
+/// How much of a server's stderr is kept: enough for its last words.
+const STDERR_TAIL_BYTES: usize = 8 * 1024;
+/// How long a failed start waits for the rest of the server's stderr.
+const STDERR_GRACE: Duration = Duration::from_millis(500);
+/// Most characters of a server's last words in an error.
+const MAX_SAID_CHARS: usize = 300;
+
+/// The end of what a server wrote on its stderr, which says why it stopped.
+#[derive(Clone, Default)]
+pub(crate) struct StderrTail {
+    shared: Arc<StderrShared>,
+}
+
+#[derive(Default)]
+struct StderrShared {
+    tail: Mutex<Vec<u8>>,
+    ended: CancellationToken,
+}
+
+impl StderrTail {
+    /// Reads `stderr` to its end in the background, so the server never blocks on a full pipe.
+    fn follow(&self, mut stderr: ChildStderr) {
+        let shared = self.shared.clone();
+        tokio::spawn(async move {
+            let mut chunk = [0u8; 4096];
+            while let Ok(read @ 1..) = stderr.read(&mut chunk).await {
+                let mut tail = shared.tail.lock().unwrap_or_else(|e| e.into_inner());
+                tail.extend_from_slice(&chunk[..read]);
+                let extra = tail.len().saturating_sub(STDERR_TAIL_BYTES);
+                tail.drain(..extra);
+            }
+            shared.ended.cancel();
+        });
+    }
+
+    /// The line that best says why the server stopped, once its stderr has ended (or after a
+    /// short wait).
+    pub(crate) async fn last_words(&self) -> Option<String> {
+        let _ = tokio::time::timeout(STDERR_GRACE, self.shared.ended.cancelled()).await;
+        let tail = self.shared.tail.lock().unwrap_or_else(|e| e.into_inner());
+        telling_line(&String::from_utf8_lossy(&tail))
+    }
+}
+
+/// The line of `text` that names the error: the first one of npm's, else the last that speaks of
+/// an error, else the last one.
+fn telling_line(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            !line.is_empty() && !line.starts_with("at ") && !line.starts_with("Node.js v")
+        })
+        .collect();
+    let npm = |line: &&&str| {
+        let line = line.to_ascii_lowercase();
+        (line.starts_with("npm error ") || line.starts_with("npm err! "))
+            && !line.contains("error code ")
+            && !line.contains("err! code ")
+    };
+    let line = lines
+        .iter()
+        .find(npm)
+        .or_else(|| {
+            lines
+                .iter()
+                .rfind(|line| line.to_ascii_lowercase().contains("error"))
+        })
+        .or(lines.last())?;
+    // Control characters (a server may color its output) never reach the screen.
+    let plain: String = strip_escapes(line);
+    let mut said: String = plain.chars().take(MAX_SAID_CHARS).collect();
+    if said.len() < plain.len() {
+        said.push('…');
+    }
+    Some(said)
+}
+
+/// `line` without terminal escape sequences and other control characters.
+fn strip_escapes(line: &str) -> String {
+    let mut plain = String::new();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.next() == Some('[') {
+                chars.by_ref().find(|c| ('@'..='~').contains(c));
+            }
+        } else if !c.is_control() {
+            plain.push(c);
+        }
+    }
+    plain
+}
+
 /// Starts `command` with `args`, `env` and `cwd`. Its stdin and stdout carry
-/// MCP; its stderr is discarded so it cannot write into the terminal.
-pub fn spawn(
+/// MCP; the end of its stderr is kept in `said`, and never reaches the terminal.
+pub(crate) fn spawn(
     command: &str,
     args: &[String],
     env: &BTreeMap<String, String>,
     cwd: Option<&Path>,
+    said: &StderrTail,
 ) -> io::Result<StdioTransport> {
     let mut process = Command::new(command);
     process
@@ -97,7 +194,7 @@ pub fn spawn(
         .envs(env)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
     if let Some(dir) = cwd {
         process.current_dir(dir);
@@ -106,6 +203,9 @@ pub fn spawn(
     // take the terminal's foreground from hoocode and stop the TUI.
     hoocode_runtime::spawn_in_new_session(process.as_std_mut());
     let mut child = process.spawn()?;
+    if let Some(stderr) = child.stderr.take() {
+        said.follow(stderr);
+    }
     let stdin = child
         .stdin
         .take()
@@ -157,7 +257,28 @@ impl Transport<RoleClient> for StdioTransport {
 #[allow(clippy::disallowed_methods)] // test code: #[tokio::test] builds a runtime
 mod tests {
     use super::*;
-    use tokio::io::AsyncReadExt;
+
+    #[test]
+    fn the_line_that_names_the_error_is_kept() {
+        let said = |text: &str| telling_line(text);
+        assert_eq!(
+            said("Traceback (most recent call last):\n  File \"a.py\", line 1\nModuleNotFoundError: No module named 'x'\n").as_deref(),
+            Some("ModuleNotFoundError: No module named 'x'")
+        );
+        assert_eq!(
+            said("node:internal/modules:1\nError: Cannot find module 'x'\n    at Function.y (z)\n\nNode.js v22.1.0\n").as_deref(),
+            Some("Error: Cannot find module 'x'")
+        );
+        assert_eq!(
+            said("npm error code E404\nnpm error 404 Not Found - GET https://registry/x\nnpm error A complete log of this run can be found in: y\n").as_deref(),
+            Some("npm error 404 Not Found - GET https://registry/x")
+        );
+        assert_eq!(
+            said("\u{1b}[31mno token\u{1b}[0m\n").as_deref(),
+            Some("no token")
+        );
+        assert_eq!(said(" \n"), None);
+    }
 
     #[tokio::test]
     async fn lines_under_the_limit_pass_and_long_runs_fail() {

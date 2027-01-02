@@ -5,7 +5,74 @@
 //! ([`ToolSelector`]) match a tool by origin: permission rules, agent tool lists and the
 //! `--tools` / `--disallowed-tools` flags all use them.
 
+use std::borrow::Cow;
 use std::fmt;
+
+/// The helper behind the built-in browser tools. It keeps the name of the plugin they came from,
+/// so logins and `plugin:hoo-browser` rules made for the plugin still hold.
+pub const BROWSER_HELPER: &str = "hoo-browser";
+
+/// The browser tools' names before 2027-01-02, and their names now.
+const RENAMED_TOOLS: [(&str, &str); 8] = [
+    ("browser_open", "BrowserOpen"),
+    ("browser_snapshot", "BrowserSnapshot"),
+    ("browser_act", "BrowserAct"),
+    ("browser_screenshot", "BrowserScreenshot"),
+    ("browser_tabs", "BrowserTabs"),
+    ("browser_wait", "BrowserWait"),
+    ("browser_nav", "BrowserNav"),
+    ("browser_eval", "BrowserEval"),
+];
+
+/// The name a tool has now, for a name from before it was renamed; any other name as it is.
+/// Settings, permission rules, agents and saved sessions keep working with the old names.
+pub fn current_tool_name(name: &str) -> Cow<'_, str> {
+    match RENAMED_TOOLS
+        .iter()
+        .find(|(old, _)| old.eq_ignore_ascii_case(name))
+    {
+        Some((_, new)) => Cow::Borrowed(new),
+        None => Cow::Borrowed(name),
+    }
+}
+
+/// Whether two names are one tool: in any case, and under its old or its new name.
+fn same_tool(a: &str, b: &str) -> bool {
+    current_tool_name(a).eq_ignore_ascii_case(&current_tool_name(b))
+}
+
+/// What a call of a built-in browser tool does, in a few words for its row: `click e4`,
+/// `fill e8 "Sam"`, `tab 2`. `None` for any other tool. The text is as the model gave it, so a
+/// caller that draws it strips control characters.
+pub fn browser_call_subject(tool: &str, args: &serde_json::Value) -> Option<String> {
+    let text = |key: &str| args.get(key).and_then(serde_json::Value::as_str);
+    let quoted = |key: &str| text(key).map(|value| format!("\"{value}\""));
+    let tab = || {
+        args.get("tab")
+            .and_then(serde_json::Value::as_u64)
+            .map(|tab| format!("tab {tab}"))
+    };
+    let words: Vec<Option<String>> = match current_tool_name(tool).as_ref() {
+        "BrowserOpen" => vec![text("url").map(str::to_owned)],
+        "BrowserSnapshot" | "BrowserScreenshot" => vec![tab()],
+        "BrowserAct" => vec![
+            text("action").map(str::to_owned),
+            text("ref").map(str::to_owned),
+            quoted("value"),
+        ],
+        "BrowserTabs" | "BrowserNav" => vec![text("action").map(str::to_owned), tab()],
+        "BrowserWait" => {
+            let ms = args.get("ms").and_then(serde_json::Value::as_u64);
+            vec![quoted("text")
+                .or_else(|| text("ref").map(str::to_owned))
+                .or_else(|| text("load").map(str::to_owned))
+                .or_else(|| ms.map(|ms| format!("{} s", ms as f64 / 1000.0)))]
+        }
+        "BrowserEval" => vec![text("js").map(str::to_owned)],
+        _ => return None,
+    };
+    Some(words.into_iter().flatten().collect::<Vec<_>>().join(" "))
+}
 
 /// Where a tool comes from.
 /// Serialized as `{"kind": "builtIn" | "plugin" | "mcp" | "client", ...}`.
@@ -38,11 +105,24 @@ impl ToolOrigin {
         }
     }
 
+    /// Whether hoocode itself ships the tool: a built-in one, or one of the browser tools, which
+    /// run in a helper and so keep a plugin origin.
+    pub fn ships_with_hoocode(&self) -> bool {
+        match self {
+            Self::BuiltIn => true,
+            Self::Plugin { plugin, tool } => {
+                plugin == BROWSER_HELPER && RENAMED_TOOLS.iter().any(|(_, new)| new == tool)
+            }
+            Self::Mcp { .. } | Self::Client { .. } => false,
+        }
+    }
+
     /// The short source label a tool header shows after the name (`docs/design/tui.md`):
     /// the plugin name for a WASM tool, `mcp:<server>` for an MCP tool, `client:<name>` for a
-    /// client's tool. `None` for built-ins.
+    /// client's tool. `None` for the tools hoocode ships.
     pub fn label(&self) -> Option<String> {
         match self {
+            _ if self.ships_with_hoocode() => None,
             Self::BuiltIn => None,
             Self::Plugin { plugin, .. } => Some(plugin.clone()),
             Self::Mcp { server, .. } => Some(format!("mcp:{server}")),
@@ -63,6 +143,7 @@ impl ToolOrigin {
     /// `mcp github`, or `mcp github (plugin docs)`.
     pub fn describe(&self) -> String {
         match self {
+            _ if self.ships_with_hoocode() => "built-in tool".to_owned(),
             Self::BuiltIn => "built-in tool".to_owned(),
             Self::Plugin { plugin, .. } => format!("plugin {plugin}"),
             Self::Mcp {
@@ -310,11 +391,12 @@ impl ToolSelector {
     /// Whether this selector takes the tool with model-facing name `name` and origin `origin`.
     pub fn matches(&self, name: &str, origin: &ToolOrigin) -> bool {
         match (self, origin) {
-            (Self::Name(wanted), _) => wanted.eq_ignore_ascii_case(name),
+            (Self::Name(wanted), _) => same_tool(wanted, name),
             (Self::AnyPlugin, _) => origin.plugin().is_some(),
             (Self::Plugin(plugin), _) => origin.plugin() == Some(plugin.as_str()),
             (Self::PluginTool { plugin, tool }, ToolOrigin::Plugin { tool: own, .. }) => {
-                origin.plugin() == Some(plugin.as_str()) && own == tool
+                origin.plugin() == Some(plugin.as_str())
+                    && current_tool_name(own) == current_tool_name(tool)
             }
             (Self::PluginTool { plugin, tool }, ToolOrigin::Mcp { tool: own, .. }) => {
                 origin.plugin() == Some(plugin.as_str()) && own == tool
@@ -413,6 +495,46 @@ mod tests {
             tool: tool.into(),
             plugin: plugin.map(str::to_owned),
         }
+    }
+
+    /// The browser tools were renamed. An entry with the old name takes the new tool, and an
+    /// entry with the new name takes the tool of an installed hoo-browser plugin.
+    #[test]
+    fn old_browser_names_still_select_the_tools() {
+        let new = wasm(BROWSER_HELPER, "BrowserEval");
+        let old = wasm(BROWSER_HELPER, "browser_eval");
+        for entry in [
+            "browser_eval",
+            "BROWSER_EVAL",
+            "BrowserEval",
+            "plugin:hoo-browser/browser_eval",
+            "plugin:hoo-browser/BrowserEval",
+            "plugin:hoo-browser",
+        ] {
+            let selector = ToolSelector::parse(entry).unwrap();
+            assert!(selector.matches("BrowserEval", &new), "{entry}");
+            assert!(selector.matches("browser_eval", &old), "{entry}");
+            assert_eq!(
+                selector.matches("BrowserOpen", &wasm(BROWSER_HELPER, "BrowserOpen")),
+                entry == "plugin:hoo-browser"
+            );
+        }
+        assert_eq!(current_tool_name("browser_nav"), "BrowserNav");
+        assert_eq!(current_tool_name("browser_other"), "browser_other");
+    }
+
+    #[test]
+    fn the_browser_tools_read_as_hoocodes_own() {
+        let own = wasm(BROWSER_HELPER, "BrowserOpen");
+        assert!(own.ships_with_hoocode());
+        assert_eq!(own.label(), None);
+        assert_eq!(own.describe(), "built-in tool");
+        // The installed plugin's tools keep its label.
+        assert_eq!(
+            wasm(BROWSER_HELPER, "browser_open").label().unwrap(),
+            "hoo-browser"
+        );
+        assert!(!wasm("other", "BrowserOpen").ships_with_hoocode());
     }
 
     #[test]

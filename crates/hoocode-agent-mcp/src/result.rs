@@ -45,7 +45,19 @@ impl ToolOutput {
 
 /// Converts an rmcp result. Audio and binary resources become a text note,
 /// since the model cannot read them here.
+///
+/// A result with only structured content gives that as JSON text. (A server that follows the
+/// specification repeats it as text, and then the text is used.)
 pub(crate) fn from_call_result(result: CallToolResult) -> ToolOutput {
+    let structured = result
+        .structured_content
+        // The Python SDK wraps a tool that returns nothing as `{"result": null}`.
+        .filter(|value| {
+            result.content.is_empty()
+                && !value.is_null()
+                && value != &serde_json::json!({"result": null})
+        })
+        .map(|value| ToolContent::Text(serde_json::to_string_pretty(&value).unwrap_or_default()));
     let content = result
         .content
         .into_iter()
@@ -73,6 +85,7 @@ pub(crate) fn from_call_result(result: CallToolResult) -> ToolOutput {
             }
             _ => ToolContent::Text("[unsupported content]".to_owned()),
         })
+        .chain(structured)
         .collect();
     ToolOutput {
         content,

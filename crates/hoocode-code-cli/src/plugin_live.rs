@@ -372,9 +372,9 @@ mod tests {
         {
             set(false, true);
             assert_eq!(names().len(), 8);
-            assert!(names().iter().all(|n| n.starts_with("browser_")));
+            assert!(names().iter().all(|n| n.starts_with("Browser")));
             assert_eq!(
-                hoocode_code_permissions::native_hint_for("hoo-browser", "browser_eval"),
+                hoocode_code_permissions::native_hint_for("hoo-browser", "BrowserEval"),
                 Some(hoocode_code_permissions::NativeToolHint::Dangerous)
             );
         }

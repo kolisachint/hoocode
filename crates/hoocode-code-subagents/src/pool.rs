@@ -2035,7 +2035,7 @@ impl PoolInner {
             .get("run")
             .and_then(Value::as_str)
             .map_or_else(|| task_id.to_string(), str::to_string);
-        let subject = crate::live::subject_of(&input);
+        let subject = crate::live::subject_of(&tool, &input);
         let (inner, link_for_thread, task) = (self.clone(), link.clone(), task_id.to_string());
         let agent = agent_type.to_string();
         let started = hoocode_runtime::spawn_named_thread("hoocode-clearance", move || {

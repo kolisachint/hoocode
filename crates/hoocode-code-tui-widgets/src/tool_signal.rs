@@ -74,13 +74,19 @@ pub fn chain_subject(tool: &str, args: &Value, cwd: &str) -> String {
             }
         }
     }
-    tool_subject(args, cwd)
+    match hoocode_agent_types::browser_call_subject(tool, args) {
+        Some(subject) => one_line(&subject),
+        None => tool_subject(args, cwd),
+    }
 }
 
 /// `toolSubject`: the single most identifying argument, on one line.
 pub fn tool_subject(args: &Value, cwd: &str) -> String {
-    let display = subject_source(args, cwd);
-    // Multi-line commands collapse to one line.
+    one_line(&subject_source(args, cwd))
+}
+
+/// `display` with every run of white space as one space: a multi-line command is one line.
+fn one_line(display: &str) -> String {
     let mut out = String::new();
     let mut in_space = false;
     for c in display.chars() {

@@ -4,7 +4,7 @@
 //! helper for a plugin and waits until its socket exists and an MCP
 //! `initialize` succeeds; `call_tool` calls a tool for the root agent with a
 //! [`NativeCallOptions`] cancellation token. At most `max_restarts` restarts
-//! in any `restart_window`, then the helper is down until the session ends.
+//! in any `restart_window`, then calls fail until the window has passed.
 //! After a restart every live registered agent is re-sent. `shutdown` ends
 //! the session gracefully and removes the runtime dir.
 //!
@@ -173,11 +173,8 @@ enum HelperState {
         exe: PathBuf,
         client: McpClient,
         /// Boxed: `Child` is ~200 bytes and would otherwise trip
-        /// `clippy::large_enum_variant` against the 24-byte `Down`.
+        /// `clippy::large_enum_variant` next to `Idle`.
         child: Box<tokio::process::Child>,
-    },
-    Down {
-        reason: String,
     },
 }
 
@@ -191,6 +188,8 @@ struct HelperSlot {
     spawn_count: AtomicU64,
     /// When restarts happened, for the rolling budget.
     restarts: Mutex<VecDeque<Instant>>,
+    /// Why the last start failed, said again when the budget is used up.
+    last_failure: Mutex<Option<String>>,
 }
 
 impl HelperSlot {
@@ -201,6 +200,7 @@ impl HelperSlot {
             generation: AtomicU64::new(0),
             spawn_count: AtomicU64::new(0),
             restarts: Mutex::new(VecDeque::new()),
+            last_failure: Mutex::new(None),
         }
     }
 }
@@ -572,8 +572,7 @@ impl Supervisor {
 
     /// True when the helper cannot receive this call because it never started
     /// (idle) or its child already exited: the request provably never went
-    /// out, so the call is [`CallFailure::NeverSent`]. A `Down` helper is not
-    /// "dead before send": it stays a final error, never a retry. Unknown
+    /// out, so the call is [`CallFailure::NeverSent`]. Unknown
     /// plugins are left for `do_call` to report.
     async fn dead_before_send(&self, plugin: &str) -> bool {
         let Some(slot) = self.inner.slots.get(plugin) else {
@@ -583,7 +582,6 @@ impl Supervisor {
         match &mut *state {
             HelperState::Live { child, .. } => child_dead_before_send(child.as_mut()),
             HelperState::Idle => true,
-            HelperState::Down { .. } => false,
         }
     }
 
@@ -668,12 +666,6 @@ impl Supervisor {
                     Ok(None) => client.clone(),
                     _ => return Err(CallFailure::NeverSent(not_running(plugin))),
                 },
-                HelperState::Down { reason } => {
-                    return Err(CallFailure::Final(NativeError::Down {
-                        plugin: plugin.to_owned(),
-                        reason: reason.clone(),
-                    }));
-                }
                 HelperState::Idle => return Err(CallFailure::NeverSent(not_running(plugin))),
             }
         };
@@ -842,12 +834,6 @@ impl Supervisor {
                         Ok(None) if socket.exists() => return Ok(()),
                         _ => {}
                     },
-                    HelperState::Down { reason } => {
-                        return Err(NativeError::Down {
-                            plugin: plugin.to_owned(),
-                            reason: reason.clone(),
-                        });
-                    }
                     HelperState::Idle => {}
                 }
             }
@@ -919,12 +905,6 @@ impl Supervisor {
                     // Dead or unreachable: fall through to (re)start.
                     _ => {}
                 },
-                HelperState::Down { reason } => {
-                    return Err(NativeError::Down {
-                        plugin: plugin.to_owned(),
-                        reason: reason.clone(),
-                    });
-                }
                 HelperState::Idle => {}
             }
         }
@@ -965,12 +945,6 @@ impl Supervisor {
         // or shut-down wait never reaches the spawn count.
         {
             let mut state = slot.state.lock().await;
-            if let HelperState::Down { reason } = &*state {
-                return Err(NativeError::Down {
-                    plugin: plugin.to_owned(),
-                    reason: reason.clone(),
-                });
-            }
             let retired = match std::mem::replace(&mut *state, HelperState::Idle) {
                 HelperState::Live { child, .. } => Some(child),
                 previous => {
@@ -1003,14 +977,16 @@ impl Supervisor {
                     }
                 }
                 if over_budget {
-                    let reason = format!(
-                        "restarted {} times in the last {}s",
+                    // Down for now, not for the session: the oldest restart leaves the window in
+                    // time, and what stopped the helper (no Chrome, say) can be put right.
+                    let mut reason = format!(
+                        "it stopped {} times in the last {}s",
                         self.inner.config.max_restarts,
                         self.inner.config.restart_window.as_secs()
                     );
-                    *slot.state.lock().await = HelperState::Down {
-                        reason: reason.clone(),
-                    };
+                    if let Some(last) = lock(&slot.last_failure).clone() {
+                        reason.push_str(&format!(". The last time: {last}"));
+                    }
                     lock(&self.inner.live_snapshot).remove(plugin);
                     return Err(NativeError::Down {
                         plugin: plugin.to_owned(),
@@ -1149,6 +1125,7 @@ impl Supervisor {
             Err(error) => {
                 let _ = child.kill().await;
                 let _ = child.wait().await;
+                *lock(&slot.last_failure) = Some(error.to_string());
                 Err(error)
             }
         }
@@ -1213,7 +1190,13 @@ fn stopped_early(plugin: &str, log: &Path) -> String {
     let text = std::fs::read(log).unwrap_or_default();
     let text = String::from_utf8_lossy(&text);
     match text.lines().map(str::trim).rfind(|line| !line.is_empty()) {
-        Some(line) => format!("{plugin} could not start: {line}"),
+        Some(line) => {
+            let line = line
+                .strip_prefix(plugin)
+                .and_then(|rest| rest.strip_prefix(": "))
+                .unwrap_or(line);
+            format!("{plugin} could not start: {line}")
+        }
         None => format!("{plugin} stopped while it was starting"),
     }
 }
@@ -1466,7 +1449,7 @@ mod tests {
     }
 
     /// The send-time classification: an idle helper never got the request
-    /// (`NeverSent`), a `Down` helper stays a final error, and an unknown
+    /// (`NeverSent`), and an unknown
     /// plugin is left for `do_call` to report.
     #[tokio::test]
     async fn dead_before_send_classifies_an_unstarted_helper() {
@@ -1478,16 +1461,6 @@ mod tests {
         assert!(
             !supervisor.dead_before_send("nope").await,
             "an unknown plugin is left for do_call"
-        );
-        {
-            let slot = supervisor.inner.slots.get("echo").expect("slot");
-            *slot.state.lock().await = HelperState::Down {
-                reason: "down for the test".to_owned(),
-            };
-        }
-        assert!(
-            !supervisor.dead_before_send("echo").await,
-            "a down helper is not dead before send"
         );
     }
 

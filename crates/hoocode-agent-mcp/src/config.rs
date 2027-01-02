@@ -7,8 +7,8 @@ use std::path::PathBuf;
 /// (`docs/design/mcp.md`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum McpServerConfig {
-    /// A child process that speaks MCP on its stdin and stdout. Its stderr is
-    /// discarded so it cannot write into the terminal.
+    /// A child process that speaks MCP on its stdin and stdout. The end
+    /// of its stderr is kept for errors, and never reaches the terminal.
     Stdio {
         command: String,
         args: Vec<String>,

@@ -543,6 +543,41 @@ fn a_parked_card_answers_yes_and_no_and_has_no_edit_key() {
     assert!(!text.contains("edit"), "{text}");
 }
 
+/// A script that runs in the page shows whole: a long one in a window that says how much more
+/// there is, as a long command does.
+#[test]
+fn a_browser_script_shows_on_its_card() {
+    let _g = lock(Some("dark"));
+    hoocode_code_tui_keybindings::AppKeybindingsManager::default().install();
+    let info = |js: &str| {
+        let input = json!({"js": js});
+        ClearanceInfo {
+            tool: "BrowserEval".to_string(),
+            detail: describe_tool("BrowserEval", &input),
+            mode: "build".to_string(),
+            step: None,
+            reach: reach_for("BrowserEval", &input),
+            from: None,
+            run: None,
+        }
+    };
+    let (mut short, _) = card(info("document.title"));
+    let text = rows(&mut short, 60).join("\n");
+    assert!(text.contains("Allow BrowserEval?"), "{text}");
+    assert!(text.contains("document.title"), "{text}");
+    let script: Vec<String> = (0..40).map(|n| format!("step({n});")).collect();
+    let (mut long, _) = card(info(&script.join("\n")));
+    let text = rows(&mut long, 60).join("\n");
+    assert!(
+        text.contains("step(0);") && !text.contains("step(39);"),
+        "{text}"
+    );
+    assert!(
+        text.contains("more rows") && text.contains("read on"),
+        "{text}"
+    );
+}
+
 /// The card for an Image call: the detail is what the gate builds from the call's fields.
 fn image_info(input: serde_json::Value) -> ClearanceInfo {
     ClearanceInfo {
