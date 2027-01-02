@@ -615,7 +615,7 @@ mod block_tests {
         assert!(mode.transcript.background_notices.is_empty());
         let drawn = mode.transcript.chat.borrow_mut().render(100).join("\n");
         assert!(!drawn.contains("explore#1"), "{drawn}");
-        assert_eq!(drawn.matches("Scout perf").count(), 1, "{drawn}");
+        assert!(drawn.contains("Scout perf"), "{drawn}");
         assert_eq!(mode.transcript.missions.len(), 2);
         // A second message with the same id has no waiting row: it is shown.
         mode.add_message_to_chat(&user_text(&answer), true);

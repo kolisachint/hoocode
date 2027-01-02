@@ -22,7 +22,7 @@ pub mod rows;
 pub mod store;
 pub mod tools;
 
-pub use cron::{is_five_field, matches as cron_matches};
+pub use cron::{cron_words, is_five_field, matches as cron_matches};
 pub use rows::Runs;
 pub use store::{
     fire_message, is_slash_prompt, process_alive, Adopted, Claimed, Fired, Owner, ScheduledTask,

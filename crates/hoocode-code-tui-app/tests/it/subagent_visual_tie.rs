@@ -20,8 +20,7 @@ use hoocode_code_subagents::tools::{
     create_task_output_tool_definition, create_task_tool_definition,
 };
 use hoocode_code_task_store::{
-    advance_clock_for_tests, task_store, CreateTaskOptions, TaskAgentKind, TaskAgentPatch,
-    TaskAgentState, TaskPatch, TaskSource, TaskStatus,
+    advance_clock_for_tests, task_store, CreateTaskOptions, TaskPatch, TaskSource, TaskStatus,
 };
 use hoocode_code_tool_api::{ToolContext, ToolDefinition};
 use hoocode_code_tools_optin::todo::{create_todo_write_tool_definition, StoreRef};

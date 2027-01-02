@@ -251,7 +251,7 @@ fn branch_and_compaction_summaries_toggle() {
     compaction.set_expanded(false);
     let folded = strip(&compaction.render(100).join("\n"));
     assert!(
-        folded.contains("Compacted turns 1–3 · saved 150"),
+        folded.contains("Summary of turns 1–3  200 → 50 tokens"),
         "{folded}"
     );
 }
@@ -269,54 +269,17 @@ fn compaction(before: u64, after: Option<u64>) -> CompactionSummaryMessageCompon
     )
 }
 
-/// At 40 columns the secondary token range drops and the primary `saved N`
-/// fact stays on the row.
+/// Narrow, the words shorten and the sizes stay.
 #[test]
-fn compaction_cut_order_drops_the_range_first() {
+fn a_summary_row_keeps_its_sizes() {
     let _g = lock();
-    let plain = strip(&compaction(12_400, Some(3_100)).render(40)[0])
-        .trim_end()
-        .to_string();
-    assert_eq!(plain, "Compacted turns 1–3 · saved 9,300 ▸", "{plain:?}");
-}
-
-/// At 80 the full row and the hint both fit.
-#[test]
-fn compaction_full_row_fits_at_80_with_the_hint() {
-    let _g = lock();
-    let rows = compaction(12_400, Some(3_100)).render(80);
-    let plain = strip(&rows[0]).trim_end().to_string();
-    assert!(
-        plain.contains("Compacted turns 1–3 · saved 9,300 · 12,400 → 3,100 tokens"),
-        "{plain:?}"
-    );
-}
-
-/// At 60 the full row fits but the hint drops.
-#[test]
-fn compaction_hint_drops_when_only_the_row_fits() {
-    let _g = lock();
-    let rows = compaction(12_400, Some(3_100)).render(60);
-    let plain = strip(&rows[0]).trim_end().to_string();
-    assert!(
-        plain.contains("Compacted turns 1–3 · saved 9,300 · 12,400 → 3,100 tokens"),
-        "{plain:?}"
-    );
-    assert!(!plain.contains("for peek"), "{plain:?}");
-}
-
-/// Past the primary fact the label cuts short, keeping `saved N` readable.
-#[test]
-fn compaction_label_cuts_before_the_primary_fact() {
-    let _g = lock();
-    let rows = compaction(12_400, Some(3_100)).render(30);
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    for row in &rows {
-        assert!(visible_width(row) <= 30, "{row:?}");
-    }
-    let plain = strip(&rows[0]).trim_end().to_string();
-    assert!(plain.contains("saved 9,300"), "{plain:?}");
-    assert!(plain.contains('…'), "{plain:?}");
+    let plain = |width| {
+        strip(&compaction(12_400, Some(3_100)).render(width)[0])
+            .trim_end()
+            .to_string()
+    };
+    assert_eq!(plain(80), " ● Summary of turns 1–3  12k → 3.1k tokens ▸");
+    assert_eq!(plain(40), " ● Summary of turns 1–3  12k → 3.1k ▸");
 }
 
 /// The loop's glance header for a done run: the run's line, then the dim

@@ -46,6 +46,7 @@ use hoocode_tui_render::ComponentHandle;
 
 use crate::expandable_text::ExpandableText;
 
+use crate::answer_row::{is_answer_row, AnswerRow};
 use crate::notification_panel::NotificationKind;
 use crate::resource_display::show_loaded_resources_with_details;
 
@@ -1684,6 +1685,24 @@ impl Mode {
         self.transcript
             .last_status
             .show(&mut self.transcript.chat.borrow_mut(), styled);
+        self.dirty.set(true);
+    }
+
+    /// The answer to a command that changed something: one row that stays in
+    /// the chat (` \u{25cf} Timer set: check the build  every 30 min`).
+    pub(super) fn show_answer(&mut self, what: &str, fact: &str) {
+        let row = as_component(&handle(AnswerRow::new(what, fact)));
+        let chat = self.transcript.chat.clone();
+        // Answers in a row stay together.
+        let follows = chat
+            .borrow()
+            .children()
+            .last()
+            .is_some_and(|last| last.try_borrow().is_ok_and(|c| is_answer_row(&*c)));
+        if !follows {
+            self.add_to_chat(as_component(&handle(Spacer::new(1))));
+        }
+        self.add_to_chat(row);
         self.dirty.set(true);
     }
 

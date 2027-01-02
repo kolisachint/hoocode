@@ -6,6 +6,7 @@ use std::time::Instant;
 use hoocode_agent_compaction::CompactionResult;
 use hoocode_agent_types::{AgentEvent, AgentMessage, CompactionSummaryMessage};
 use hoocode_ai_types::{Content, StopReason};
+use hoocode_code_agent_session::compaction::SUMMARY_NO_SMALLER;
 use hoocode_code_agent_session::{
     AgentSessionEvent, CompactionReason, ExtensionUiRequest, NotifyLevel,
 };
@@ -13,6 +14,7 @@ use hoocode_code_task_store::{task_store, TaskStatus};
 use hoocode_code_tools_optin::todo::settle_dangling_main_tasks;
 use hoocode_code_tui_keybindings::key_text;
 use hoocode_code_tui_theme::theme;
+use hoocode_code_tui_widgets::custom_message::turns_text;
 use hoocode_code_tui_widgets::tool_chain::ChainState;
 use hoocode_code_tui_widgets::tool_signal::ToolResult;
 use hoocode_code_tui_widgets::AssistantMessageComponent;
@@ -400,6 +402,12 @@ impl Mode {
                 mission_range,
             });
             self.add_message_to_chat(&summary, false);
+        } else if error_message.as_deref() == Some(SUMMARY_NO_SMALLER) {
+            let what = match self.transcript.jettisoned_range() {
+                Some(range) => format!("Summary of {}", turns_text(range)),
+                None => "Summary".to_string(),
+            };
+            self.show_answer(&what, "no smaller, so nothing changed");
         } else if let Some(error) = error_message {
             if manual {
                 self.show_error(&error);

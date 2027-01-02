@@ -101,7 +101,7 @@ async fn should_persist_compaction_to_session_file() {
         text("Summary."),
         text("Prefix."),
     ]);
-    prompt(&h, "Say hello").await;
+    prompt(&h, &"Say hello. ".repeat(100)).await;
     prompt(&h, "Say goodbye").await;
     h.session.compact(None, None).await.unwrap();
 
@@ -147,7 +147,7 @@ async fn should_persist_the_folded_mission_range() {
         text("Summary."),
         text("Prefix."),
     ]);
-    prompt(&h, "Say hello").await;
+    prompt(&h, &"Say hello. ".repeat(100)).await;
     prompt(&h, "Say goodbye").await;
     // Two user turns fold into M1–M3 here (the app snapshots its transcript
     // missions at `/compact` time, M8e6).
@@ -195,7 +195,7 @@ async fn should_work_with_no_session_mode_in_memory_only() {
 async fn should_emit_compaction_events_during_manual_compaction() {
     let h = create_session(false);
     h.set_responses(vec![text("hello"), text("Summary."), text("Prefix.")]);
-    prompt(&h, "Say hello").await;
+    prompt(&h, &"Say hello. ".repeat(100)).await;
     h.session.compact(None, None).await.unwrap();
 
     let events = h.events.lock().unwrap();

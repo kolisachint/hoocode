@@ -192,6 +192,60 @@ pub fn matches(expr: &str, now: &DateTime<Local>) -> bool {
     }
 }
 
+/// When a schedule runs, in words: `every 30 min`, `daily at 09:30`. One that
+/// has no short form stays as it was written. A schedule that runs once says so.
+pub fn cron_words(expr: &str, recurring: bool) -> String {
+    let fields: Vec<&str> = expr.split_whitespace().collect();
+    let number = |field: &str| field.parse::<u32>().ok();
+    let step = |field: &str| field.strip_prefix("*/").and_then(number);
+    let words = match fields.as_slice() {
+        ["*", "*", "*", "*", "*"] => Some("every minute".to_string()),
+        [minute, "*", "*", "*", "*"] => step(minute).map(|n| format!("every {n} min")),
+        ["0", hour, "*", "*", "*"] if *hour == "*" || step(hour) == Some(1) => {
+            Some("every hour".to_string())
+        }
+        ["0", hour, "*", "*", "*"] if step(hour).is_some() => {
+            step(hour).map(|n| format!("every {n} hours"))
+        }
+        [minute, hour, "*", "*", "*"] => number(minute)
+            .zip(number(hour))
+            .map(|(minute, hour)| format!("daily at {hour:02}:{minute:02}")),
+        ["0", "0", day, "*", "*"] => step(day).map(|n| format!("every {n} days")),
+        _ => None,
+    };
+    match (words, recurring) {
+        (Some(words), true) => words,
+        (Some(words), false) => match words.strip_prefix("daily ") {
+            Some(at) => format!("once, {at}"),
+            None => "once".to_string(),
+        },
+        (None, true) => expr.to_string(),
+        (None, false) => "once".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod word_tests {
+    use super::cron_words;
+
+    #[test]
+    fn a_schedule_reads_as_words() {
+        for (expr, words) in [
+            ("*/30 * * * *", "every 30 min"),
+            ("* * * * *", "every minute"),
+            ("0 */1 * * *", "every hour"),
+            ("0 */4 * * *", "every 4 hours"),
+            ("30 9 * * *", "daily at 09:30"),
+            ("0 0 */2 * *", "every 2 days"),
+            ("0 9 * * 1-5", "0 9 * * 1-5"),
+        ] {
+            assert_eq!(cron_words(expr, true), words, "{expr}");
+        }
+        assert_eq!(cron_words("30 9 * * *", false), "once, at 09:30");
+        assert_eq!(cron_words("30 9 2 1 *", false), "once");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
