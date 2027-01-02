@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.31] - 2027-01-02
+
 ### Added: web and browser tools in hoocode itself (2027-01-01)
 - **`WebFetch` and `WebSearch` are built in, and off.** Turn them on in `/settings`, Tools, `[group] Web`, or with `"enableWeb": true` in your user settings. Search needs no key (DuckDuckGo); Brave, Tavily and SearXNG are set under `web`. Each new site asks first, and private addresses are refused.
 - **The browser is built in, and off.** `[group] Browser` in the same place, or `"enableBrowser": true`. It drives the Chrome or Chromium you have. macOS and Linux.
