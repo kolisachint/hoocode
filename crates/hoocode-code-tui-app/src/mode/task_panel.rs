@@ -409,12 +409,12 @@ impl Mode {
     }
 
     /// The shift's debrief for the end-of-shift card, from the session's
-    /// real totals: missions (user messages), steps (tool calls), tokens,
+    /// real totals: missions (messages the person typed), steps (tool calls), tokens,
     /// spend. Hits and landings are not tracked, so the card does not claim them.
     fn shift_debrief(&self) -> ShiftDebrief {
         let stats = self.session.get_session_stats();
         ShiftDebrief {
-            missions: stats.user_messages,
+            missions: self.session.typed_messages(),
             steps: stats.tool_calls,
             input_tokens: stats.tokens.input,
             output_tokens: stats.tokens.output,

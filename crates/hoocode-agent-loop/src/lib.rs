@@ -197,12 +197,22 @@ async fn run_loop_with_background(
 
     // Steering typed while waiting for the run to start. Completions that
     // arrived after the previous run ended are delivered here, first.
-    let mut pending = collect_pending_messages(context, config, background, Collect::All)?;
+    let Collected {
+        messages: mut pending,
+        mut wakes,
+    } = collect_pending_messages(context, config, background, Collect::All)?;
 
     loop {
         let mut has_more_tool_calls = true;
 
         while has_more_tool_calls || !pending.is_empty() || background.has_work() {
+            // The model has said its last words and has read all of this: a turn
+            // for it would end in "already included", and that would stand as
+            // the answer.
+            if !has_more_tool_calls && !pending.is_empty() && !wakes {
+                deliver(&mut pending, context, new_messages, emit);
+                continue;
+            }
             // Nothing to act on, but background work is in flight: wait for
             // it, or for the user. A steering or follow-up message queued
             // meanwhile starts the next turn at once; the background work
@@ -214,13 +224,17 @@ async fn run_loop_with_background(
                     return Ok(());
                 }
                 wait_for_background_or_message(config, background).await;
-                pending = collect_pending_messages(context, config, background, Collect::Ready)?;
+                Collected {
+                    messages: pending,
+                    wakes,
+                } = collect_pending_messages(context, config, background, Collect::Ready)?;
                 if pending.is_empty() {
                     if let Some(get) = &config.get_follow_up_messages {
                         pending = get()?;
+                        wakes = true;
                     }
                 }
-                if pending.is_empty() {
+                if pending.is_empty() || !wakes {
                     continue;
                 }
             }
@@ -231,16 +245,7 @@ async fn run_loop_with_background(
                 first_turn = false;
             }
 
-            for message in std::mem::take(&mut pending) {
-                emit(AgentEvent::MessageStart {
-                    message: message.clone(),
-                });
-                emit(AgentEvent::MessageEnd {
-                    message: message.clone(),
-                });
-                context.messages.push(message.clone());
-                new_messages.push(message);
-            }
+            deliver(&mut pending, context, new_messages, emit);
 
             let message = stream_assistant_response(context, config, &settings, emit).await?;
             new_messages.push(AgentMessage::Assistant(message.clone()));
@@ -315,7 +320,10 @@ async fn run_loop_with_background(
             } else {
                 Collect::Ready
             };
-            pending = collect_pending_messages(context, config, background, collect)?;
+            Collected {
+                messages: pending,
+                wakes,
+            } = collect_pending_messages(context, config, background, collect)?;
         }
 
         // The agent would stop here; queued follow-ups start another round.
@@ -325,6 +333,7 @@ async fn run_loop_with_background(
         };
         if !follow_ups.is_empty() {
             pending = follow_ups;
+            wakes = true;
             continue;
         }
         break;
@@ -382,6 +391,32 @@ async fn wait_for_background_or_message(
     tell(false);
 }
 
+/// Puts messages that no model wrote into the conversation.
+fn deliver(
+    pending: &mut Vec<AgentMessage>,
+    context: &mut AgentContext,
+    new_messages: &mut Vec<AgentMessage>,
+    emit: &mut AgentEventSink,
+) {
+    for message in std::mem::take(pending) {
+        emit(AgentEvent::MessageStart {
+            message: message.clone(),
+        });
+        emit(AgentEvent::MessageEnd {
+            message: message.clone(),
+        });
+        context.messages.push(message.clone());
+        new_messages.push(message);
+    }
+}
+
+/// Messages for the next turn, and whether they are a reason for one.
+struct Collected {
+    messages: Vec<AgentMessage>,
+    /// False when all of them are background results that the model has read.
+    wakes: bool,
+}
+
 /// Which settled background results to take.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Collect {
@@ -397,16 +432,19 @@ fn collect_pending_messages(
     config: &AgentLoopConfig,
     background: &BackgroundTaskManager,
     collect: Collect,
-) -> Result<Vec<AgentMessage>, BoxError> {
-    let mut messages: Vec<AgentMessage> = background
-        .drain_results(collect)
+) -> Result<Collected, BoxError> {
+    let settled = background.drain_results(collect);
+    let mut wakes = settled.iter().any(|result| !result.is_already_read());
+    let mut messages: Vec<AgentMessage> = settled
         .into_iter()
         .map(|settled| background_result_message(context, config, settled))
         .collect();
     if let Some(get) = &config.get_steering_messages {
-        messages.extend(get()?);
+        let typed = get()?;
+        wakes |= !typed.is_empty();
+        messages.extend(typed);
     }
-    Ok(messages)
+    Ok(Collected { messages, wakes })
 }
 
 // ---------------------------------------------------------------------------
@@ -1530,6 +1568,17 @@ impl SettledBackgroundTask {
         match self {
             Self::Executed { executed, .. } => executed.is_error,
             Self::Failed(_) => true,
+        }
+    }
+
+    /// The model collected this result with another call before it arrived.
+    fn is_already_read(&self) -> bool {
+        match self {
+            Self::Executed { executed, .. } => {
+                let details = &executed.result.details;
+                details.get(ALREADY_READ).and_then(|read| read.as_bool()) == Some(true)
+            }
+            Self::Failed(_) => false,
         }
     }
 }

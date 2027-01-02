@@ -293,6 +293,17 @@ impl Transcript {
         self.tally_range(start, self.chains.len())
     }
 
+    /// The failed rows of the current mission, without what failed inside an agent.
+    fn failed_rows(&self) -> usize {
+        let start = self.missions.last().map_or(0, |m| m.start);
+        let failed = |chain: &Rc<RefCell<ToolChainComponent>>| {
+            let chain = chain.borrow();
+            let blocks = chain.tool_blocks();
+            blocks.iter().filter(|b| b.borrow().is_error()).count()
+        };
+        self.chains.iter().skip(start).map(failed).sum()
+    }
+
     /// Steps and failed steps of one mission by header number.
     fn mission_tally_seq(&self, seq: usize) -> (usize, usize) {
         let Some(i) = self.missions.iter().position(|m| m.seq == seq) else {
@@ -1778,8 +1789,9 @@ impl Mode {
             FlightMark::DidNotLand if failed => TurnOutcome::Failed,
             _ => TurnOutcome::Done,
         };
+        // Only the calls that show red here: an agent's own are inside it.
         let failed_calls = if outcome == TurnOutcome::Done {
-            flight.hits
+            self.transcript.failed_rows()
         } else {
             0
         };

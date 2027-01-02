@@ -613,6 +613,7 @@ Dialogs and notices are pinned by component goldens in dark, light and monochrom
 | 2027-01-02 | A call that starts work is one row, and that row says how the work ended. Background work that ends together is reported once. Answers of slash commands stay in the chat. |
 | 2027-01-02 | `/model` is one pane with one model for each kind of work. `/scoped-models` is its old name. Supersedes the on/off list with category, image and video keys. |
 | 2027-01-02 | A slash command typed in full runs, whatever the menu has picked. Settings search finds settings inside groups and changes them there. `/tree` names rows as the chat does. |
+| 2027-01-02 | Found in the installed 1.0.32. The card takes an agent's name when its report comes, not only when the card opens. With no reply that waits, the left slot says what keeps running after ctrl+c as after Esc. A value longer than its row goes on under itself (`fact_rows.rs`). Cutting plain text adds no escape (`truncate_to_width`), because a styled span draws one as text. |
 
 ## Open
 

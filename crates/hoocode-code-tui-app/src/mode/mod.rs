@@ -1790,6 +1790,7 @@ impl Mode {
             if work_changed && self.attached.is_some() {
                 self.sync_work_rows();
             }
+            self.name_asker();
             self.refresh_status_line();
             // The band joins the task pane's colour while the pane is drawn above it.
             let joined = self.task_panel.borrow_mut().is_drawn();

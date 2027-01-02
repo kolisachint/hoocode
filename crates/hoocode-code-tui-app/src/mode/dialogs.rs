@@ -268,6 +268,33 @@ impl Mode {
         }
     }
 
+    /// A call from an agent says which one, by the names of the tasks it is
+    /// under, and can show it behind the card. The question can come up the
+    /// pipes before the report that names a deep agent, so this runs before
+    /// each frame until the card has its names.
+    pub(super) fn name_asker(&mut self) {
+        let Some((card, _)) = &self.clearance else {
+            return;
+        };
+        let Some(run) = card.borrow().unnamed_run().map(str::to_string) else {
+            return;
+        };
+        let (task, path) = {
+            let mut panel = self.task_panel.borrow_mut();
+            let list = panel.list();
+            let Some(task) = list.task_of_run(&run) else {
+                return;
+            };
+            (task.id, list.path_titles(task.id))
+        };
+        let actions = self.actions.clone();
+        card.borrow_mut().set_asker(
+            path,
+            Box::new(move || actions.borrow_mut().push(Action::ShowAsker(task))),
+        );
+        self.dirty.set(true);
+    }
+
     /// A subagent's request was withdrawn (the subagent ended): its card comes
     /// down, or it leaves the queue. Either way it reads as denied.
     pub(super) fn hide_clearance(&mut self, id: u64) {
@@ -296,27 +323,12 @@ impl Mode {
         self.end_shift_card = None;
         self.end_shift_jobs_card = None;
         let on_done = self.actions.clone();
-        let run = info.run.clone();
-        let mut card = ClearanceCard::new(
+        let card = ClearanceCard::new(
             info,
             Box::new(move |choice| {
                 on_done.borrow_mut().push(Action::ClearanceDone(choice));
             }),
         );
-        // A call from an agent says which one, by the names of the tasks it is
-        // under, and can show it behind the card.
-        if let Some((task, path)) = run.and_then(|run| {
-            let mut panel = self.task_panel.borrow_mut();
-            let list = panel.list();
-            let task = list.task_of_run(&run)?;
-            Some((task.id, list.path_titles(task.id)))
-        }) {
-            let actions = self.actions.clone();
-            card = card.asked_by(
-                path,
-                Box::new(move || actions.borrow_mut().push(Action::ShowAsker(task))),
-            );
-        }
         let card = handle(card);
         {
             let mut container = self.editor_container.borrow_mut();
@@ -325,6 +337,7 @@ impl Mode {
         }
         self.tui.set_focus(Some(as_component(&card)));
         self.clearance = Some((card, reply));
+        self.name_asker();
         // The held step reads its waiting row (outline `◉`) while the card is up.
         // A subagent's call is not one of this session's steps; its Agent block
         // shows the hold from the run's own events.

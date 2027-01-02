@@ -328,7 +328,7 @@ pub fn detached_exit_data(run_error: Option<&str>, messages: &[AgentMessage]) ->
     if let Some(error) = run_error {
         return json!({"status": "failed", "reason": error});
     }
-    if let Some(AgentMessage::Assistant(message)) = messages.last() {
+    if let Some(AgentMessage::Assistant(message)) = hoocode_agent_types::final_message(messages) {
         if message.stop_reason == StopReason::Error {
             let reason = message
                 .error_message

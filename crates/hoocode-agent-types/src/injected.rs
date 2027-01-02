@@ -5,12 +5,20 @@
 //! it, with no one having typed it. The TUI and the app-server both read these
 //! back from history, so they share one detector here.
 
+use hoocode_ai_types::Content;
+
+use crate::AgentMessage;
+
 /// The message that wakes an idle agent for finished shell jobs (see
 /// `JobNotices::wake_pending` in `hoocode-code-agent-session`). It names no
 /// job: the model call it starts appends the notices, marked as not typed by
 /// the user.
 pub const JOB_WAKE_MESSAGE: &str =
     "[Notice from hoocode, not typed by the user] Background shell job(s) finished.";
+
+/// Set in a background result's details when the model has read it already, with
+/// another call. Such a result is kept, but it gives the model nothing to answer.
+pub const ALREADY_READ: &str = "alreadyRead";
 
 /// The loop's text for a background tool that settled unexpectedly
 /// (`background_result_message` in `hoocode-agent-loop`).
@@ -44,6 +52,26 @@ pub fn is_injected_message(text: &str) -> bool {
         || fallback_header(text)
         || older_agent_header(text)
         || glance_header(text)
+}
+
+/// The message a run ended on. A background result that came after the answer,
+/// already read by the model, does not stand in for it.
+pub fn final_message(messages: &[AgentMessage]) -> Option<&AgentMessage> {
+    messages.iter().rev().find(|message| match message {
+        AgentMessage::User(user) => !is_injected_message(
+            &user
+                .content
+                .blocks()
+                .iter()
+                .filter_map(|block| match block {
+                    Content::Text(text) => Some(text.text.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        _ => true,
+    })
 }
 
 /// `Background tool "<name>" (id <id>) finished:` / `failed:`, the header a

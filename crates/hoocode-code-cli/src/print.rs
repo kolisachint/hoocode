@@ -11,7 +11,7 @@
 
 #[cfg(doc)]
 use hoocode_agent_types::AgentEvent;
-use hoocode_agent_types::AgentMessage;
+use hoocode_agent_types::{final_message, AgentMessage};
 use hoocode_ai_types::{Content, Message, StopReason, TextContent};
 use std::io::Write;
 
@@ -92,7 +92,7 @@ pub fn assistant_text(message: &hoocode_ai_types::AssistantMessage) -> String {
 /// If the last message is an assistant message that stopped with an error or
 /// abort, the returned string contains the error text instead.
 pub fn format_text_output(messages: &[AgentMessage]) -> String {
-    match messages.last().and_then(|m| m.extract_message()) {
+    match final_message(messages).and_then(|m| m.extract_message()) {
         Some(Message::Assistant(am)) => match am.stop_reason {
             StopReason::Error | StopReason::Aborted => {
                 format!(
@@ -129,7 +129,7 @@ pub struct TextResult {
 }
 
 /// The `mode === "text"` tail of `runPrintMode` (print-mode.ts), applied to the
-/// final transcript. When the last message is an assistant message:
+/// final transcript. When the run ended on an assistant message ([`final_message`]):
 /// - `stopReason` `error`/`aborted`: `errorMessage || "Request <reason>"` on stderr, exit 1;
 /// - otherwise each text block followed by `\n` on stdout.
 ///
@@ -140,7 +140,7 @@ pub fn text_result(transcript: &[AgentMessage]) -> TextResult {
         stderr: None,
         exit_code: 0,
     };
-    if let Some(AgentMessage::Assistant(am)) = transcript.last() {
+    if let Some(AgentMessage::Assistant(am)) = final_message(transcript) {
         match am.stop_reason {
             StopReason::Error | StopReason::Aborted => {
                 let reason = if am.stop_reason == StopReason::Error {
@@ -194,6 +194,22 @@ mod tests {
             text: t.into(),
             text_signature: None,
         })
+    }
+
+    /// A report that arrives after the answer, already read, does not hide it.
+    #[test]
+    fn text_result_looks_past_a_report_that_came_after_the_answer() {
+        let report = AgentMessage::User(hoocode_ai_types::UserMessage {
+            content: vec![text(
+                "Background tool \"bg\" (id bg-1) finished:\n(Already read.)",
+            )]
+            .into(),
+            timestamp: 0,
+        });
+        let answer = assistant(vec![text("the answer")], StopReason::Stop, None);
+        let transcript = [answer, report];
+        assert_eq!(text_result(&transcript).stdout, "the answer\n");
+        assert_eq!(format_text_output(&transcript), "the answer");
     }
 
     #[test]

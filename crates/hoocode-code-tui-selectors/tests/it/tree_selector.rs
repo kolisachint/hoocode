@@ -249,6 +249,34 @@ fn an_agents_report_is_not_called_yours() {
 }
 
 #[test]
+fn a_wide_tree_shows_the_picked_message_and_a_running_job_has_no_end() {
+    let _g = lock();
+    let long = "All three reviews are complete and no file was edited. ".repeat(12);
+    let call = json!([{"type": "toolCall", "id": "c1", "name": "Shell",
+        "arguments": {"command": "sh scripts/slow-suite.sh"}}]);
+    let started = entry(
+        json!({"type": "message", "id": "res-1", "parentId": "asst-1",
+        "timestamp": "2026-01-01T00:00:00.000Z",
+        "message": {"role": "toolResult", "toolCallId": "c1", "toolName": "Shell",
+            "content": [{"type": "text", "text": "Started background job job-1."}],
+            "details": {"jobId": "job-1"}, "isError": false, "timestamp": 0}}),
+    );
+    let tree = build_tree(vec![
+        user_message("user-1", None, "review the shop"),
+        assistant("asst-1", Some("user-1"), call, "toolUse"),
+        started,
+        assistant_message("asst-2", Some("res-1"), &long),
+    ]);
+    let mut s = selector(&tree, "asst-2");
+    let shown = hoocode_tui_util::strip_vt_control_characters(&s.render(120).join("\n"));
+    assert!(shown.contains("slow-suite.sh  background"), "{shown}");
+    let told = shown.matches("reviews are").count();
+    assert!(told > 3, "the message goes on beside the list: {shown}");
+    let narrow = hoocode_tui_util::strip_vt_control_characters(&s.render(60).join("\n"));
+    assert!(narrow.matches("reviews are").count() <= 2, "{narrow}");
+}
+
+#[test]
 fn types_an_uppercase_letter_into_the_search_instead_of_firing_a_verb() {
     // shift+letter verbs arrived as the bare uppercase letter on legacy
     // terminals, so searching for "TODO" toggled timestamps.

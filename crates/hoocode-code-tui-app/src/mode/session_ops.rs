@@ -36,14 +36,15 @@ struct SessionFacts<'a> {
     name: String,
     branch: Option<String>,
     stats: &'a hoocode_code_agent_session::stats::SessionStats,
+    /// The messages the person typed, without what agents reported.
+    typed: usize,
     agents: usize,
     agents_ended: usize,
 }
 
 /// The facts of a session, a line for each: a name, then the numbers with
 /// what they count.
-fn session_facts(facts: &SessionFacts<'_>) -> String {
-    let t = theme();
+fn session_facts(facts: &SessionFacts<'_>) -> crate::fact_rows::FactRows {
     let count = |n: usize, one: &str, many: &str| {
         let what = if n == 1 { one } else { many };
         format!("{} {what}", group_digits(n as u64))
@@ -67,7 +68,7 @@ fn session_facts(facts: &SessionFacts<'_>) -> String {
     let calls = count(stats.tool_calls, "tool call", "tool calls");
     lines.push((
         "Messages",
-        format!("{} from you, {replies}, {calls}", stats.user_messages),
+        format!("{} from you, {replies}, {calls}", facts.typed),
     ));
     lines.push(("Tokens", tokens));
     if stats.cost > 0.0 {
@@ -78,14 +79,7 @@ fn session_facts(facts: &SessionFacts<'_>) -> String {
         lines.push(("Agents", format!("{runs}, {} finished", facts.agents_ended)));
     }
     lines.push(("Id", stats.session_id.clone()));
-    let mut out = format!("{} {}", t.bold("Session"), facts.name);
-    for (name, value) in lines {
-        out.push_str(&format!(
-            "\n  {} {value}",
-            t.fg("dim", &format!("{name:<9}"))
-        ));
-    }
-    out
+    crate::fact_rows::FactRows::new("Session", &facts.name, lines)
 }
 
 impl Mode {
@@ -518,11 +512,12 @@ impl Mode {
                 .session_branch()
                 .map(str::to_string),
             stats: &stats,
+            typed: self.session.typed_messages(),
             agents: agents.len(),
             agents_ended: agents.iter().filter(|run| run.ended_at.is_some()).count(),
         });
         self.add_to_chat(as_component(&handle(Spacer::new(1))));
-        self.add_to_chat(as_component(&handle(Text::new(info, 1, 0))));
+        self.add_to_chat(as_component(&handle(info)));
     }
 
     /// `handleClear` (`/new`): a fresh session in the same directory.

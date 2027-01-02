@@ -109,8 +109,9 @@ fn note_rows(note: &str, width: usize, palette: &Palette) -> Vec<String> {
     if lines.len() > NOTE_ROWS {
         lines.truncate(NOTE_ROWS);
         if let Some(last) = lines.last_mut() {
-            let longer = format!("{last} {}", fold::ELLIPSIS);
-            *last = hoocode_tui_util::truncate_to_width(&longer, room, fold::ELLIPSIS, false);
+            // One word more than fits, so that the cut falls after a word.
+            let longer = format!("{last} {}", "x".repeat(room));
+            *last = hoocode_tui_util::truncate_at_word(&longer, room);
         }
     }
     lines

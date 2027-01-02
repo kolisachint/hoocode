@@ -453,3 +453,45 @@ async fn a_resumed_session_continues_its_handles() {
     assert!(!inbox.is_earlier_run(None, "explore#1"));
     inbox.clear();
 }
+
+/// A run that an `AgentOutput` call waits for gives its report to that call. Its
+/// notification, written at the same moment, used to take it: the call then said
+/// "already delivered" about a report the model had not seen.
+#[tokio::test]
+async fn a_waiting_read_gets_the_report_before_the_notification() {
+    let _serial = crate::SERIAL.lock().await;
+    let inbox = subagent_inbox();
+    inbox.clear();
+    inbox.start("run-w", "explore#1", "explore", "Look");
+    let long = Duration::from_secs(5);
+    let (read, notified) = tokio::join!(inbox.wait_and_read_in(None, "explore#1", long), async {
+        tokio::task::yield_now().await;
+        inbox.finish("run-w", &ok_result("run-w", "Mapped it"));
+        inbox.deliver_in(None, "run-w", None)
+    });
+    assert_eq!(notified, None);
+    assert_eq!(
+        read.and_then(|(_, body)| body).as_deref(),
+        Some("Mapped it")
+    );
+    assert!(inbox.is_read_in(None, "run-w"));
+
+    // A call that is stopped leaves the report to the notification.
+    inbox.start("run-x", "explore#2", "explore", "Look");
+    let stopped = inbox.wait_and_read_in(None, "explore#2", long);
+    assert!(tokio::time::timeout(Duration::from_millis(5), stopped)
+        .await
+        .is_err());
+    inbox.finish("run-x", &ok_result("run-x", "Mapped it"));
+    let body = inbox.deliver_in(None, "run-x", None);
+    assert_eq!(body.as_deref(), Some("Mapped it"));
+    assert!(!inbox.is_read_in(None, "run-x"));
+
+    // A failure that was read counts as read too.
+    inbox.start("run-y", "explore#3", "explore", "Look");
+    inbox.finish("run-y", &fail_result("run-y", ResultStatus::Failed, "boom"));
+    assert!(!inbox.is_read_in(None, "run-y"));
+    assert!(inbox.read_in(None, "explore#3").is_some());
+    assert!(inbox.is_read_in(None, "run-y"));
+    inbox.clear();
+}
