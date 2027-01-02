@@ -1,6 +1,6 @@
 name: Live video once
 
-# Throwaway branch, never merged. One real 5 second video (120 credits at most), asked for by the
+# Throwaway branch, never merged. One real video of 2 seconds (48 credits at most), or of 1 second, asked for by the
 # owner. It runs on the published release. Do not re-run: every run can charge again.
 
 on:
