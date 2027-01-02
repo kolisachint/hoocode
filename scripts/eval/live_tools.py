@@ -19,6 +19,7 @@ import base64
 import http.server
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -73,6 +74,8 @@ class Case:
     tried: list[str] = field(default_factory=list)
     # A file of the project that must be unchanged afterwards.
     keeps: str = ""
+    # A folder of this repository copied into the project.
+    project: str = ""
     # The permission mode: ask, plan, build or debug.
     mode: str = "build"
     # Tools that must run at each subagent depth.
@@ -186,6 +189,16 @@ MODEL_CASES = [
         ["Agent"],
         answer=CODEWORD,
         keeps="notes/birds.txt",
+    ),
+    Case(
+        "explore_real_code",
+        "Use the explore agent on the Rust crate in ./project: which function decides whether a "
+        "shell command only reads, in which file is it, and which two arguments of `sort` does it "
+        "refuse? Then tell me what it found.",
+        ["Agent"],
+        answer="compress-program",
+        project="crates/hoocode-code-permissions",
+        child_tools={1: ["Shell"]},
     ),
     Case(
         "old_agent_with_code_search",
@@ -345,6 +358,13 @@ def write_home(
     (work / "notes").mkdir(parents=True)
     (work / "notes" / "birds.txt").write_text(f"codeword: {CODEWORD}\n", encoding="utf-8")
     (work / "readme.txt").write_text("nothing here\n", encoding="utf-8")
+    # Enough files that reading them one by one is the wrong way to find a word.
+    for number in range(60):
+        folder = work / "logs" / f"week-{number // 10}"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{number}.txt").write_text("quiet night\n" * 40, encoding="utf-8")
+    if case.project:
+        shutil.copytree(REPO / case.project, work / "project")
     (config / "agents" / "finder.md").write_text(LEGACY_AGENT, encoding="utf-8")
     settings: dict[str, Any] = {
         "enableWeb": True,
@@ -448,6 +468,7 @@ def read_children(home: Path) -> list[dict[str, Any]]:
         tools: list[str] = []
         failed: list[str] = []
         models: list[str] = []
+        args: dict[str, str] = {}
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             try:
                 message = json.loads(line).get("message") or {}
@@ -457,8 +478,12 @@ def read_children(home: Path) -> list[dict[str, Any]]:
                 name = message.get("toolName", "?")
                 tools.append(name)
                 if message.get("isError"):
-                    failed.append(f"{name}: {text_of(message.get('content'))[:160]}")
+                    said = text_of(message.get("content"))[:90]
+                    failed.append(f"{name} {args.get(message.get('toolCallId'), '')}: {said}")
             elif message.get("role") == "assistant" and message.get("model"):
+                for part in message.get("content") or []:
+                    if isinstance(part, dict) and part.get("type") == "toolCall":
+                        args[part.get("id", "")] = one_line(json.dumps(part.get("arguments")), 260)
                 model = f"{message.get('provider')}/{message['model']}"
                 if model not in models:
                     models.append(model)
@@ -561,7 +586,7 @@ def report(case: Case, problems: list[str], run: Run) -> str:
     for child in run.children:
         models = ", ".join(child["models"])
         lines.append(f"       depth {child['depth']} on {models}: {', '.join(child['tools'])}")
-        lines += [f"           err {one_line(f, 220)}" for f in child["failed"]]
+        lines += [f"           err {one_line(f, 400)}" for f in child["failed"]]
     lines.append(f"       answer: {one_line(run.answer, 600)}")
     return "\n".join(lines)
 
