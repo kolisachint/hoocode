@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed: small things (2027-01-02)
 - A slash command typed in full runs, whatever the menu has picked. `/mcp` and `/theme` are in the menu.
 - Search in `/settings` finds settings inside groups, and Space changes them there.
-- `/tree` names rows as the chat does. Chat search says how many it found and where you are.
+- `/tree` names rows as the chat does. An agent's report is a `Report` row, not yours. Chat search says how many it found and where you are.
 - `/compact` says what it saved, and leaves the chat alone when it would save nothing.
 
 ### Changed: key names in `keybindings.json` (2027-01-02)

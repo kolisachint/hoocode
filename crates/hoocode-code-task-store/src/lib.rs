@@ -846,6 +846,21 @@ impl TaskStore {
         };
         let plan_live = open_plan && state.plan_idle_resets < PLAN_IDLE_MESSAGES;
         let expired = open_plan && !plan_live;
+        // What ended inside an agent that still runs is part of its `2 of 6 done`.
+        let inside_running = |task: &Task| {
+            let (mut up, mut steps) = (task.parent_task_id, 0);
+            while let Some(parent) = up.and_then(|id| state.tasks.iter().find(|t| t.id == id)) {
+                if parent.status.is_active() && !parent.is_plan_item() {
+                    return true;
+                }
+                steps += 1;
+                if steps > state.tasks.len() {
+                    return false;
+                }
+                up = parent.parent_task_id;
+            }
+            false
+        };
         let active: Vec<Task> = state
             .tasks
             .iter()
@@ -853,7 +868,10 @@ impl TaskStore {
                 if expired && t.is_plan_item() {
                     return false;
                 }
-                t.status.is_active() || t.key.is_some() || (plan_live && t.is_plan_item())
+                t.status.is_active()
+                    || t.key.is_some()
+                    || (plan_live && t.is_plan_item())
+                    || inside_running(t)
             })
             .cloned()
             .collect();
@@ -1049,6 +1067,33 @@ mod tests {
             status: Some(status),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn what_ended_inside_a_running_agent_stays_until_that_agent_ends() {
+        let store = TaskStore::new();
+        let agent = |title: &str, parent: Option<u64>| {
+            let options = CreateTaskOptions {
+                source: Some(TaskSource::Subagent),
+                parent_task_id: parent,
+                ..Default::default()
+            };
+            store.create(title, options).id
+        };
+        let top = agent("review", None);
+        let middle = agent("one file", Some(top));
+        let deep = agent("find uses", Some(middle));
+        let over = agent("an earlier agent", None);
+        store.update(top, status_patch(TaskStatus::InProgress));
+        for id in [middle, deep, over] {
+            store.update(id, status_patch(TaskStatus::Done));
+        }
+        let ids = || store.list().iter().map(|t| t.id).collect::<Vec<_>>();
+        store.reset();
+        assert_eq!(ids(), [top, middle, deep], "the count `2 of 2 done` stays");
+        store.update(top, status_patch(TaskStatus::Done));
+        store.reset();
+        assert!(ids().is_empty());
     }
 
     #[test]

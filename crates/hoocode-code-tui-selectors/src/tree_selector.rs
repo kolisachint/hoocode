@@ -15,6 +15,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Datelike, Local, Timelike};
+use hoocode_agent_types::injected_summary;
 use hoocode_code_session::SessionTreeNode;
 use hoocode_code_settings::TreeFilterMode;
 use hoocode_code_tui_keybindings::{key_hint_text, key_pair_hint, key_text};
@@ -120,6 +121,17 @@ fn extract_content(content: Option<&Value>) -> String {
         }
         _ => String::new(),
     }
+}
+
+/// What a message that hoocode wrote itself reports (an agent's result, a shell
+/// job that ended). `None` for one that the person typed.
+fn reported(message: &Value) -> Option<String> {
+    let content = message.get("content")?;
+    let text = content.as_str().or_else(|| {
+        let blocks = content.as_array()?;
+        blocks.iter().find_map(|block| str_field(block, "text"))
+    })?;
+    injected_summary(text)
 }
 
 /// `hasTextContent`.
@@ -596,7 +608,9 @@ impl TreeList {
         }
         let settings_entry = Self::is_settings_entry(entry);
         let passes = match self.filter_mode {
-            TreeFilterMode::UserOnly => message_role(entry) == Some("user"),
+            TreeFilterMode::UserOnly => {
+                message_role(entry) == Some("user") && reported(&entry["message"]).is_none()
+            }
             TreeFilterMode::NoTools => !settings_entry && message_role(entry) != Some("toolResult"),
             TreeFilterMode::LabeledOnly => node.label.is_some(),
             TreeFilterMode::All => true,
@@ -846,10 +860,13 @@ impl TreeList {
             "message" => {
                 let message = &entry["message"];
                 match str_field(message, "role").unwrap_or("") {
-                    "user" => vec![
-                        Span::styled(word("You"), pal.ink()),
-                        Span::raw(normalize(&extract_content(message.get("content")))),
-                    ],
+                    "user" => match reported(message) {
+                        Some(report) => note("Report", &report),
+                        None => vec![
+                            Span::styled(word("You"), pal.ink()),
+                            Span::raw(normalize(&extract_content(message.get("content")))),
+                        ],
+                    },
                     "assistant" => {
                         let text = normalize(&extract_content(message.get("content")));
                         let mut spans = vec![Span::styled(word("Reply"), pal.ink())];
