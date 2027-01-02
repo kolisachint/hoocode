@@ -44,6 +44,8 @@ use crate::fold::ELLIPSIS;
 /// grammar hides detail under 60). At any width a row that still overflows
 /// drops the source column first, then truncates with `…`.
 const DETAIL_MIN_WIDTH: usize = 60;
+/// The fewest columns a long state wraps in beside its name.
+const MIN_STATE_WIDTH: usize = 24;
 
 /// The state of an [`StatusRow`], as its glyph colours it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,8 +289,32 @@ impl TextBlockComponent {
             let compact = format!("{head}{state}");
             match inline_hint(&compact) {
                 Some(inline) if visible_width(&inline) <= width => out.push(inline),
+                _ if visible_width(&compact) <= width => {
+                    out.push(compact);
+                    out.extend(self.hint_lines(row, width));
+                }
+                // A long reason wraps under itself, or under the name when it is narrow there.
                 _ => {
-                    out.push(self.fit(&compact, width));
+                    let full_head = visible_width(&full) - visible_width(&state);
+                    let short_head = visible_width(&head);
+                    let roomy = |lead: usize| width >= lead + MIN_STATE_WIDTH;
+                    let (first, lead) = if roomy(full_head) {
+                        (truncate_to_width(&full, full_head, "", false), full_head)
+                    } else if roomy(short_head) {
+                        (head.clone(), short_head)
+                    } else {
+                        out.push(self.fit(&head, width));
+                        (" ".repeat(5), 5)
+                    };
+                    let lines = wrap_text_with_ansi(&state, width.saturating_sub(lead).max(1));
+                    for (i, line) in lines.into_iter().enumerate() {
+                        let before = if i == 0 {
+                            first.clone()
+                        } else {
+                            " ".repeat(lead)
+                        };
+                        out.push(self.fit(&format!("{before}{line}"), width));
+                    }
                     out.extend(self.hint_lines(row, width));
                 }
             }

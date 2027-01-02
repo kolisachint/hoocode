@@ -268,10 +268,18 @@ impl ClearanceCard {
         (!parts.is_empty()).then(|| parts.join(", "))
     }
 
-    /// A Shell command's rows: what joins each command to the one before, then
-    /// the command, wrapped under itself.
+    /// The rows of what the call does. A Shell command's: what joins each command to the
+    /// one before, then the command, wrapped under itself. Any other call's: its detail.
     fn command_rows(&self, width: usize) -> Vec<Line<'static>> {
         let st = PaneStyle::current();
+        if self.info.tool != "Shell" {
+            return self
+                .editable()
+                .lines()
+                .flat_map(|line| wrap_text(line, width.saturating_sub(4)))
+                .map(|part| Line::from(vec![Span::raw("  "), Span::styled(part, st.text_style())]))
+                .collect();
+        }
         let wrap = width.saturating_sub(7);
         let mut rows = Vec::new();
         for (i, part) in command_parts(&self.editable()).into_iter().enumerate() {
@@ -376,15 +384,8 @@ impl ClearanceCard {
         pane.top = more_facts;
         if self.is_media() {
             pane.top.extend(self.image_rows(width, keep).0);
-        } else if self.info.tool == "Shell" {
-            pane.top.extend(self.command_window(width));
         } else {
-            for part in wrap_text(&self.editable(), width.saturating_sub(4)) {
-                pane.top.push(Line::from(vec![
-                    Span::raw("  "),
-                    Span::styled(part, st.text_style()),
-                ]));
-            }
+            pane.top.extend(self.command_window(width));
         }
         if let Some(access) = self.access_text() {
             pane.top.push(Line::from(vec![

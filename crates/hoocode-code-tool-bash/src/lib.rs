@@ -8,7 +8,9 @@ pub mod operations;
 pub mod shell;
 pub mod tool;
 
-pub use accumulator::{OutputAccumulator, OutputAccumulatorOptions, OutputSnapshot};
+pub use accumulator::{
+    create_temp_log, OutputAccumulator, OutputAccumulatorOptions, OutputSnapshot,
+};
 pub use executor::{execute_bash_with_operations, BashExecutorOptions, BashResult};
 pub use job_tools::{
     create_shell_kill_tool_definition, create_shell_output_tool_definition, SHELL_KILL_TOOL_NAME,

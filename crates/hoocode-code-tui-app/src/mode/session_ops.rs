@@ -335,6 +335,8 @@ impl Mode {
 
     /// The `/reload` that ran off the UI thread ended: replay the transcript.
     pub(super) fn finish_reload(&mut self) {
+        // An edited project `mcp.json` is a new list to trust.
+        self.ask_mcp_trust();
         self.apply_runtime_settings();
         self.apply_session_theme();
         self.setup_autocomplete_provider();

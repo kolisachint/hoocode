@@ -253,7 +253,7 @@ async fn restart_budget_goes_down() {
     let (plugin, reason) = down.expect("the helper goes down");
     assert_eq!(plugin, "echo");
     assert!(
-        reason.contains("restarted"),
+        reason.contains("stopped 2 times"),
         "the reason names the budget: {reason}"
     );
     let error = supervisor
@@ -297,6 +297,40 @@ async fn a_helper_that_exits_early_says_why() {
             .contains("quits could not start: no Chromium found"),
         "{error}"
     );
+}
+
+/// Once the restarts are used up a call still says what stopped the helper, and when the window
+/// has passed the helper gets a new try: what stopped it may be put right by then.
+#[tokio::test]
+async fn a_used_up_budget_keeps_the_reason_and_recovers() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let entry = crate::common::shell_entry(dir.path(), "quits", "echo 'quits: no Chrome' >&2");
+    let supervisor = Supervisor::new(
+        dir.path().join("home"),
+        vec![entry],
+        HashMap::new(),
+        SupervisorConfig {
+            ready_timeout: Duration::from_secs(30),
+            max_restarts: 1,
+            restart_window: Duration::from_secs(3),
+            ..SupervisorConfig::for_tests()
+        },
+    )
+    .expect("supervisor");
+    for _ in 0..2 {
+        let error = supervisor.ensure("quits").await.expect_err("it exited");
+        assert_eq!(error.to_string(), "quits could not start: no Chrome");
+    }
+    let error = supervisor
+        .ensure("quits")
+        .await
+        .expect_err("budget used up");
+    assert!(matches!(error, NativeError::Down { .. }), "{error:?}");
+    assert!(error.to_string().contains("no Chrome"), "{error}");
+    assert_eq!(supervisor.spawn_count("quits"), 3);
+    tokio::time::sleep(Duration::from_millis(3100)).await;
+    let error = supervisor.ensure("quits").await.expect_err("it exited");
+    assert!(matches!(error, NativeError::Spawn(_)), "{error:?}");
 }
 
 /// The ready timeout fails cleanly when the process never serves: it starts fine but creates no

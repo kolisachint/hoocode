@@ -34,9 +34,13 @@ impl Mode {
             .mcp()
             .map(|hub| hub.servers())
             .unwrap_or_default();
-        let text = crate::mcp_listing::format_listing(&servers);
         self.add_to_chat(as_component(&handle(Spacer::new(1))));
-        self.add_to_chat(as_component(&handle(Text::new(text, 1, 0))));
+        if servers.is_empty() {
+            let text = Text::new(crate::mcp_listing::NO_SERVERS.to_owned(), 1, 0);
+            self.add_to_chat(as_component(&handle(text)));
+        } else {
+            self.add_to_chat(as_component(&handle(crate::mcp_listing::listing(&servers))));
+        }
     }
 
     /// `/mcp login <server>`: the hub runs the login off the UI thread. The login link and the

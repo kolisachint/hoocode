@@ -842,7 +842,7 @@ impl ToolExecutionComponent {
     fn create_call_fallback(&self) -> ComponentHandle {
         let t = theme();
         handle(Text::new(
-            t.fg(self.name_token(), &t.bold(&self.tool_name)),
+            t.fg(self.name_token(), &t.bold(self.shown_name())),
             0,
             0,
         ))
@@ -905,6 +905,11 @@ impl ToolExecutionComponent {
 
     pub fn tool_name(&self) -> &str {
         &self.tool_name
+    }
+
+    /// The name its row shows (see [`HeaderOrigin::shown_name`]).
+    pub fn shown_name(&self) -> &str {
+        HeaderOrigin::shown_name(self.origin.as_ref(), &self.tool_name)
     }
 
     pub fn tool_call_id(&self) -> &str {
@@ -2304,7 +2309,7 @@ impl ToolExecutionComponent {
     fn format_tool_execution(&self) -> String {
         let t = theme();
         let dot = self.mark_prefix();
-        let mut text = format!("{}{}", dot, t.fg("toolTitle", &t.bold(&self.tool_name)));
+        let mut text = format!("{}{}", dot, t.fg("toolTitle", &t.bold(self.shown_name())));
         let content = crate::js_json::stringify_pretty(&self.args);
         if !content.is_empty() {
             text.push_str(&format!("\n\n{content}"));

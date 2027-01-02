@@ -417,3 +417,66 @@ async fn an_invalid_header_is_a_config_error() {
     let result = McpClient::connect("headers", config, ClientOptions::default()).await;
     assert!(matches!(result, Err(McpError::Config(_))), "{result:?}");
 }
+
+async fn connect_error(config: McpServerConfig) -> String {
+    McpClient::connect("test", config, ClientOptions::default())
+        .await
+        .expect_err("it does not connect")
+        .to_string()
+}
+
+fn command(command: &str, args: &[&str]) -> McpServerConfig {
+    McpServerConfig::Stdio {
+        command: command.to_owned(),
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        env: [("API_TOKEN".to_owned(), "secret-value-1".to_owned())].into(),
+        cwd: None,
+    }
+}
+
+/// A server that stops while it starts says why on its stderr: that is the error, without the
+/// values the entry gave it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_that_stops_at_start_says_why() {
+    let error = connect_error(command(
+        "sh",
+        &[
+            "-c",
+            "echo starting >&2; echo \"Error: bad token $API_TOKEN\" >&2; exit 3",
+        ],
+    ))
+    .await;
+    assert_eq!(
+        error,
+        "the server stopped while it was starting. It said: Error: bad token <redacted>"
+    );
+    let silent = connect_error(command("sh", &["-c", "exit 3"])).await;
+    assert_eq!(silent, "the server stopped while it was starting");
+}
+
+/// The other failures a user can put right read as plain sentences.
+#[tokio::test]
+async fn connection_failures_are_plain() {
+    let missing = connect_error(command("no-such-command-x", &[])).await;
+    assert!(
+        missing.starts_with("cannot start no-such-command-x: no such command"),
+        "{missing}"
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = listener.local_addr().expect("address");
+    drop(listener);
+    let refused = connect_error(McpServerConfig::Http {
+        url: format!("http://{address}/mcp?key=secret"),
+        headers: Default::default(),
+    })
+    .await;
+    assert!(
+        refused.starts_with(&format!("cannot reach http://{address}/mcp: ")),
+        "{refused}"
+    );
+    assert!(
+        !refused.contains("secret") && !refused.contains("::"),
+        "{refused}"
+    );
+}

@@ -13,6 +13,10 @@ const DEFAULT_MAX_TOKENS: usize = 6_000;
 pub(crate) const FETCH_TIMEOUT_CAP_SECS: u64 = 8;
 pub(crate) const SEARCH_TIMEOUT_CAP_SECS: u64 = 12;
 
+/// Why an address on this machine or its network is refused.
+pub(crate) const PUBLIC_ONLY: &str =
+    "The web tools open public addresses only, not this machine or its network.";
+
 #[derive(Deserialize)]
 pub(crate) struct FetchArgs {
     pub(crate) url: String,
@@ -118,12 +122,30 @@ impl SearchArgs {
     }
 }
 
+/// `url` with `https://` in front when it only names a host, as people write one
+/// (`example.com/docs`). The permission question and the transcript then show what is opened.
+pub(crate) fn whole_url(url: &str) -> Option<String> {
+    let host = url.split(['/', '?', '#']).next().unwrap_or_default();
+    // `example.com:8080` parses with `example.com` as its scheme.
+    let named = host.contains('.')
+        && !host.starts_with('.')
+        && host
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | ':'));
+    (named && !url.contains("://")).then(|| format!("https://{url}"))
+}
+
 /// The host and port of `url`, when it is http or https and its host is not a literal address
 /// the SSRF block refuses. Nothing is resolved here.
 pub(crate) fn check_url(url: &str, allow_loopback: bool) -> Result<(reqwest::Url, Target), String> {
-    let parsed = reqwest::Url::parse(url).map_err(|e| format!("{url:?} is not a URL: {e}"))?;
+    let parsed = reqwest::Url::parse(url).map_err(|_| {
+        format!("{url:?} is not a web address. Give the whole address, with https:// in front.")
+    })?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(format!("scheme {:?} is not allowed", parsed.scheme()));
+        return Err(format!(
+            "WebFetch reads http and https addresses only, not {}:. Use Read for a file.",
+            parsed.scheme()
+        ));
     }
     let host = parsed
         .host_str()
@@ -136,7 +158,7 @@ pub(crate) fn check_url(url: &str, allow_loopback: bool) -> Result<(reqwest::Url
             .to_owned(),
         port: parsed.port_or_known_default().unwrap_or(80),
     };
-    check_literal(&target, allow_loopback)?;
+    check_literal(&target, allow_loopback).map_err(|reason| format!("{reason}. {PUBLIC_ONLY}"))?;
     Ok((parsed, target))
 }
 
@@ -174,6 +196,22 @@ mod tests {
     fn a_blank_query_is_refused() {
         assert!(search(json!({"query": "  \t"})).is_err());
         assert!(search(json!({"query": "x", "safe_search": "maybe"})).is_err());
+    }
+
+    #[test]
+    fn a_bare_host_gets_https() {
+        for (given, whole) in [
+            ("example.com", Some("https://example.com")),
+            ("docs.rs/tokio?x=1", Some("https://docs.rs/tokio?x=1")),
+            ("example.com:8080/a", Some("https://example.com:8080/a")),
+            ("https://example.com", None),
+            ("file:///etc/passwd", None),
+            ("the page about owls", None),
+            ("localhost:3000", None),
+            ("", None),
+        ] {
+            assert_eq!(whole_url(given).as_deref(), whole, "{given}");
+        }
     }
 
     /// Every spelling of a private address, and every other scheme, stops before the user is

@@ -181,7 +181,7 @@ fn page() -> (String, Arc<AtomicUsize>) {
 fn web_and_browser_are_off_until_turned_on_and_code_search_is_gone() {
     let printed = Home::new(json!({})).print(vec![done()], &[]);
     let tools = offered(&printed.requests[0]);
-    for off in ["WebFetch", "WebSearch", "browser_open", "CodeSearch"] {
+    for off in ["WebFetch", "WebSearch", "BrowserOpen", "CodeSearch"] {
         assert!(!tools.contains(&off), "{off}: {tools:?}");
     }
     assert!(tools.contains(&"Shell"), "{tools:?}");
@@ -199,7 +199,7 @@ fn a_repo_cannot_turn_the_web_tools_on() {
     .unwrap();
     let printed = home.print(vec![done()], &[]);
     let tools = offered(&printed.requests[0]);
-    assert!(!tools.contains(&"WebFetch") && !tools.contains(&"browser_open"));
+    assert!(!tools.contains(&"WebFetch") && !tools.contains(&"BrowserOpen"));
 }
 
 #[test]
@@ -293,10 +293,10 @@ fn the_built_in_browser_serves_the_main_session_and_a_subagent() {
     );
     let printed = home.print(
         vec![
-            call("browser_open", json!({"url": "https://example.com/"})),
-            call("browser_snapshot", json!({})),
+            call("BrowserOpen", json!({"url": "https://example.com/"})),
+            call("BrowserSnapshot", json!({})),
             subagent("look at the page"),
-            call("browser_open", json!({"url": "https://example.com/"})),
+            call("BrowserOpen", json!({"url": "https://example.com/"})),
             done(),
             done(),
         ],
@@ -314,7 +314,7 @@ fn the_built_in_browser_serves_the_main_session_and_a_subagent() {
             printed.stderr
         );
     }
-    assert!(offered(&printed.requests[3]).contains(&"browser_snapshot"));
+    assert!(offered(&printed.requests[3]).contains(&"BrowserSnapshot"));
     let starts = fs::read_to_string(home.home.join("chrome-starts")).unwrap();
     assert_eq!(starts.lines().count(), 1, "one browser for both");
 }
@@ -326,7 +326,7 @@ fn a_missing_browser_is_named_in_the_result() {
     let home = Home::new(json!({"enableBrowser": true}));
     let printed = home.print(
         vec![
-            call("browser_open", json!({"url": "https://example.com/"})),
+            call("BrowserOpen", json!({"url": "https://example.com/"})),
             done(),
         ],
         &[

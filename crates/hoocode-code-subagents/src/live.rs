@@ -20,7 +20,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use hoocode_agent_types::ToolOrigin;
+use hoocode_agent_types::{browser_call_subject, ToolOrigin};
 use serde_json::{json, Value};
 
 use crate::events::SUBAGENT_STDOUT_EVENT_TYPES;
@@ -469,10 +469,10 @@ pub fn apply(task_id: &str, event: &Value) {
                 .get("toolName")
                 .and_then(Value::as_str)
                 .unwrap_or("tool");
-            let subject = tool_subject(event.get("args"));
+            let subject = tool_subject(tool, event.get("args"));
             let origin = event_origin(event);
             let render = event_render(event);
-            push_row(run, &format!("→ {tool}{subject}"));
+            push_row(run, &format!("→ {}{subject}", shown_name(event)));
             run.log_call(
                 str_of(event, "toolCallId"),
                 tool,
@@ -570,6 +570,22 @@ fn hold(run: &mut RunTail, event: &Value) {
 
 /// The tool origin an event carries (`origin`, as the child serialises it). Absent, `null` or
 /// unreadable is `None`: a built-in.
+/// The name a call's tool is shown by: an MCP tool's own name with its server
+/// (`echo mcp:local`), else the name the model calls.
+pub(crate) fn shown_name(event: &Value) -> String {
+    let tool = str_of(event, "toolName");
+    match event_origin(event) {
+        Some(origin @ ToolOrigin::Mcp { .. }) => format!(
+            "{} {}",
+            origin.own_name(&tool),
+            origin.label().unwrap_or_default()
+        ),
+        _ if tool.is_empty() => "tool".to_string(),
+        _ => tool,
+    }
+}
+
+/// The origin an event carries, if any.
 fn event_origin(event: &Value) -> Option<ToolOrigin> {
     event
         .get("origin")
@@ -676,15 +692,21 @@ fn clip_line(row: &str) -> String {
 }
 
 /// The subject of a call, trimmed (`tool_subject` without its leading space).
-pub fn subject_of(args: &Value) -> String {
-    tool_subject(Some(args)).trim().to_string()
+pub fn subject_of(tool: &str, args: &Value) -> String {
+    tool_subject(tool, Some(args)).trim().to_string()
 }
 
 /// The argument a tool line names: its path, command or pattern.
-pub(crate) fn tool_subject(args: Option<&Value>) -> String {
+pub(crate) fn tool_subject(tool: &str, args: Option<&Value>) -> String {
     let Some(args) = args else {
         return String::new();
     };
+    if let Some(subject) = browser_call_subject(tool, args) {
+        return match subject.lines().next().map(str::trim) {
+            Some(line) if !line.is_empty() => format!(" {line}"),
+            _ => String::new(),
+        };
+    }
     ["file_path", "path", "command", "pattern", "url", "query"]
         .iter()
         .find_map(|key| args.get(*key).and_then(Value::as_str))

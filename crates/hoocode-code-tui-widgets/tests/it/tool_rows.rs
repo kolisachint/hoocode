@@ -526,3 +526,18 @@ fn a_failed_read_row_names_its_validation_problem() {
         "{rows:?}"
     );
 }
+
+/// A target that already is its shortest form has no mark of a cut.
+#[test]
+fn a_short_target_is_not_marked_as_cut() {
+    let row = fit_header(
+        '⊗',
+        "BrowserAct",
+        "click e99",
+        &[],
+        &[],
+        Some("This tool is denied in this mode, and the reason is long"),
+        50,
+    );
+    assert!(row.starts_with("⊗ BrowserAct click e99 "), "{row}");
+}

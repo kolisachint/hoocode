@@ -17,7 +17,9 @@ use std::ffi::OsString;
 use std::sync::{Arc, Mutex};
 
 use hoocode_agent_mcp::{McpError, ToolContent, ToolOutput};
-use hoocode_agent_types::{collision_notices, valid_plugin_tool_name, AgentToolResult, ToolOrigin};
+use hoocode_agent_types::{
+    collision_notices, valid_plugin_tool_name, AgentToolResult, ToolOrigin, BROWSER_HELPER,
+};
 use hoocode_ai_types::{AbortSignal, Content, ImageContent};
 use hoocode_code_native::{
     binary_path_overrides, default_home_dir, helper_bin_env_name, helper_socket_env_name,
@@ -403,7 +405,7 @@ fn definition(
                 NativeExecutor::Supervisor(supervisor) => {
                     let call = supervisor.call_tool(&plugin, &remote, params, options);
                     abortable(&handle, signal.as_ref(), cancel, call)
-                        .map_err(|error| ToolError::from(error.to_string()))?
+                        .map_err(|error| helper_error(&plugin, &error))?
                 }
                 NativeExecutor::Child(state) => super::native_child::call_tool(
                     state,
@@ -414,11 +416,27 @@ fn definition(
                     signal.as_ref(),
                     cancel,
                 )
-                .map_err(|error| ToolError::from(error.to_string()))?,
+                .map_err(|error| helper_error(&plugin, &error))?,
             };
             output_result(output)
         }),
     }
+}
+
+/// A failed call as the model and the user read it. The browser ships with hoocode, so its
+/// failures speak of the browser and not of the process that runs it.
+fn helper_error(plugin: &str, error: &impl std::fmt::Display) -> ToolError {
+    let text = error.to_string();
+    if plugin != BROWSER_HELPER {
+        return text.into();
+    }
+    text.replace(
+        "hoo-browser helper is down: ",
+        "the browser is not running: ",
+    )
+    .replace("hoo-browser could not", "the browser could not")
+    .replace("the hoo-browser helper", "the browser")
+    .into()
 }
 
 /// Run an async tier C op from a tool's blocking thread, wiring the turn's

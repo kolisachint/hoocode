@@ -15,7 +15,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use hoocode_agent_types::PermissionGate;
+use hoocode_agent_types::{current_tool_name, PermissionGate};
 use hoocode_code_plugins::{LoadedPlugin, PluginSet};
 use hoocode_code_settings::SettingsManager;
 use hoocode_code_tool_api::ToolDefinition;
@@ -103,12 +103,13 @@ pub(crate) fn web_tools(
 /// The line for a name in a tool list that is a built-in tool now off, or `None` for any other
 /// name. `Image` and `Video` also read as off when no login can make one.
 pub(crate) fn off_notice(name: &str) -> Option<String> {
+    let name = current_tool_name(name);
     let lower = name.to_ascii_lowercase();
     let row = match lower.as_str() {
         "webfetch" | "websearch" => "Web",
         "image" => "Image",
         "video" => "Video",
-        _ if lower.starts_with("browser_") => "Browser",
+        _ if lower.starts_with("browser") => "Browser",
         _ => return None,
     };
     Some(format!(

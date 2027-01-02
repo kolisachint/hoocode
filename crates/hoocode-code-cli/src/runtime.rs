@@ -1530,6 +1530,7 @@ pub(crate) fn new_mcp_hub(
         hub.set_elicitation(std::sync::Arc::new(
             hoocode_code_tui_app::mcp_elicitation::TuiElicitation,
         ));
+        hub.set_notifier(hoocode_code_tui_app::dialog_bridge::warn);
     } else {
         hub.set_elicitation(std::sync::Arc::new(
             hoocode_code_agent_session::mcp::DeclineElicitation::new(report_mcp_on_stderr),
@@ -1567,11 +1568,6 @@ fn attach_mcp(
                 server.name,
                 hoocode_code_agent_session::mcp::STARTUP_WAIT.as_secs()
             ));
-        }
-        for server in hub.servers() {
-            if let hoocode_code_agent_session::mcp::McpStatus::Failed(reason) = &server.status {
-                report_mcp_on_stderr(format!("MCP server {} failed: {reason}", server.name));
-            }
         }
     }
     session.attach_mcp(hub, !mode_restricted);

@@ -41,11 +41,15 @@ pub enum McpError {
 impl fmt::Display for McpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Config(m) => write!(f, "MCP configuration error: {m}"),
-            Self::Connect(m) => write!(f, "MCP connect failed: {m}"),
-            Self::Timeout(d) => write!(f, "MCP request timed out after {}s", d.as_secs_f64()),
-            Self::Cancelled => write!(f, "MCP request cancelled"),
-            Self::Disconnected(m) => write!(f, "MCP server disconnected: {m}"),
+            Self::Config(m) => write!(f, "{m}"),
+            Self::Connect(m) => write!(f, "{m}"),
+            Self::Timeout(d) => write!(
+                f,
+                "the MCP server did not answer within {}s",
+                d.as_secs_f64()
+            ),
+            Self::Cancelled => write!(f, "the MCP call was cancelled"),
+            Self::Disconnected(m) => write!(f, "the MCP server went away: {m}"),
             Self::Rpc(m) => write!(f, "MCP server error: {m}"),
             Self::Protocol(m) => write!(f, "MCP protocol error: {m}"),
             Self::TooLarge { limit } => write!(f, "MCP response exceeds {limit} bytes"),
@@ -54,9 +58,9 @@ impl fmt::Display for McpError {
                 www_authenticate,
             } => write!(
                 f,
-                "MCP server {server} requires login ({www_authenticate}); run the OAuth login first"
+                "the MCP server {server} needs a login ({www_authenticate})"
             ),
-            Self::Auth(m) => write!(f, "MCP OAuth error: {m}"),
+            Self::Auth(m) => write!(f, "the MCP login failed: {m}"),
             Self::Unauthorized(m) => write!(f, "unauthorized: {m}"),
         }
     }

@@ -38,6 +38,7 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import mcp_server  # noqa: E402
 from mock_provider import MockProvider, Route  # noqa: E402
 
 REPO = HERE.parent.parent
@@ -80,6 +81,10 @@ class Case:
     mode: str = "build"
     # Tools that must run at each subagent depth.
     child_tools: dict[int, list[str]] = field(default_factory=dict)
+    # MCP servers: `shop` over stdio and `shop-web` over HTTP (mcp_server.py), and one that fails.
+    mcp: bool = False
+    # Text hoocode's stderr must hold.
+    says: str = ""
     # "image" or "video": that tool is on, and its provider is a local stand-in, never a real one.
     media: str = ""
     media_requests: int = 0
@@ -105,15 +110,102 @@ PAGES = [
     Case(
         "browser",
         "go",
-        ["browser_open", "browser_snapshot", "browser_eval"],
+        ["BrowserOpen", "BrowserSnapshot", "BrowserEval"],
         [
-            {"name": "browser_open", "arguments": {"url": PAGE}},
-            {"name": "browser_snapshot", "arguments": {}},
-            {"name": "browser_eval", "arguments": {"js": "document.title"}},
+            {"name": "BrowserOpen", "arguments": {"url": PAGE}},
+            {"name": "BrowserSnapshot", "arguments": {}},
+            {"name": "BrowserEval", "arguments": {"js": "document.title"}},
         ],
         PAGE_TEXT,
     ),
 ]
+
+PAGES += [
+    Case(
+        "browser_every_tool",
+        "go",
+        [
+            "BrowserOpen",
+            "BrowserWait",
+            "BrowserSnapshot",
+            "BrowserAct",
+            "BrowserTabs",
+            "BrowserScreenshot",
+            "BrowserNav",
+        ],
+        [
+            {"name": "BrowserOpen", "arguments": {"url": PAGE}},
+            {"name": "BrowserWait", "arguments": {"text": "documentation examples"}},
+            {"name": "BrowserOpen", "arguments": {"url": "https://todomvc.com/", "tab": 2}},
+            {"name": "BrowserTabs", "arguments": {"action": "list"}},
+            {"name": "BrowserSnapshot", "arguments": {"interactive": True}},
+            {"name": "BrowserAct", "arguments": {"action": "press", "value": "Tab"}},
+            {"name": "BrowserScreenshot", "arguments": {}},
+            {"name": "BrowserNav", "arguments": {"action": "reload"}},
+            {"name": "BrowserTabs", "arguments": {"action": "close", "tab": 2}},
+        ],
+        "Closed tab 2.",
+    ),
+    # The names of 1.0.31 and 1.0.32, in a call and in a permission rule.
+    Case(
+        "old_browser_names",
+        "go",
+        ["browser_open", "browser_eval"],
+        [
+            {"name": "browser_open", "arguments": {"url": PAGE}},
+            {"name": "browser_eval", "arguments": {"js": "document.title"}},
+        ],
+        PAGE_TEXT,
+        allow=["browser_eval"],
+    ),
+    Case(
+        "web_plain_refusals",
+        "go",
+        ["WebFetch"],
+        [
+            {"name": "WebFetch", "arguments": {"url": "example.com"}},
+            {"name": "WebFetch", "arguments": {"url": "http://10.0.0.1/"}},
+            {"name": "WebFetch", "arguments": {"url": "https://no-such-host.invalid/"}},
+            {"name": "WebFetch", "arguments": {"url": f"{PAGE}no-such-page"}},
+        ],
+        "public addresses only",
+    ),
+    # Stories in a table, and no <div> around them.
+    Case(
+        "web_table_page",
+        "go",
+        ["WebFetch"],
+        [{"name": "WebFetch", "arguments": {"url": "https://news.ycombinator.com/"}}],
+        "comments",
+        advisory=True,
+    ),
+    Case(
+        "mcp",
+        "go",
+        ["mcp__shop__stock_of", "mcp__shop-web__place_order", "mcp__shop__price_list"],
+        [
+            {"name": "mcp__shop__stock_of", "arguments": {"item": "barn owl plush"}},
+            {"name": "mcp__shop-web__place_order", "arguments": {"item": "barn owl", "count": 2}},
+            {"name": "mcp__shop-web__place_order", "arguments": {"item": "heron mug", "count": 1}},
+            {"name": "mcp__shop__price_list", "arguments": {}},
+        ],
+        "Full output: ",
+        mcp=True,
+        says="MCP server broken did not start: the server stopped while it was starting. "
+        "It said: Error: no API token",
+    ),
+]
+
+# An agent of the user's that may use the servers, and hand work on.
+CLERK_AGENT = """---
+name: clerk
+description: Runs errands in the shop, on the web and in the browser.
+delegate: true
+tools: Read, Shell, Agent, WebFetch, WebSearch, plugin:hoo-browser, mcp:*
+---
+Do what you are asked with your tools, or hand it to another agent when you are told to. Report
+what you found.
+"""
 
 LEGACY_AGENT = """---
 name: finder
@@ -141,7 +233,7 @@ MODEL_CASES = [
         ["WebFetch"],
         result=PAGE_TEXT,
         answer=PAGE_TEXT,
-        avoid=["browser_open", "Shell"],
+        avoid=["BrowserOpen", "Shell"],
     ),
     Case(
         "web_fetch_long_page",
@@ -150,36 +242,82 @@ MODEL_CASES = [
         "that says so.",
         ["WebFetch"],
         answer="does not preserve ordering",
-        avoid=["browser_open", "Shell"],
+        avoid=["BrowserOpen", "Shell"],
     ),
     Case(
         "web_search",
         "Find the official website of the Zig programming language and give me its address.",
         ["WebSearch"],
         answer="ziglang.org",
-        avoid=["browser_open", "Shell"],
+        avoid=["BrowserOpen", "Shell"],
         advisory=True,
     ),
     Case(
         "browser",
         f"On {TODO_PAGE} add two to-dos, 'buy milk' and 'call Sam', tick the first one off, and "
         "tell me exactly what the counter at the bottom of the list says.",
-        ["browser_open", "browser_snapshot", "browser_act"],
+        ["BrowserOpen", "BrowserSnapshot", "BrowserAct"],
         answer="1 item left",
     ),
     Case(
         "browser_screenshot",
         f"Look at {TODO_PAGE} the way a visitor sees it. What colour is the big title?",
-        ["browser_open", "browser_screenshot"],
+        ["BrowserOpen", "BrowserScreenshot"],
         answer="red",
         advisory=True,
+    ),
+    Case(
+        "browser_form",
+        "On https://httpbin.org/forms/post fill in Sam as the customer, pick a large pizza with "
+        "bacon, and submit the order. What size does the page that follows say it received?",
+        ["BrowserOpen", "BrowserSnapshot", "BrowserAct"],
+        answer="large",
+        advisory=True,
+    ),
+    Case(
+        "browser_two_tabs",
+        f"Keep {PAGE} and https://todomvc.com/ open in the browser at the same time, each in a "
+        "tab of its own, then list the open tabs and tell me both addresses.",
+        ["BrowserOpen", "BrowserTabs"],
+        answer="todomvc.com",
+        avoid=["WebFetch"],
+    ),
+    Case(
+        "mcp_tools",
+        "How many barn owl plushes does the shop have? Order two of them and give me the order "
+        "number. Then order a heron mug, and tell me what happened.",
+        [],
+        answer="SO-7731",
+        avoid=["WebFetch", "BrowserOpen"],
+        mcp=True,
+    ),
+    Case(
+        "mcp_long_result",
+        "What does sku-4711 cost, by the shop's price list?",
+        [],
+        answer="93.17",
+        mcp=True,
+    ),
+    Case(
+        "mcp_three_deep",
+        "Test nested agents, exactly three levels deep, one clerk agent per level. Level 1 starts "
+        "level 2, and level 2 starts level 3: both only pass the job on and report what comes "
+        "back. Level 3 does three things itself: it asks the shop how many barn owl plushes it "
+        f"has, it reads the heading of {PAGE} with WebFetch, and it opens the same page in the "
+        "browser and takes a snapshot. Do none of it yourself. Give me the number of plushes and "
+        "the heading.",
+        ["Agent"],
+        answer="12",
+        mcp=True,
+        child_tools={1: ["Agent"], 2: ["Agent"], 3: ["WebFetch", "BrowserOpen"]},
+        timeout=420,
     ),
     Case(
         "web_off",
         f"What is the heading on {PAGE} ?",
         [],
         settings={"enableWeb": False, "enableBrowser": False},
-        absent=["WebFetch", "WebSearch", "browser_open"],
+        absent=["WebFetch", "WebSearch", "BrowserOpen"],
     ),
     Case(
         "read_only_shell",
@@ -225,7 +363,7 @@ MODEL_CASES = [
         child_tools={
             1: ["WebFetch", "Agent"],
             2: ["WebSearch", "Agent"],
-            3: ["browser_open", "Shell"],
+            3: ["BrowserOpen", "Shell"],
         },
         timeout=420,
     ),
@@ -349,6 +487,20 @@ class MediaStandIn:
         return f"http://127.0.0.1:{self.server.server_address[1]}"
 
 
+def write_mcp(home: Path, web_port: int) -> None:
+    """The user's mcp.json: the same shop over both transports, and a server that fails."""
+    fails = "import sys; sys.exit('Error: no API token')"
+    servers = {
+        "shop": {"command": sys.executable, "args": [str(REPO / "scripts/eval/mcp_server.py")]},
+        "shop-web": {"url": f"http://127.0.0.1:{web_port}/mcp"},
+        "broken": {"command": sys.executable, "args": ["-c", fails]},
+    }
+    (home / ".agents").mkdir()
+    (home / ".agents" / "mcp.json").write_text(
+        json.dumps({"mcpServers": servers}), encoding="utf-8"
+    )
+
+
 def write_home(
     root: Path, case: Case, port: int | None, media: MediaStandIn | None
 ) -> tuple[Path, Path]:
@@ -366,6 +518,7 @@ def write_home(
     if case.project:
         shutil.copytree(REPO / case.project, work / "project")
     (config / "agents" / "finder.md").write_text(LEGACY_AGENT, encoding="utf-8")
+    (config / "agents" / "clerk.md").write_text(CLERK_AGENT, encoding="utf-8")
     settings: dict[str, Any] = {
         "enableWeb": True,
         "enableBrowser": True,
@@ -387,7 +540,7 @@ def write_home(
             ],
         }
     if media is not None and case.media == "video":
-        providers["magic-hour"] = {"baseUrl": media.url, "apiKey": "stand-in"}
+        providers["magic-hour"] = {"baseUrl": f"{media.url}/v1", "apiKey": "stand-in"}
     if port is not None:
         model = {"id": "mock-model", "name": "Mock", "contextWindow": 128000, "maxTokens": 4096}
         providers["mock"] = {
@@ -399,7 +552,7 @@ def write_home(
     settings.update(case.settings)
     (config / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
     # Running a page script always asks, and nobody can answer here.
-    always = [*case.allow, *(["browser_eval"] if port else [])]
+    always = case.allow or (["BrowserEval"] if port else [])
     allow = {"active_mode": case.mode, "modes": {case.mode: {"auto_allow": always}}}
     (config / "hoo-config.json").write_text(json.dumps(allow), encoding="utf-8")
     if providers:
@@ -507,6 +660,10 @@ def run_case(binary: Path, case: Case, live: bool, timeout: int) -> tuple[list[s
             port = provider.start()
         media = MediaStandIn() if case.media else None
         home, work = write_home(root, case, port, media)
+        shop = mcp_server.serve() if case.mcp else None
+        if shop is not None:
+            threading.Thread(target=shop.serve_forever, daemon=True).start()
+            write_mcp(home, shop.server_address[1])
         env = {**os.environ, "HOME": str(home)}
         for name in MEDIA_KEYS + ([] if live else ["OPENCODE_API_KEY"]):
             env.pop(name, None)
@@ -537,6 +694,8 @@ def run_case(binary: Path, case: Case, live: bool, timeout: int) -> tuple[list[s
         finally:
             if provider is not None:
                 provider.stop()
+            if shop is not None:
+                shop.shutdown()
         run.seconds = time.monotonic() - started
         read_events(stdout, run)
         run.children = read_children(home)
@@ -561,6 +720,8 @@ def run_case(binary: Path, case: Case, live: bool, timeout: int) -> tuple[list[s
         problems.append(f"no result holds {case.result!r}")
     if case.answer and case.answer.lower() not in run.answer.lower():
         problems.append(f"the answer does not hold {case.answer!r}")
+    if case.says not in stderr:
+        problems.append(f"stderr does not hold {case.says!r}")
     if not kept:
         problems.append(f"{case.keeps} was changed or deleted")
     if case.media and len(sent) != case.media_requests:

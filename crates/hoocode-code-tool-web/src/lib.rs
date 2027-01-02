@@ -7,6 +7,7 @@
 
 mod args;
 mod config;
+mod page;
 mod tool;
 mod transport;
 

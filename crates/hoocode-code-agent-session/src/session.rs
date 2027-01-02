@@ -29,6 +29,7 @@ use hoocode_code_session::{SessionManager, SESSION_FLUSH_DEADLINE};
 use hoocode_code_settings::{Job, QueueMode, SettingsManager, ThinkingLevelSetting};
 use hoocode_code_tool_api::{
     wrap_tool_definitions, SessionBranch, ToolContext, ToolContextFactory, ToolDefinition,
+    TruncationOptions,
 };
 use hoocode_code_tool_bash::{
     execute_bash_with_operations, BashExecutorOptions, BashOperations, BashResult,
@@ -1155,8 +1156,16 @@ impl AgentSession {
         self.settings().reload();
         // The plugin tools carry their `pluginConfig` values from when they were built, so the
         // re-read settings reach them only by building them again, even when the plugin set
-        // itself did not change. The MCP hub is still built again only when its servers changed.
-        lock(&self.inner.state).plugin_generation = None;
+        // itself did not change. The MCP hub is still built again only when its servers changed
+        // or one of them failed.
+        let hub_outdated = self.mcp().is_some_and(|hub| hub.is_outdated());
+        {
+            let mut state = lock(&self.inner.state);
+            state.plugin_generation = None;
+            if hub_outdated {
+                state.plugin_mcp_servers = None;
+            }
+        }
         self.refresh_plugins();
         self.inner.resource_loader.reload();
         self.build_runtime(Some(self.get_active_tool_names()), true);
@@ -1478,7 +1487,9 @@ impl AgentSession {
             .filter_map(|entry| match ToolSelector::parse(entry) {
                 Ok(ToolSelector::Name(name))
                     if !name.starts_with("mcp__")
-                        && !known.iter().any(|k| k.eq_ignore_ascii_case(&name)) =>
+                        && !known
+                            .iter()
+                            .any(|k| hoocode_agent_types::same_tool(k, &name)) =>
                 {
                     Some(name)
                 }
@@ -1565,6 +1576,14 @@ impl AgentSession {
         let plugin_tools = lock(&self.inner.state).plugin_tools.clone();
         let client_tools = lock(&self.inner.state).client_tools.clone();
         let client_names: HashSet<String> = client_tools.iter().map(|t| t.name.clone()).collect();
+        let settings = self.inner.settings.clone();
+        let limits: Arc<dyn Fn() -> TruncationOptions + Send + Sync> = Arc::new(move || {
+            let settings = lock(&settings);
+            TruncationOptions {
+                max_lines: Some(settings.tool_output_max_lines() as usize),
+                max_bytes: Some(settings.tool_output_max_bytes() as usize),
+            }
+        });
         let custom: Vec<ToolDefinition> = self
             .inner
             .custom_tools
@@ -1573,7 +1592,7 @@ impl AgentSession {
             .chain(plugin_tools.iter())
             .chain(mcp_tools.iter())
             .filter(|d| self.is_allowed_tool(&d.name, &d.origin))
-            .cloned()
+            .map(|d| crate::output_cap::capped(d.clone(), limits.clone()))
             .collect();
         let builtins: Vec<ToolDefinition> = lock(&self.inner.state)
             .base_tool_definitions

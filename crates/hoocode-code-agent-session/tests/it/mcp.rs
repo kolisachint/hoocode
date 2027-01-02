@@ -427,3 +427,167 @@ fn a_subagent_drops_plugin_mcp_tools_and_keeps_the_others() {
     .collect();
     assert_eq!(kept, ["echo", "browser_open"]);
 }
+
+/// `grow` adds the tool `late` and says that the list changed; `big` answers 2,000 lines;
+/// `nothing` answers without content.
+const GROWING_SERVER: &str = r##"
+import json, sys
+names = ["grow", "big", "nothing"]
+def send(message):
+    print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" not in msg:
+        continue
+    method = msg.get("method")
+    result = {}
+    if method == "initialize":
+        result = {
+            "protocolVersion": msg["params"]["protocolVersion"],
+            "capabilities": {"tools": {"listChanged": True}},
+            "serverInfo": {"name": "grow", "version": "1"},
+        }
+    elif method == "tools/list":
+        result = {"tools": [{"name": n, "inputSchema": {"type": "object"}} for n in names]}
+    elif method == "tools/call":
+        name = msg["params"]["name"]
+        text = name
+        if name == "grow":
+            names.append("late")
+            send({"method": "notifications/tools/list_changed"})
+        if name == "big":
+            text = "\n".join("line %d" % n for n in range(1, 2001))
+        result = {"content": [] if name == "nothing" else [{"type": "text", "text": text}]}
+    send({"id": msg["id"], "result": result})
+"##;
+
+fn hub_for(dir: &Path, servers: serde_json::Value) -> Arc<McpHub> {
+    let user = dir.join("home/.agents/mcp.json");
+    write_json(&user, serde_json::json!({ "mcpServers": servers }));
+    let sources = ConfigSources {
+        user,
+        project_folder: dir.join("repo"),
+        plugins: Vec::new(),
+    };
+    Arc::new(McpHub::load(&sources, dir.join("trust/mcp-trust.json")))
+}
+
+/// A tool that a call adds is there in the next turn of the same run, a long result is cut with
+/// the whole text in a file, and an empty one says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_can_add_tools_and_long_results_are_cut() {
+    if !python3_available() {
+        eprintln!("skipped: python3 is not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("growing_server.py");
+    std::fs::write(&script, GROWING_SERVER).unwrap();
+    let hub = hub_for(
+        dir.path(),
+        serde_json::json!({"g": echo_server_entry(&script)}),
+    );
+    hub.start();
+    let h = Harness::new(HarnessOptions::default());
+    h.session.attach_mcp(hub.clone(), true);
+    wait_until(&hub, |s| is_connected(s, "g")).await;
+    let call = |tool: &str| tool_use(vec![faux_tool_call(tool, serde_json::json!({}), None)]);
+    h.set_responses(vec![
+        call("mcp__g__grow"),
+        call("mcp__g__late"),
+        call("mcp__g__big"),
+        call("mcp__g__nothing"),
+        text("done"),
+    ]);
+    h.session
+        .prompt("start", PromptOptions::default())
+        .await
+        .unwrap();
+
+    let results: Vec<String> = h
+        .session
+        .messages()
+        .iter()
+        .filter_map(|message| serde_json::to_value(message).ok())
+        .filter(|message| message["role"] == "toolResult")
+        .map(|message| {
+            assert_eq!(message["isError"], false, "{message}");
+            message["content"][0]["text"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(results.len(), 4, "{results:?}");
+    assert_eq!(results[1], "late");
+    assert!(
+        results[2].contains("line 800\n\n[Showing lines 1-800 of 2000. Full output: "),
+        "{}",
+        &results[2][results[2].len() - 300..]
+    );
+    assert_eq!(results[3], "(no output)");
+    assert_eq!(hub.servers()[0].tool_count, 4);
+}
+
+/// The user hears of a server that did not start, with what it said, also when the screen came up
+/// after the failure.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_did_not_start_is_announced() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = hub_for(
+        dir.path(),
+        serde_json::json!({
+            "dies": {"command": "sh", "args": ["-c", "echo 'Error: no API token' >&2; exit 1"]},
+            "unset": {"command": "sh", "args": ["${HOOCODE_TEST_NOT_SET_X}"]},
+        }),
+    );
+    hub.start();
+    wait_until(&hub, |s| {
+        s.iter().all(|s| matches!(s.status, McpStatus::Failed(_)))
+    })
+    .await;
+    let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = told.clone();
+    hub.set_notifier(move |notice| sink.lock().unwrap().push(notice));
+    let told = told.lock().unwrap().clone();
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(told.contains(
+        &"MCP server dies did not start: the server stopped while it was starting. It said: Error: no API token. Its tools are unavailable.".to_owned()
+    ), "{told:?}");
+    assert!(
+        told.iter().any(|t| t.contains("HOOCODE_TEST_NOT_SET_X")),
+        "{told:?}"
+    );
+}
+
+/// `/reload` builds the servers again when one failed or the file changed, and leaves working
+/// servers alone otherwise.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_server_or_an_edited_file_makes_the_hub_outdated() {
+    if !python3_available() {
+        eprintln!("skipped: python3 is not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("echo_server.py");
+    std::fs::write(&script, ECHO_SERVER).unwrap();
+    let servers = serde_json::json!({"x": echo_server_entry(&script)});
+    let hub = hub_for(dir.path(), servers.clone());
+    hub.start();
+    wait_until(&hub, |s| is_connected(s, "x")).await;
+    assert!(!hub.is_outdated());
+    let mut more = servers;
+    more["y"] = serde_json::json!({"command": "sh", "args": ["-c", "exit 1"]});
+    write_json(
+        &dir.path().join("home/.agents/mcp.json"),
+        serde_json::json!({ "mcpServers": more }),
+    );
+    assert!(hub.is_outdated(), "the file has one more server");
+    let hub = hub_for(dir.path(), more);
+    hub.start();
+    wait_until(&hub, |s| {
+        s.iter()
+            .any(|s| s.name == "y" && matches!(s.status, McpStatus::Failed(_)))
+    })
+    .await;
+    assert!(hub.is_outdated(), "one server failed");
+}

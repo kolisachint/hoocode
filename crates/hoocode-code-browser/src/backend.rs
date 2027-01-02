@@ -27,12 +27,10 @@ impl Backend {
     /// From `HOO_BROWSER_BACKEND` (default `chromium-headless`);
     /// `HOO_BROWSER_HEADED=1` also selects headed.
     pub fn from_env() -> Self {
-        if std::env::var("HOO_BROWSER_HEADED")
-            .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        {
+        if crate::setting("HEADED").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")) {
             return Self::ChromiumHeaded;
         }
-        match std::env::var("HOO_BROWSER_BACKEND")
+        match crate::setting("BACKEND")
             .unwrap_or_default()
             .to_ascii_lowercase()
             .as_str()
@@ -69,7 +67,7 @@ impl Backend {
 ///   listed target.
 /// - safe: upstream agent-browser, whose `tab list` shows the whole
 ///   shared browser. Closes take only the lease's bound target recorded
-///   at window open, `browser_tabs list` returns only the lease's own
+///   at window open, `BrowserTabs list` returns only the lease's own
 ///   bound entry, and `browser_cli tab` is refused.
 pub fn version_is_scoped(version_output: &str) -> bool {
     version_output.contains("-hoo.")
@@ -250,7 +248,7 @@ async fn fetch_verified(url: &str, expected: &str) -> Result<Vec<u8>, HooError> 
         .await
         .map_err(|e| {
             HooError::NoAgentBrowser(format!(
-                "cannot download the pinned agent-browser from {url}: {e}; check the network/proxy or set HOO_BROWSER_AGENT_BROWSER to a local binary"
+                "cannot download the pinned agent-browser from {url}: {e}; check the network/proxy or set HOOCODE_BROWSER_AGENT_BROWSER to a local binary"
             ))
         })?;
     let status = response.status();
@@ -326,13 +324,13 @@ async fn ensure_verified(dest: &Path, url: &str, expected: &str) -> Result<(), H
 /// this platform, else — only on platforms with no pin — the legacy
 /// data-dir file or `PATH` (safe mode).
 pub async fn ensure_agent_browser(data_dir: &Path) -> Result<PathBuf, HooError> {
-    if let Ok(path) = std::env::var("HOO_BROWSER_AGENT_BROWSER") {
+    if let Some(path) = crate::setting("AGENT_BROWSER") {
         let path = PathBuf::from(&path);
         if path.is_file() {
             return Ok(path);
         }
         return Err(HooError::NoAgentBrowser(format!(
-            "HOO_BROWSER_AGENT_BROWSER={} is not a file",
+            "HOOCODE_BROWSER_AGENT_BROWSER={} is not a file",
             path.display()
         )));
     }
@@ -349,13 +347,13 @@ pub async fn ensure_agent_browser(data_dir: &Path) -> Result<PathBuf, HooError> 
 /// `ensure_agent_browser`), else the legacy data-dir file, else — only for
 /// platforms with no pin — `PATH` (spec B2).
 pub fn locate_agent_browser(data_dir: &Path) -> Result<PathBuf, HooError> {
-    if let Ok(path) = std::env::var("HOO_BROWSER_AGENT_BROWSER") {
+    if let Some(path) = crate::setting("AGENT_BROWSER") {
         let path = PathBuf::from(&path);
         if path.is_file() {
             return Ok(path);
         }
         return Err(HooError::NoAgentBrowser(format!(
-            "HOO_BROWSER_AGENT_BROWSER={} is not a file",
+            "HOOCODE_BROWSER_AGENT_BROWSER={} is not a file",
             path.display()
         )));
     }
@@ -377,13 +375,13 @@ pub fn locate_agent_browser(data_dir: &Path) -> Result<PathBuf, HooError> {
     }
     Err(HooError::NoAgentBrowser(match pin_for_current_platform() {
         Some(pin) => format!(
-            "no agent-browser CLI found: the pinned {} for {} is not downloaded yet ({}); it downloads on helper start, or set HOO_BROWSER_AGENT_BROWSER to a local binary",
+            "no agent-browser CLI found: the pinned {} for {} is not downloaded yet ({}); it downloads on helper start, or set HOOCODE_BROWSER_AGENT_BROWSER to a local binary",
             AGENT_BROWSER_PIN_TAG,
             pin.platform,
             pinned.display()
         ),
         None => format!(
-            "no agent-browser CLI found: set HOO_BROWSER_AGENT_BROWSER, put the binary at {}, or add agent-browser to PATH (no pinned build for {}/{})",
+            "no agent-browser CLI found: set HOOCODE_BROWSER_AGENT_BROWSER, put the binary at {}, or add agent-browser to PATH (no pinned build for {}/{})",
             pinned.display(),
             std::env::consts::OS,
             std::env::consts::ARCH
@@ -405,13 +403,13 @@ fn which_on_path(name: &str) -> Option<PathBuf> {
 /// Locate Chromium: `HOO_BROWSER_CHROME` env, else agent-browser's own install
 /// (`~/.agent-browser/browsers/chrome-*/...`), else common paths (spec B2).
 pub fn locate_chromium() -> Result<PathBuf, HooError> {
-    if let Ok(path) = std::env::var("HOO_BROWSER_CHROME") {
+    if let Some(path) = crate::setting("CHROME") {
         let path = PathBuf::from(&path);
         if path.is_file() {
             return Ok(path);
         }
         return Err(HooError::NoChromium(format!(
-            "HOO_BROWSER_CHROME={} is not a file",
+            "HOOCODE_BROWSER_CHROME={} is not a file",
             path.display()
         )));
     }
@@ -434,7 +432,7 @@ pub fn locate_chromium() -> Result<PathBuf, HooError> {
         }
     }
     Err(HooError::NoChromium(
-        "no Chromium found: set HOO_BROWSER_CHROME, run `agent-browser install`, or install Chrome/Chromium".into(),
+        "no Chrome or Chromium was found. Ask the user to install one, or to set HOOCODE_BROWSER_CHROME to its path".into(),
     ))
 }
 
@@ -811,6 +809,8 @@ pub async fn launch_chromium(
         .ok_or_else(|| HooError::NoEndpoint("cannot read Chromium stderr".into()))?;
     let mut lines = BufReader::new(stderr).lines();
     let deadline = Instant::now() + Duration::from_secs(30);
+    // What Chromium said so far, for the reason when it does not start.
+    let mut said: Vec<String> = Vec::new();
     let endpoint = loop {
         if Instant::now() >= deadline {
             return Err(HooError::NoEndpoint(
@@ -829,10 +829,17 @@ pub async fn launch_chromium(
         if let Some(endpoint) = parse_devtools_line(&line) {
             break Some(endpoint);
         }
+        said.push(line);
+        if said.len() > 50 {
+            said.remove(0);
+        }
     };
     let Some(endpoint) = endpoint else {
         return Err(HooError::NoEndpoint(
-            "Chromium exited without printing a DevTools endpoint".into(),
+            match crate::text::chrome_reason(&said) {
+                Some(reason) => format!("Chrome stopped while it was starting: {reason}"),
+                None => "Chrome stopped while it was starting, and did not say why".into(),
+            },
         ));
     };
     // Keep draining stderr to a log file: after the take above nobody reads

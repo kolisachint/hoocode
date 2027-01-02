@@ -39,6 +39,8 @@ pub fn ask_words(tool: &str) -> String {
         "WebSearch" => "search the web",
         "Image" => "make a picture",
         "Video" => "make a clip",
+        "BrowserAct" | "BrowserNav" | "BrowserTabs" => "use a web page",
+        "BrowserEval" => "run a script in a web page",
         _ => return format!("{ASKS}use {tool}"),
     };
     format!("{ASKS}{what}")
@@ -322,7 +324,11 @@ pub fn activity_words(tool: &str, subject: &str) -> String {
         "Read" => "reading",
         "Edit" | "Write" => "editing",
         "Grep" | "Glob" | "WebSearch" => "searching",
-        "WebFetch" => "opening",
+        "WebFetch" | "BrowserOpen" => "opening",
+        "BrowserSnapshot" | "BrowserScreenshot" => "looking at a web page",
+        "BrowserAct" | "BrowserNav" | "BrowserTabs" => "using a web page",
+        "BrowserWait" => "waiting for a web page",
+        "BrowserEval" => "running a script in a web page",
         "Shell" => {
             return format!("running {}", job_name(subject))
                 .trim_end()
@@ -332,8 +338,7 @@ pub fn activity_words(tool: &str, subject: &str) -> String {
         "AgentOutput" => "waiting for its agents",
         "Image" => "making a picture",
         "Video" => "making a clip",
-        _ if subject.is_empty() => return tool.to_string(),
-        _ => tool,
+        _ => return format!("{tool} {subject}").trim_end().to_string(),
     };
     if subject.is_empty() || verb.contains(' ') {
         verb.to_string()
@@ -461,5 +466,7 @@ mod tests {
         assert_eq!(activity_words("Shell", "npm test"), "running npm test");
         assert_eq!(activity_words("Agent", "x"), "starting an agent");
         assert_eq!(activity_words("linear_search", ""), "linear_search");
+        assert_eq!(activity_words("echo mcp:x", "hi"), "echo mcp:x hi");
+        assert_eq!(activity_words("BrowserAct", "click e4"), "using a web page");
     }
 }

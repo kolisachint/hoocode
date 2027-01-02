@@ -162,7 +162,7 @@ fn sub_step_rows(
         } else {
             tool_row::Mark::Done
         },
-        &step.tool,
+        tool_row::HeaderOrigin::shown_name(step.origin.as_ref(), &step.tool),
         // The step's origin, as the child's event gave it: a plugin or MCP call gets its label.
         &tool_row::HeaderOrigin::for_origin(step.origin.as_ref()),
         target.trim(),
@@ -375,7 +375,7 @@ impl ToolChainComponent {
                 let (target, primary, secondary, reason) = b.header_parts();
                 (
                     b.mark(),
-                    b.tool_name().to_string(),
+                    b.shown_name().to_string(),
                     b.header_origin(),
                     target,
                     primary,

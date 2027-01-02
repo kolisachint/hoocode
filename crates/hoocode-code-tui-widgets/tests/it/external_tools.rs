@@ -140,11 +140,45 @@ fn an_mcp_tool_is_labelled_with_its_server() {
         json!({"title": "bug"}),
     );
     let rows = chain_rows(b);
-    let plain = strip(&header_row(&rows, "mcp__github__create_issue"));
-    assert!(
-        plain.contains("mcp__github__create_issue mcp:github"),
-        "{plain}"
-    );
+    let plain = strip(&header_row(&rows, "create_issue"));
+    assert!(plain.contains("◉ create_issue mcp:github bug"), "{plain}");
+}
+
+/// The built-in browser runs in a helper with a plugin's origin, and its rows still read as
+/// hoocode's own: no label, the title colour, and what the call does.
+#[test]
+fn a_browser_row_says_what_the_call_does() {
+    let _g = lock();
+    for (tool, args, row_text) in [
+        (
+            "BrowserAct",
+            json!({"action": "fill", "ref": "e8", "value": "Sam"}),
+            "BrowserAct fill e8 \"Sam\"",
+        ),
+        (
+            "BrowserTabs",
+            json!({"action": "close", "tab": 2}),
+            "BrowserTabs close tab 2",
+        ),
+        (
+            "BrowserEval",
+            json!({"js": "let a = 1;\n  a + 1"}),
+            "BrowserEval let a = 1; a + 1",
+        ),
+        ("BrowserSnapshot", json!({}), "BrowserSnapshot"),
+    ] {
+        let origin = ToolOrigin::Plugin {
+            plugin: "hoo-browser".into(),
+            tool: tool.into(),
+        };
+        let mut b = block(tool, Some(origin), None, args);
+        settle(&mut b, json!({}), "ok");
+        let row = header_row(&chain_rows(b), tool);
+        assert_eq!(name_colour(&row, tool), token_colour("toolTitle"));
+        let plain = strip(&row);
+        assert!(plain.starts_with(&format!(" ● {row_text}")), "{plain}");
+        assert!(!plain.contains("hoo-browser"), "{plain}");
+    }
 }
 
 #[test]

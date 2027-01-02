@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: one naming rule for tools (2027-01-02)
+- **The browser tools are `BrowserOpen`, `BrowserSnapshot`, `BrowserAct`, `BrowserScreenshot`, `BrowserTabs`, `BrowserWait`, `BrowserNav` and `BrowserEval`,** like `WebFetch` and every other tool of hoocode. The old names (`browser_open`) still work in permission rules, modes, agents and `--tools`.
+- **A call to an MCP server shows the tool and its server:** `● create_issue mcp:github`, not `mcp__github__create_issue mcp:github`.
+- The browser's environment variables are `HOOCODE_BROWSER_...`. `HOO_BROWSER_...` still works.
+
+### Fixed: web, browser and MCP tools, tested end to end (2027-01-02)
+- **Browser results are plain text.** Each one carried about 1,400 characters of internal data that you paid for.
+- **The browser comes back after Chrome closes or is missing.** It stayed dead for the rest of the session, and did not say why.
+- **A browser approval says what will happen:** `BrowserAct fill e8 "Sam"`, and the whole script for `BrowserEval`.
+- **An MCP server that does not start says why,** when hoocode starts and in `/mcp`: its own last words, a refused connection or a missing command. `/reload` tries it again, and reads an edited `mcp.json`.
+- **A very long MCP or browser result no longer fills the chat.** It is cut at your tool output limit, and the whole text is in a file the agent can search.
+- **Tools that an MCP server adds while it runs are there in the next turn.**
+- **`WebFetch` reads the whole page.** It lost text on pages with several articles, tables or plain forms.
+- **`WebFetch` takes `example.com`,** and says in plain words why it cannot open an address.
+
 ### Fixed: what the installed 1.0.32 showed wrong (2027-01-02)
 - **The approval card names a deep agent by its task** (`from Level one › Level two › Level three`), also when the question comes up before the agent's own report. `o` opens that agent.
 - **After ctrl+c the bottom line says which agents and pictures keep running,** and that `ctrl+x x` stops them. Before, it named the shell jobs only.

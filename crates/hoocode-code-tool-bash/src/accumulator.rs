@@ -86,7 +86,7 @@ pub struct OutputSnapshot {
 }
 
 /// A new temp file `<tmpdir>/<prefix>-<random>.log` that is kept on disk.
-pub(crate) fn create_temp_log(prefix: &str) -> std::io::Result<(PathBuf, File)> {
+pub fn create_temp_log(prefix: &str) -> std::io::Result<(PathBuf, File)> {
     let (file, path) = tempfile::Builder::new()
         .prefix(&format!("{prefix}-"))
         .suffix(".log")

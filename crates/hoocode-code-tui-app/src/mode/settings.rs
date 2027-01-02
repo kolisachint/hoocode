@@ -260,7 +260,7 @@ const TOOL_GROUPS: [ToolGroup; 2] = [
     ToolGroup {
         id: "browser",
         label: "Browser",
-        description: "The browser_* tools: open pages in Chromium, click, type and take screenshots. Needs Chrome or Chromium; the first use downloads a small helper.",
+        description: "The Browser tools (BrowserOpen and seven more): open pages in Chromium, click, type and take screenshots. Needs Chrome or Chromium; the first use downloads a small helper.",
         enabled: SettingsManager::enable_browser,
         set: SettingsManager::set_enable_browser,
     },

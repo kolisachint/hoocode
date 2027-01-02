@@ -11,7 +11,7 @@ Status (2027-01-01): Built: agent tools, scoped models, scheduler and `/loop`, e
 - **Trust before start.** Only trusted MCP servers start. Trust binds to the approved command, args or URL. A change shows a diff and asks again. Trust records live outside the repo.
 - **Subagents never get** plugin-management tools or Cron tools. Their names are passed in `--disallowed-tools` on both spawn paths. Cron tools are not registered outside an interactive run. Plugin-provided tools: see plugins.md.
 - **Schedules fire only in an open interactive session.** No headless daemon: nobody is there to approve tools.
-- **Tool names are final.** No aliases and no old names: `ext_*` and `mcp_*` are removed, not aliased (2026-11-19). Identity is structured (origin); the model-facing name is for the model only (plugins.md Naming and identity). The Tools pane sort keys use old TS names, but only for sorting.
+- **Tool names are final.** One rule (2027-01-02): a tool that ships with hoocode is PascalCase and says what it does (`WebFetch`, `BrowserOpen`); an MCP tool is `mcp__<server>__<tool>` for the model and `<tool> mcp:<server>` for a person. No aliases and no old names, except names a release had: the browser tools' `browser_*` names still match in rules, modes, agents, `--tools` and calls (`current_tool_name`): `ext_*` and `mcp_*` are removed, not aliased (2026-11-19). Identity is structured (origin); the model-facing name is for the model only (plugins.md Naming and identity). The Tools pane sort keys use old TS names, but only for sorting.
 - **Config and env names** are `hoocode` and `HOOCODE_` only. Writes go to a temp file, then rename.
 
 Numbers a contributor needs:
@@ -34,7 +34,7 @@ Numbers a contributor needs:
 |---|---|---|---|
 | `Read`, `Shell`, `Edit`, `Write` | `hoocode-code-tools-fs`, `hoocode-code-tool-bash` | on | Core four. The last core tool cannot be turned off. |
 | `WebFetch`, `WebSearch` | `hoocode-code-tool-web` | off (`enableWeb`, user settings) | See plugins.md Built-in web and browser. |
-| `browser_*` (8) | `hoocode-code-browser` | off (`enableBrowser`, user settings) | macOS and Linux. Not in the app-server. |
+| `BrowserOpen`, `BrowserSnapshot`, `BrowserAct`, `BrowserScreenshot`, `BrowserTabs`, `BrowserWait`, `BrowserNav`, `BrowserEval` | `hoocode-code-browser` | off (`enableBrowser`, user settings) | macOS and Linux. Not in the app-server. |
 | `AskUserQuestion` | `hoocode-code-tools-optin` `ask_options.rs` | on | Dialog host is the TUI, or `NoUi` outside it. |
 | `CronCreate`, `CronList`, `CronDelete` | `hoocode-code-scheduler` | on, interactive only | Never in print, json, rpc or subagent runs. |
 | `Agent`, `AgentOutput` | `hoocode-code-subagents` | on | `Agent` starts a subagent. `AgentOutput` reads its result. |

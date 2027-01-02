@@ -51,6 +51,22 @@ Declared in `~/.agents/mcp.json` (yours) and `.agents/mcp.json` (the project's).
 hoocode asks before it starts servers a project declares. `/mcp` shows each server's
 state, and `/mcp login <server>` signs in to one that needs it.
 
+```json
+{ "mcpServers": {
+    "files": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."] },
+    "docs": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer ${DOCS_TOKEN}" } } } }
+```
+
+- A server that does not start says why, with its own last words, when hoocode starts and in
+  `/mcp`. Fix it, or edit the file, then `/reload`: the servers start again.
+- In the chat a call shows the tool's own name and its server: `create_issue mcp:github`. The model
+  calls it `mcp__github__create_issue`, and a rule names it `mcp:github/create_issue`.
+- A long result is cut at your tool output limit (`/settings`, **Tool output**: 800 lines or 32 KB),
+  and the whole text goes to a file the agent can search. Plugin and browser tools have the same limit.
+- A server that adds tools while it runs has them in the next turn.
+- **Agents use a server only when their file lists it**: `tools: Read, mcp:github`. The built-in
+  agents list none, as each agent would start every server again.
+
 ## Plugins
 
 Plugins add skills, MCP servers and tools. They live in `~/.agents/plugins/`
@@ -98,6 +114,7 @@ A plugin may also ship a native helper: a per-platform binary the plugin names i
   and `mcp:*`. An entry that is neither is malformed: `--tools` and `--disallowed-tools`
   stop with an error, an agent definition with one is rejected, and a permission rule with
   one stops hoocode from starting. The old `ext_*` and `mcp_*` names are gone, with no alias.
+  The browser tools' names from before 1.0.33 (`browser_open`) still work.
   A bare name (`echo`, a plugin tool's name) is kept as written, and matches the tool of
   that name at start, case-insensitively. A name that matches no tool is ignored with a
   warning. Claude Code names with a hoocode alias (`Bash`, `Grep`) still map to the hoocode tool.
@@ -266,6 +283,7 @@ your next message. (The same switch is `"enableWeb": true` in `~/.hoocode/settin
   change the search provider.
 - **Certificates.** `--ca-cert` and `--use-system-ca` apply. The tools connect directly and do not
   use `HTTPS_PROXY` yet.
+- `example.com` is read as `https://example.com`.
 - A page that needs JavaScript has no text here. Use the [browser](browser.md) for it.
 - Subagents have the tools too when their tool list names them, as `general-purpose` does.
 

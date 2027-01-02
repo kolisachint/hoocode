@@ -123,6 +123,14 @@ impl Helper {
         *self.inner.profile_lock.lock().await = profile_lock;
     }
 
+    /// Whether the shared Chromium has ended by itself (it crashed, or someone closed it).
+    pub async fn browser_closed(&self) -> bool {
+        match self.inner.chromium.lock().await.as_mut() {
+            Some(child) => matches!(child.try_wait(), Ok(Some(_))),
+            None => false,
+        }
+    }
+
     /// Kill the shared Chromium, best effort. Runs before every
     /// `process::exit`: destructors do not run there.
     pub async fn shutdown(&self) {
@@ -487,7 +495,7 @@ impl Helper {
         if tool == "browser_cli" {
             return self.run_cli(agent, token, started, args).await;
         }
-        if tool == "browser_tabs" {
+        if tool == "BrowserTabs" {
             return self.run_tabs(agent, started, args).await;
         }
         // One budget for the whole call (M1): acquire-wait, window new and
@@ -496,10 +504,10 @@ impl Helper {
         // while `child` covers only agent-browser spawns.
         let deadline = started + exec::CALL_BUDGET;
         let tab = tab_of(args)?;
-        // Only `browser_open` creates tabs (any free slot 1-4 opens
+        // Only `BrowserOpen` creates tabs (any free slot 1-4 opens
         // directly); every other tool resolves the slot and errors with
         // the open-it hint when it is free.
-        let (session, window_new) = if tool == "browser_open" {
+        let (session, window_new) = if tool == "BrowserOpen" {
             self.acquire(agent, token, tab, deadline).await?
         } else {
             let session = self
@@ -515,7 +523,7 @@ impl Helper {
             }
             (session, std::time::Duration::ZERO)
         };
-        let (child, output) = if tool == "browser_screenshot" {
+        let (child, output) = if tool == "BrowserScreenshot" {
             self.run_screenshot(&session, args, deadline).await
         } else {
             let argv = exec::tool_argv(
@@ -550,15 +558,73 @@ impl Helper {
             },
         )
         .await;
-        match output? {
-            ExecOutput::Json(data) => Ok(vec![ContentBlock::text(
-                serde_json::to_string_pretty(&data).unwrap_or_else(|_| data.to_string()),
-            )]),
+        let output = output.map_err(|e| match e {
+            HooError::Failed(message) => HooError::Failed(crate::text::error(tool, args, &message)),
+            e => e,
+        })?;
+        match output {
+            ExecOutput::Json(data) => {
+                let mut text = if tool == "BrowserWait" && crate::text::waited_for_time(args) {
+                    "Waited.".to_owned()
+                } else {
+                    crate::text::result(tool, args, &data)
+                };
+                if let Some(url) = ["url", "origin"]
+                    .iter()
+                    .find_map(|key| data.get(*key).and_then(Value::as_str))
+                {
+                    self.inner.state.lock().await.saw_url(&session, url);
+                }
+                if tool == "BrowserAct"
+                    && matches!(
+                        args.get("action").and_then(Value::as_str),
+                        Some("click" | "press")
+                    )
+                {
+                    if let Some(change) = self.what_changed(&session, deadline).await {
+                        text.push_str(&change);
+                    }
+                }
+                Ok(vec![ContentBlock::text(text)])
+            }
             ExecOutput::Png(bytes) => Ok(vec![ContentBlock::image(
                 base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes),
                 "image/png",
             )]),
         }
+    }
+
+    /// What a click or a key did to the tab, when the agent could not know: the tab is at another
+    /// address, or a page opened beside it. `None` when neither, or when it cannot be seen (the
+    /// upstream agent-browser lists other agents' tabs too).
+    async fn what_changed(&self, session: &str, deadline: std::time::Instant) -> Option<String> {
+        if !self.is_scoped() || exec::spawn_timeout(deadline).is_err() {
+            return None;
+        }
+        let argv = self.session_argv(session, &["tab", "list"]);
+        let data = self.run_session_command(&argv, deadline).await.ok()?;
+        let tabs = data.get("tabs").and_then(Value::as_array)?;
+        let field = |tab: &Value, name: &str| {
+            tab.get(name)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let mut text = String::new();
+        let mut state = self.inner.state.lock().await;
+        for tab in tabs {
+            let url = field(tab, "url");
+            if tab.get("active") == Some(&Value::Bool(true)) {
+                if state.saw_url(session, &url) {
+                    text.push_str(&format!(" The tab is now at {url}"));
+                }
+            } else if state.saw_target(session, &field(tab, "targetId")) {
+                text.push_str(&format!(
+                    " It opened another page: {url} (to use it, give that address to BrowserOpen)."
+                ));
+            }
+        }
+        Some(text)
     }
 
     /// Hidden `browser_cli {args}`: raw passthrough scoped to the caller's
@@ -679,7 +745,7 @@ impl Helper {
             &self.inner.agent_browser,
             &self.inner.cdp,
             session,
-            "browser_screenshot",
+            "BrowserScreenshot",
             args,
             Some(&path),
         ) {
@@ -760,30 +826,28 @@ impl Helper {
         // with the total: the old `child: total` logged a permanent zero
         // overhead (M5).
         let mut child = std::time::Duration::ZERO;
-        let output: Result<Value, HooError> = match action {
+        let output: Result<String, HooError> = match action {
             "list" => {
-                let owned = self.inner.state.lock().await.owned(&agent.agent_id);
+                let owned = self.inner.state.lock().await.tabs_of(&agent.agent_id);
                 // A listing in flight touches its leases (M7).
                 {
                     let mut state = self.inner.state.lock().await;
-                    for session in &owned {
+                    for (_, session) in &owned {
                         state.touch(session);
                     }
                 }
-                let mut tabs = Vec::new();
-                for session in owned {
+                let mut lines = Vec::new();
+                for (number, session) in owned {
                     let argv = exec::tool_argv(
                         &self.inner.agent_browser,
                         &self.inner.cdp,
                         &session,
-                        "browser_tabs",
+                        "BrowserTabs",
                         &serde_json::json!({"action": "list"}),
                         None,
                     )?;
                     if exec::spawn_timeout(deadline).is_err() {
-                        tabs.push(
-                            serde_json::json!({"session": session, "error": "call budget exceeded"}),
-                        );
+                        lines.push(format!("tab {number}: no answer in time"));
                         break;
                     }
                     let call_started = std::time::Instant::now();
@@ -809,16 +873,19 @@ impl Helper {
                                     .and_then(|lease| lease.bound_target.clone());
                                 bound_tab_entry(&data, bound.as_deref())
                             };
-                            tabs.push(serde_json::json!({"session": session, "tabs": listed}));
+                            let listed = listed.as_array().cloned().unwrap_or_default();
+                            lines.push(crate::text::tab_lines(number, &listed));
                         }
                         Err(e) => {
-                            tabs.push(
-                                serde_json::json!({"session": session, "error": e.to_string()}),
-                            );
+                            let reason = crate::text::error("BrowserTabs", args, &e.to_string());
+                            lines.push(format!("tab {number}: {reason}"));
                         }
                     }
                 }
-                Ok(Value::Array(tabs))
+                if lines.is_empty() {
+                    lines.push("You have no open tab. BrowserOpen opens one.".to_owned());
+                }
+                Ok(lines.join("\n"))
             }
             "close" => {
                 let tab = tab_of(args)?;
@@ -843,7 +910,7 @@ impl Helper {
                     &self.inner.agent_browser,
                     &self.inner.cdp,
                     &session,
-                    "browser_tabs",
+                    "BrowserTabs",
                     &serde_json::json!({"action": "close"}),
                     None,
                 )?;
@@ -855,7 +922,7 @@ impl Helper {
                     .lock()
                     .await
                     .close(&agent.agent_id, &session)?;
-                Ok(serde_json::json!({"closed": session}))
+                Ok(format!("Closed tab {tab}."))
             }
             "adopt" => {
                 if agent.agent_id != "root" {
@@ -867,10 +934,12 @@ impl Helper {
                     .filter(|s| !s.is_empty())
                     .ok_or_else(|| HooError::Refused("adopt needs \"from\" (agent id)".into()))?;
                 let count = self.inner.state.lock().await.adopt(from, "root")?;
-                Ok(serde_json::json!({"adopted": from, "tabs": count}))
+                Ok(format!(
+                    "You have the tabs of {from} now. You have {count} in all: list them for their numbers."
+                ))
             }
             _ => Err(HooError::Refused(format!(
-                "browser_tabs action must be one of list|close|adopt, got {action:?}"
+                "BrowserTabs action must be one of list|close|adopt, got {action:?}"
             ))),
         };
         let total = started.elapsed();
@@ -881,7 +950,7 @@ impl Helper {
         exec::log_call(
             &self.inner.log_path,
             exec::CallRecord {
-                tool: "browser_tabs",
+                tool: "BrowserTabs",
                 agent: &agent.agent_id,
                 session: "-",
                 total,
@@ -893,11 +962,7 @@ impl Helper {
             },
         )
         .await;
-        output.map(|data| {
-            vec![ContentBlock::text(
-                serde_json::to_string_pretty(&data).unwrap_or_else(|_| data.to_string()),
-            )]
-        })
+        output.map(|text| vec![ContentBlock::text(text)])
     }
 
     /// Best-effort DevTools close of a lease's targets (H4: over `--cdp`

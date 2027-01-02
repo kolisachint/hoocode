@@ -41,7 +41,7 @@ use crate::elicitation::{DeclineAll, ElicitationAnswer, ElicitationHandler, Elic
 use crate::error::McpError;
 use crate::oauth;
 use crate::result::{from_call_result, ToolOutput};
-use crate::stdio;
+use crate::stdio::{self, StderrTail};
 
 /// Most requests in flight to one server; the rest wait for a permit.
 pub const MAX_IN_FLIGHT_REQUESTS: usize = 8;
@@ -136,6 +136,10 @@ pub struct McpTool {
 struct Handler {
     progress: Arc<ProgressRoutes>,
     tools_changed: Arc<AtomicBool>,
+    /// How many times the server said so, for [`McpClient::tool_changes`].
+    changes: Arc<watch::Sender<u64>>,
+    /// The last words of the newest server process (stdio only).
+    said: Arc<Mutex<StderrTail>>,
     /// Answers the server's `elicitation/create` requests, with the server's name.
     elicitation: Elicitation,
 }
@@ -151,6 +155,8 @@ impl Handler {
         Self {
             progress: Arc::default(),
             tools_changed: Arc::default(),
+            changes: Arc::new(watch::channel(0).0),
+            said: Arc::default(),
             elicitation: Elicitation {
                 server: Arc::from(server),
                 handler: elicitation,
@@ -170,6 +176,7 @@ impl ClientHandler for Handler {
 
     async fn on_tool_list_changed(&self, _context: NotificationContext<RoleClient>) {
         self.tools_changed.store(true, Ordering::SeqCst);
+        self.changes.send_modify(|count| *count += 1);
     }
 
     /// Declares form and URL elicitation, so servers may ask.
@@ -395,7 +402,7 @@ impl McpClient {
         let oauth_dir = if own_auth { None } else { oauth_dir };
         let handler = Handler::new(&server, elicitation);
         let connect_timeout = options.connect_timeout.unwrap_or(options.request_timeout);
-        let service = bounded_by(connect_timeout, async {
+        let started = bounded_by(connect_timeout, async {
             start(
                 &server,
                 &config,
@@ -405,7 +412,24 @@ impl McpClient {
             )
             .await
         })
-        .await?;
+        .await;
+        let service = match started {
+            Ok(service) => service,
+            // A server that hangs while it starts (it waits for a login, say) may have said why.
+            Err(McpError::Timeout(after)) => {
+                let tail = lock(&handler.said).clone();
+                let said = tail.last_words().await;
+                return Err(match said {
+                    Some(said) => McpError::Connect(format!(
+                        "the server did not answer within {}s. It said: {}",
+                        after.as_secs_f64(),
+                        without_values(said, &config)
+                    )),
+                    None => McpError::Timeout(after),
+                });
+            }
+            Err(error) => return Err(error),
+        };
         let inner = Inner {
             server,
             config,
@@ -444,6 +468,12 @@ impl McpClient {
             .handler
             .tools_changed
             .swap(false, Ordering::SeqCst)
+    }
+
+    /// Counts the server's `notifications/tools/list_changed`. The channel closes once the
+    /// connection is gone, and holding the receiver does not keep the connection open.
+    pub fn tool_changes(&self) -> watch::Receiver<u64> {
+        self.inner.handler.changes.subscribe()
     }
 
     /// Lists every tool, reading all pages. Deadline and in-flight cap apply to each page.
@@ -788,12 +818,23 @@ async fn start(
             env,
             cwd,
         } => {
-            let transport = stdio::spawn(command, args, env, cwd.as_deref())
-                .map_err(|e| McpError::Connect(format!("cannot start {command}: {e}")))?;
-            handler
-                .serve(transport)
-                .await
-                .map_err(|e| connect_error(server, e, own_auth))
+            let said = StderrTail::default();
+            *lock(&handler.said) = said.clone();
+            let transport = stdio::spawn(command, args, env, cwd.as_deref(), &said)
+                .map_err(|e| McpError::Connect(cannot_start(command, &e)))?;
+            let error = match handler.serve(transport).await {
+                Ok(service) => return Ok(service),
+                // Its stdout closed, or its stdin did before the first message was written.
+                Err(
+                    ClientInitializeError::ConnectionClosed(_)
+                    | ClientInitializeError::TransportError { .. },
+                ) => "the server stopped while it was starting".to_owned(),
+                Err(error) => error.to_string(),
+            };
+            Err(McpError::Connect(match said.last_words().await {
+                Some(said) => format!("{error}. It said: {}", without_values(said, config)),
+                None => error,
+            }))
         }
         McpServerConfig::Http { url, headers } => {
             let custom = custom_headers(headers)?;
@@ -814,11 +855,80 @@ async fn start(
                         .await
                 }
             };
-            result.map_err(|e| connect_error(server, e, own_auth))
+            result.map_err(|e| {
+                http_error(url, &e).unwrap_or_else(|| connect_error(server, e, own_auth))
+            })
         }
         McpServerConfig::Unix { path, headers } => {
             start_unix(server, path, headers, handler, own_auth).await
         }
+    }
+}
+
+/// Why a command did not start, in plain words.
+fn cannot_start(command: &str, error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => {
+            format!("cannot start {command}: no such command (or its cwd does not exist)")
+        }
+        std::io::ErrorKind::PermissionDenied => {
+            format!("cannot start {command}: permission denied")
+        }
+        _ => format!("cannot start {command}: {error}"),
+    }
+}
+
+/// `text` without the values the entry gives the server: a server may print its own token.
+/// Short values and paths stay, since they say what went wrong and hide nothing.
+fn without_values(text: String, config: &McpServerConfig) -> String {
+    let McpServerConfig::Stdio { env, .. } = config else {
+        return text;
+    };
+    env.values()
+        .filter(|value| value.len() >= 8 && !value.starts_with('/'))
+        .fold(text, |text, value| {
+            text.replace(value.as_str(), "<redacted>")
+        })
+}
+
+/// A failed connection to a Streamable HTTP server in plain words, for the failures a user can
+/// put right: nobody listens, the name does not exist, or another page answers.
+fn http_error(url: &str, error: &ClientInitializeError) -> Option<McpError> {
+    let ClientInitializeError::TransportError { error, .. } = error else {
+        return None;
+    };
+    // The query may hold a key.
+    let shown = url.split(['?', '#']).next().unwrap_or(url);
+    let reason = match error
+        .error
+        .downcast_ref::<StreamableHttpError<reqwest::Error>>()?
+    {
+        StreamableHttpError::Client(error) => {
+            format!("cannot reach {shown}: {}", root_cause(error))
+        }
+        StreamableHttpError::UnexpectedServerResponse(text) if !text.starts_with("HTTP 401") => {
+            let text: String = text.chars().take(200).collect();
+            format!("{shown} is not an MCP server: it answered {text}")
+        }
+        StreamableHttpError::UnexpectedContentType(kind) => format!(
+            "{shown} is not an MCP server: it answered with {}",
+            kind.as_deref().unwrap_or("no content type")
+        ),
+        _ => return None,
+    };
+    Some(McpError::Connect(reason))
+}
+
+/// The innermost cause, which names what failed ("Connection refused").
+fn root_cause(error: &dyn std::error::Error) -> String {
+    let mut cause = error;
+    while let Some(next) = cause.source() {
+        cause = next;
+    }
+    let cause = cause.to_string();
+    match cause.rfind(" (os error ") {
+        Some(at) => cause[..at].to_owned(),
+        None => cause,
     }
 }
 
@@ -967,7 +1077,10 @@ fn map_service(server: &str, error: ServiceError, own_auth: bool) -> McpError {
                 server: server.to_owned(),
                 www_authenticate,
             },
-            None => McpError::Protocol(format!("transport send error: {}", error.error)),
+            None => McpError::Protocol(format!(
+                "the request could not be sent: {}",
+                root_cause(&*error.error)
+            )),
         },
         ServiceError::Timeout { timeout } => McpError::Timeout(timeout),
         ServiceError::McpError(error) => McpError::Rpc(error.message.to_string()),

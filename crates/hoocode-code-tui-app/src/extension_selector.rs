@@ -9,6 +9,7 @@ use hoocode_code_tui_keybindings::{key_hint_text, key_pair_hint, key_text};
 use std::time::{Duration, Instant};
 
 use hoocode_code_tui_widgets::console::{help_rows, hints, Console};
+use hoocode_code_tui_widgets::pane::{wrap_text, PaneStyle};
 use hoocode_tui_components::PickerCursor;
 use hoocode_tui_keys::{get_keybindings, KeybindingsManager};
 use hoocode_tui_ratatui::{Line, Palette, Span, Style};
@@ -203,12 +204,16 @@ impl ExtensionSelectorComponent {
         help_rows(&refs)
     }
 
-    /// The console name: the title, with the seconds left while timed.
+    /// The console name: the title's first line, with the seconds left while timed.
     fn title(&self) -> String {
         match &self.countdown {
-            Some(c) => format!("{} ({}s)", self.base_title, c.remaining_seconds()),
-            None => self.base_title.clone(),
+            Some(c) => format!("{} ({}s)", self.name(), c.remaining_seconds()),
+            None => self.name().to_string(),
         }
+    }
+
+    fn name(&self) -> &str {
+        self.base_title.lines().next().unwrap_or_default()
     }
 
     /// The countdown's next tick, if it runs.
@@ -246,6 +251,17 @@ impl Component for ExtensionSelectorComponent {
     fn render(&mut self, width: u16) -> Vec<String> {
         let selected = self.cursor.selected();
         let mut console = Console::new(self.title(), "");
+        // What the question is about: the title's other lines, wrapped under it.
+        let about = self.base_title.lines().skip(1);
+        console.top = about
+            .flat_map(|line| wrap_text(line, usize::from(width).saturating_sub(4)))
+            .map(|line| {
+                Line::from(Span::styled(
+                    format!("  {line}"),
+                    PaneStyle::current().dim_style(),
+                ))
+            })
+            .collect();
         console.rows = self
             .options
             .iter()

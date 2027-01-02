@@ -263,8 +263,11 @@ fn wire_progress_to_task_store(pool: &SubagentPool) {
                 // row does not blink between two calls.
                 let activity = match inner.get("type").and_then(Value::as_str) {
                     Some("tool_execution_start") => live_tree::activity_words(
-                        inner.get("toolName").and_then(Value::as_str).unwrap_or(""),
-                        &crate::live::tool_subject(inner.get("args")),
+                        &crate::live::shown_name(inner),
+                        &crate::live::tool_subject(
+                            inner.get("toolName").and_then(Value::as_str).unwrap_or(""),
+                            inner.get("args"),
+                        ),
                     ),
                     Some("turn_end") => "thinking".to_string(),
                     _ => return,

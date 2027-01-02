@@ -46,6 +46,10 @@ pub struct Lease {
     /// Set while the sweeper closes the lease: calls finding this error out
     /// instead of running on a session that is going away (M7).
     pub closing: bool,
+    /// The address the agent last heard of for this tab, and the pages it opened that the agent
+    /// was told about: a click says only what changed.
+    pub seen_url: Option<String>,
+    pub seen_targets: Vec<String>,
 }
 
 /// Tokens plus leases. Guarded by one mutex in the app state.
@@ -217,7 +221,7 @@ impl State {
 
     /// Resolve tab N (1-based) for `agent_id` without creating anything.
     /// A free slot (never opened, or closed) is an error with a hint:
-    /// only `browser_open` creates tabs, any free slot 1-4 directly.
+    /// only `BrowserOpen` creates tabs, any free slot 1-4 directly.
     pub fn resolve(&self, agent_id: &str, tab: usize) -> Result<String, HooError> {
         if tab == 0 {
             return Err(HooError::Failed("tab numbers start at 1".into()));
@@ -233,7 +237,7 @@ impl State {
             .and_then(|slot| slot.clone())
             .ok_or_else(|| {
                 HooError::Failed(format!(
-                    "tab {tab} is not open; call browser_open with tab {tab}"
+                    "tab {tab} is not open; call BrowserOpen with tab {tab}"
                 ))
             })
     }
@@ -279,7 +283,7 @@ impl State {
             // session (the limits below still apply).
         }
         // Any free slot opens directly: gaps stay `None` (fixed slots,
-        // never renumbered), so `browser_open` with tab 3 first works.
+        // never renumbered), so `BrowserOpen` with tab 3 first works.
         let open = self
             .order
             .get(agent_id)
@@ -314,6 +318,8 @@ impl State {
                 last_used: Instant::now(),
                 initializing: true,
                 closing: false,
+                seen_url: None,
+                seen_targets: Vec::new(),
             },
         );
         let slots = self.order.entry(agent_id.to_owned()).or_default();
@@ -322,6 +328,42 @@ impl State {
         }
         slots[tab - 1] = Some(session.clone());
         Ok((session, true))
+    }
+
+    /// Notes the address a tab is at, as the agent is told it. True when it is another one than
+    /// before.
+    pub fn saw_url(&mut self, session: &str, url: &str) -> bool {
+        let Some(lease) = self.leases.get_mut(session) else {
+            return false;
+        };
+        if lease.seen_url.as_deref() == Some(url) {
+            return false;
+        }
+        lease.seen_url = Some(url.to_owned());
+        true
+    }
+
+    /// Notes a page the tab opened. True the first time.
+    pub fn saw_target(&mut self, session: &str, target: &str) -> bool {
+        let Some(lease) = self.leases.get_mut(session) else {
+            return false;
+        };
+        if lease.seen_targets.iter().any(|seen| seen == target) {
+            return false;
+        }
+        lease.seen_targets.push(target.to_owned());
+        true
+    }
+
+    /// The agent's open tabs as (number, session).
+    pub fn tabs_of(&self, agent_id: &str) -> Vec<(usize, String)> {
+        self.order
+            .get(agent_id)
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter_map(|(index, slot)| slot.clone().map(|session| (index + 1, session)))
+            .collect()
     }
 
     pub fn touch(&mut self, session: &str) {
@@ -451,7 +493,7 @@ impl State {
             .collect()
     }
 
-    /// Live sessions owned by `agent_id` (tab order), for `browser_tabs
+    /// Live sessions owned by `agent_id` (tab order), for `BrowserTabs
     /// list` and `browser_cli` scoping. Closed slots contribute nothing.
     pub fn owned(&self, agent_id: &str) -> Vec<String> {
         self.order
@@ -665,8 +707,8 @@ mod tests {
         // A free slot resolves with the open-it hint, never a bare count.
         let hint = state.resolve("root/task-1", 2).unwrap_err().to_string();
         assert!(
-            hint.contains("tab 2 is not open") && hint.contains("browser_open"),
-            "free slots hint at browser_open, got: {hint}"
+            hint.contains("tab 2 is not open") && hint.contains("BrowserOpen"),
+            "free slots hint at BrowserOpen, got: {hint}"
         );
         let (s2, fresh) = ensure(&mut state, "root/task-1", 2).unwrap();
         assert!(fresh && s2 == "root_task-1-2");

@@ -202,7 +202,7 @@ pub fn tips() -> Vec<Tip> {
             "HOOCODE_OFFLINE=1 skips every startup fetch; search and completion fall back to built-ins.",
         ]),
         Tip::new("reload", "No need to restart")
-            .rows(&["/reload re-reads keybindings, skills, prompts and themes."])
+            .rows(&["/reload re-reads keybindings, skills, prompts, themes and mcp.json."])
             .note("/reload"),
         Tip::new("issues", "Something broken or missing?")
             .rows(&[

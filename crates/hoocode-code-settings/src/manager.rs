@@ -1153,7 +1153,7 @@ impl SettingsManager {
         self.set("enableWeb", Some(enabled.into()));
     }
 
-    /// The built-in `browser_*` tools. Off by default, from the user (global) settings only.
+    /// The built-in Browser tools. Off by default, from the user (global) settings only.
     pub fn enable_browser(&self) -> bool {
         self.user_switch("enableBrowser")
     }
