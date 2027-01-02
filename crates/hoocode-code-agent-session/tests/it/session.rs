@@ -662,8 +662,9 @@ fn system_prompt_lists_scoped_models_only_when_the_agent_tool_is_active() {
     let section = prompt.split("## Models").nth(1).expect("a Models section");
     for line in [
         "look-up   faux-2        Reading and searching. No edits.",
-        "hard      faux-1, high  Design, review, or after two failed tries.",
-        "Pass `look-up` or `hard` as the Agent tool's `model` only for a task of another kind.",
+        "hard      faux-1, high  Design, review, and anything that failed twice.",
+        "- The same task has failed twice, by you or by an agent: `model: \"hard\"`, with whichever agent fits.",
+        "than the agent's usual one: that kind (`look-up`, `hard`).",
     ] {
         assert!(section.contains(line), "{section}");
     }

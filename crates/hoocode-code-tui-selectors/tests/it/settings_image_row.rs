@@ -191,21 +191,43 @@ fn the_image_detail_carries_the_project_pinned_note() {
     );
 }
 
-/// The top level has no `image` row, so a filter for `image` must find the Tools row,
-/// which holds the tool by its name.
+/// A search for `image` finds the tool inside Tools, and space turns it on there:
+/// the change, the Tools row's summary and the Tools pane all follow.
 #[test]
-fn a_filter_for_image_finds_the_tools_row() {
+fn a_search_for_image_finds_the_tool_and_space_turns_it_on() {
     let _g = lock();
-    let pane = SettingsSelectorComponent::new(config(false, None), ignore);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let sink = changes.clone();
+    let mut pane = SettingsSelectorComponent::new(config(false, None), move |change| {
+        sink.borrow_mut().push(change)
+    });
+    for key in ["i", "m", "a", "g", "e"] {
+        pane.handle_input(key);
+    }
+    for width in [100, 60] {
+        let name = format!("settings_search_image_{width}");
+        assert_golden!(&name, render_golden(&mut pane, width));
+    }
     let list = pane.settings_list();
-    list.borrow_mut().apply_filter("image");
-    let ids: Vec<String> = list
+    let at = list
         .borrow()
         .filtered_items()
         .iter()
-        .map(|i| i.id.clone())
-        .collect();
-    assert!(ids.iter().any(|id| id == "tools"), "{ids:?}");
+        .position(|i| i.label == "Tools › Image")
+        .expect("the tool, by its group");
+    for _ in 0..at {
+        pane.handle_input(DOWN);
+    }
+    pane.handle_input(" ");
+    assert_eq!(
+        *changes.borrow(),
+        [SettingsChange::ToolEnabled {
+            name: "Image".into(),
+            enabled: true
+        }]
+    );
+    let (_handle, tools) = tools_pane(&pane);
+    assert_eq!(image_row(&tools.borrow()).current_value, "on");
 }
 
 /// Toggle Image in the Tools submenu, close it with Esc, reopen it: Image and

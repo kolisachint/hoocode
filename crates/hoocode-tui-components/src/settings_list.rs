@@ -47,6 +47,14 @@ pub struct SettingItem {
     pub values: Option<Vec<String>>,
     /// If provided, Enter opens this submenu.
     pub submenu: Option<SubmenuFactory>,
+    /// A row of a group, shown only while a search finds it: the search reads
+    /// its `keywords`, not its label.
+    pub found_only: bool,
+}
+
+/// The rows shown with no search.
+fn unsearched(items: &[SettingItem]) -> Vec<usize> {
+    (0..items.len()).filter(|&i| !items[i].found_only).collect()
 }
 
 pub type LabelValueFn = Box<dyn Fn(&str, bool) -> String>;
@@ -91,7 +99,7 @@ impl SettingsList {
         theme: SettingsListTheme,
         options: SettingsListOptions,
     ) -> Self {
-        let filtered_indices: Vec<usize> = (0..items.len()).collect();
+        let filtered_indices = unsearched(&items);
         let search_enabled = options.enable_search;
         let theme = Rc::new(theme);
         let search_input = search_enabled.then(|| {
@@ -392,20 +400,25 @@ impl SettingsList {
         }
     }
 
+    fn open_item(&mut self, idx: usize) {
+        let Some(factory) = self.items[idx].submenu.as_ref() else {
+            return;
+        };
+        let slot = Rc::new(RefCell::new(None));
+        let component = factory(&self.items[idx].current_value, slot.clone());
+        self.submenu_item_index = Some(self.cursor.selected());
+        self.submenu_item = Some(idx);
+        self.submenu_result_slot = Some(slot);
+        self.submenu_component = Some(component);
+    }
+
     fn activate_item(&mut self, display_indices: &[usize]) {
         let Some(&idx) = display_indices.get(self.cursor.selected()) else {
             return;
         };
 
         if self.items[idx].submenu.is_some() {
-            self.submenu_item_index = Some(self.cursor.selected());
-            self.submenu_item = Some(idx);
-            let slot = Rc::new(RefCell::new(None));
-            self.submenu_result_slot = Some(slot.clone());
-            let current_value = self.items[idx].current_value.clone();
-            let factory = self.items[idx].submenu.as_ref().unwrap();
-            let component = factory(&current_value, slot);
-            self.submenu_component = Some(component);
+            self.open_item(idx);
         } else if let Some(values) = &self.items[idx].values {
             if !values.is_empty() {
                 let current_index = values
@@ -432,8 +445,26 @@ impl SettingsList {
         }
     }
 
-    /// Filter the list by `query` (label plus keywords), as typing does.
+    /// Opens the submenu of the row `id`, shown or not. False when there is none.
+    pub fn open(&mut self, id: &str) -> bool {
+        let Some(index) = self.items.iter().position(|i| i.id == id) else {
+            return false;
+        };
+        if self.items[index].submenu.is_none() {
+            return false;
+        }
+        self.open_item(index);
+        true
+    }
+
+    /// Filter the list by `query` (label plus keywords), as typing does: the
+    /// rows that hold it, in order, or with none the closest ones.
     pub fn apply_filter(&mut self, query: &str) {
+        if query.is_empty() {
+            self.filtered_indices = unsearched(&self.items);
+            self.cursor.reset(self.filtered_indices.len());
+            return;
+        }
         #[derive(Clone)]
         struct View {
             index: usize,
@@ -446,13 +477,32 @@ impl SettingsList {
             .map(|(i, item)| View {
                 index: i,
                 label: match item.keywords.as_deref().filter(|k| !k.is_empty()) {
+                    Some(keywords) if item.found_only => keywords.to_string(),
                     Some(keywords) => format!("{} {keywords}", item.label),
                     None => item.label.clone(),
                 },
             })
             .collect();
-        let filtered = fuzzy_filter(&views, query, |v| v.label.clone());
-        self.filtered_indices = filtered.into_iter().map(|v| v.index).collect();
+        let wanted = query.to_lowercase();
+        let mut filtered = views.clone();
+        filtered.retain(|v| v.label.to_lowercase().contains(&wanted));
+        if filtered.is_empty() {
+            filtered = fuzzy_filter(&views, query, |v| v.label.clone());
+        }
+        // A group gives way to its own rows when the search found some of them.
+        let shown: Vec<&SettingItem> = filtered.iter().map(|v| &self.items[v.index]).collect();
+        let holds = |group: &SettingItem| {
+            let inside = format!("{} › ", group.label);
+            shown
+                .iter()
+                .any(|item| item.found_only && item.label.starts_with(&inside))
+        };
+        let kept: Vec<usize> = filtered
+            .iter()
+            .map(|v| v.index)
+            .filter(|&i| self.items[i].found_only || !holds(&self.items[i]))
+            .collect();
+        self.filtered_indices = kept;
         self.cursor.reset(self.filtered_indices.len());
     }
 }
@@ -505,6 +555,7 @@ mod tests {
 
     fn item(id: &str, values: Vec<&str>) -> SettingItem {
         SettingItem {
+            found_only: false,
             keywords: None,
             value_suffix: None,
             id: id.to_string(),

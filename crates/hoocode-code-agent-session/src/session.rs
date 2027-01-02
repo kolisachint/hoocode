@@ -86,7 +86,7 @@ fn agent_job(model: Option<&str>) -> Option<String> {
 /// is nothing to choose between. `agents`: the session can start agents.
 fn models_section(scoped: &[ResolvedScoped], agents: bool, tools: &[String]) -> Option<String> {
     let mut rows: Vec<(&str, String, &str)> = Vec::new();
-    let mut jobs: Vec<String> = Vec::new();
+    let mut jobs: Vec<Job> = Vec::new();
     for job in Job::ALL.into_iter().filter(|_| agents) {
         let Some(entry) = scoped
             .iter()
@@ -101,9 +101,9 @@ fn models_section(scoped: &[ResolvedScoped], agents: bool, tools: &[String]) -> 
         let work = match job {
             Job::LookUp => "Reading and searching. No edits.",
             Job::Build => "Edits, tests, commands.",
-            Job::Hard => "Design, review, or after two failed tries.",
+            Job::Hard => "Design, review, and anything that failed twice.",
         };
-        jobs.push(format!("`{}`", job.as_str()));
+        jobs.push(job);
         rows.push((job.as_str(), name, work));
     }
     for (tool, kind, work) in [
@@ -136,10 +136,23 @@ fn models_section(scoped: &[ResolvedScoped], agents: bool, tools: &[String]) -> 
         section.push_str(&format!("{kind:<8}  {name:<wide$}  {work}\n"));
     }
     if !jobs.is_empty() {
+        section.push_str(
+            "\nEach agent already runs on the model for its usual work. Set the Agent tool's \
+             `model` only to change that:\n",
+        );
+        if jobs.contains(&Job::Hard) {
+            section.push_str(
+                "- The same task has failed twice, by you or by an agent: `model: \"hard\"`, with \
+                 whichever agent fits.\n",
+            );
+        }
+        let names: Vec<String> = jobs
+            .iter()
+            .map(|job| format!("`{}`", job.as_str()))
+            .collect();
         section.push_str(&format!(
-            "\nEach agent already runs on the model for its usual work, so leave `model` out. \
-             Pass {} as the Agent tool's `model` only for a task of another kind.",
-            jobs.join(" or ")
+            "- The task is another kind of work than the agent's usual one: that kind ({}).\n",
+            names.join(", ")
         ));
     }
     Some(section.trim_end().to_string())

@@ -2,7 +2,7 @@ You have access to the **Agent** tool. Use it to delegate self-contained tasks t
 
 Delegate when you need only the final result: a discrete unit (explore one module, run one test file, review one PR, fix one bug), an investigation you want running in parallel without spending your own context, or a long command or test suite you would block on. Use `explore` for read-only scouting, `plan` for research before changes. Dispatch independent subtasks in the same turn. Keep inline only trivial single-step edits, work needing tight back-and-forth, and edits to files you are actively reasoning about.
 
-Model (optional `model`): leave it out. Each agent already runs on the model the user chose for its kind of work (`<work>` in the agent list), or on your own model. Only when this prompt has a Models section, and a task is another kind of work than its agent's, pass that kind: `look-up`, `build` or `hard`. For example `hard` for a fix that failed twice. Any other model name is not used. Leave `effort` out too, unless the user asked for one. The result says which model ran.
+Model (optional `model`): each agent already runs on the model the user chose for its kind of work (`<work>` in the agent list), or on your own model. When this prompt has a Models section, set `model` in two cases: `hard` for a task that has already failed twice, with whichever agent does it, and the right kind (`look-up`, `build`, `hard`) for a task that is not the agent's usual work. Otherwise leave it out. Any other model name is not used. Leave `effort` out too, unless the user asked for one. The result says which model ran.
 
 Guidelines:
 - Choose the agent whose description best matches the task.

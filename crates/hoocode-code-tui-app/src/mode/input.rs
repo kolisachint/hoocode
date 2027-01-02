@@ -289,6 +289,14 @@ impl Component for CustomEditor {
     }
 }
 
+/// Commands that work and that the menu does not offer: it lists one only once
+/// its whole name is typed, so enter runs what was typed.
+const TYPED_ONLY_COMMANDS: &[(&str, &str)] = &[
+    ("exit", "Quit hoocode"),
+    ("debug", "Write the screen and the messages to a debug log"),
+    ("scoped-models", "The old name of /model"),
+];
+
 /// `/model <prefix>` completions: the models with a login, fuzzy-matched on id and provider (so "opus anthropic" matches).
 fn model_argument_completions(
     session: &AgentSession,
@@ -800,6 +808,7 @@ impl Mode {
             .iter()
             .map(|c| {
                 CommandEntry::Slash(SlashCommand {
+                    typed_only: false,
                     name: c.name.to_string(),
                     description: Some(c.description.to_string()),
                     argument_hint: (c.name == "cd").then(|| "<path>".to_string()),
@@ -826,6 +835,14 @@ impl Mode {
                 })
             })
             .collect();
+        commands.extend(TYPED_ONLY_COMMANDS.iter().map(|(name, description)| {
+            CommandEntry::Slash(SlashCommand {
+                name: name.to_string(),
+                description: Some(description.to_string()),
+                typed_only: true,
+                ..Default::default()
+            })
+        }));
         let skill_commands = self.session.settings().enable_skill_commands();
         let (templates, skills): (Vec<_>, Vec<_>) = self
             .session
@@ -835,6 +852,7 @@ impl Mode {
             .partition(|info| info.source != "skill");
         for info in templates {
             commands.push(CommandEntry::Slash(SlashCommand {
+                typed_only: false,
                 description: prefix_autocomplete_description(info.description, &info.source_info),
                 name: info.name,
                 argument_hint: None,
@@ -864,6 +882,7 @@ impl Mode {
             commands.insert(
                 at,
                 CommandEntry::Slash(SlashCommand {
+                    typed_only: false,
                     description: prefix_autocomplete_description(
                         info.description,
                         &info.source_info,
@@ -891,6 +910,7 @@ impl Mode {
                 continue;
             }
             commands.push(CommandEntry::Slash(SlashCommand {
+                typed_only: false,
                 description: prefix_autocomplete_description(info.description, &info.source_info),
                 name: info.name,
                 argument_hint: None,
