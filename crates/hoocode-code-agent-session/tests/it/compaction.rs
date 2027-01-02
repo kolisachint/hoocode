@@ -77,11 +77,31 @@ fn compaction_entries(h: &Harness) -> usize {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_summary_that_saves_nothing_is_not_kept() {
+    let h = Harness::new(HarnessOptions::default());
+    h.set_responses(vec![text("one"), text("two"), text(&"long ".repeat(400))]);
+    for prompt in ["one", "two"] {
+        h.session
+            .prompt(prompt, PromptOptions::default())
+            .await
+            .unwrap();
+    }
+    let before = h.roles();
+    let error = h.session.compact(None, None).await.unwrap_err();
+    assert_eq!(
+        error.0,
+        hoocode_code_agent_session::compaction::SUMMARY_NO_SMALLER
+    );
+    assert_eq!(compaction_entries(&h), 0);
+    assert_eq!(h.roles(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn manually_compacts_with_a_generated_summary() {
     let h = Harness::new(HarnessOptions::default());
     h.set_responses(vec![text("one"), text("two"), text("summary from model")]);
     h.session
-        .prompt("one", PromptOptions::default())
+        .prompt(&"one ".repeat(200), PromptOptions::default())
         .await
         .unwrap();
     h.session

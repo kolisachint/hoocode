@@ -50,7 +50,12 @@ pub enum CompactionPlan {
 enum Applied {
     Ok(CompactionResult),
     Cancelled,
+    /// The summary was no smaller than what it stands for; it was not kept.
+    NoSmaller,
 }
+
+/// What `/compact` reports when its summary would have saved nothing.
+pub const SUMMARY_NO_SMALLER: &str = "The summary was no smaller, so nothing changed";
 
 const OVERFLOW_GAVE_UP: &str = "Context overflow recovery failed after one compact-and-retry attempt. Try reducing context or switching to a larger-context model.";
 
@@ -144,6 +149,7 @@ impl AgentSession {
         custom_instructions: Option<&str>,
         signal: &AbortSignal,
         mission_range: Option<(usize, usize)>,
+        reason: CompactionReason,
     ) -> Result<Applied, String> {
         let options = SummarizeOptions {
             // The provider registry's `streamSimple`, as summaries always used.
@@ -162,6 +168,14 @@ impl AgentSession {
         let generated = compact(preparation, model, custom_instructions, &options).await?;
         if signal.aborted() {
             return Ok(Applied::Cancelled);
+        }
+        // Asked for by a person, so nothing breaks without it: a summary that
+        // saves nothing would only lose detail.
+        let saves = generated
+            .tokens_after
+            .is_none_or(|after| after < generated.tokens_before);
+        if reason == CompactionReason::Manual && !saves {
+            return Ok(Applied::NoSmaller);
         }
         let messages = {
             let mut manager = self.session_manager();
@@ -224,7 +238,13 @@ impl AgentSession {
                     result: None,
                     aborted,
                     will_retry: false,
-                    error_message: (!aborted).then(|| format!("Compaction failed: {}", error.0)),
+                    error_message: (!aborted).then(|| {
+                        if error.0 == SUMMARY_NO_SMALLER {
+                            error.0.clone()
+                        } else {
+                            format!("Compaction failed: {}", error.0)
+                        }
+                    }),
                 });
             }
         }
@@ -274,12 +294,14 @@ impl AgentSession {
                 custom_instructions,
                 signal,
                 mission_range,
+                CompactionReason::Manual,
             )
             .await
             .map_err(AgentSessionError)?
         {
             Applied::Ok(result) => Ok(result),
             Applied::Cancelled => Err(AgentSessionError("Compaction cancelled".into())),
+            Applied::NoSmaller => Err(AgentSessionError(SUMMARY_NO_SMALLER.into())),
         }
     }
 
@@ -426,10 +448,19 @@ impl AgentSession {
             return self.end_auto(reason, false, None);
         };
         match self
-            .apply_compaction(&preparation, &model, api_key, headers, None, signal, None)
+            .apply_compaction(
+                &preparation,
+                &model,
+                api_key,
+                headers,
+                None,
+                signal,
+                None,
+                reason,
+            )
             .await
         {
-            Ok(Applied::Cancelled) => self.end_auto(reason, true, None),
+            Ok(Applied::Cancelled | Applied::NoSmaller) => self.end_auto(reason, true, None),
             Ok(Applied::Ok(result)) => {
                 self.emit(AgentSessionEvent::CompactionEnd {
                     reason,
