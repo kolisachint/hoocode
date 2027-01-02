@@ -212,7 +212,7 @@ pub fn parameters_schema() -> Value {
             "size": {
                 "type": "string",
                 "enum": ["1K", "2K", "4K"],
-                "description": "Resolution. Leave out (1K) unless the user wants a wallpaper, a print or high resolution. Not every model has 2K or 4K."
+                "description": "Resolution. Leave it out, for a web page too: it is then 1K, the one size every model makes. Set 2K or 4K only when the user's own words ask for it: a size, a print, a wallpaper. Not every model has them."
             }
         }
     })
