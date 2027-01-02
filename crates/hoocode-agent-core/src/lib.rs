@@ -194,6 +194,9 @@ struct Shared {
     listeners: Mutex<Vec<(usize, Listener)>>,
     /// The running prompt's abort signal (`activeRun`).
     active: Mutex<Option<AbortSignal>>,
+    /// What background calls run under. It outlives the run that started them:
+    /// [`Agent::abort_reply`] leaves it alone, [`Agent::abort`] aborts it too.
+    background: Mutex<AbortSignal>,
     idle: tokio::sync::Notify,
     hooks: Mutex<Hooks>,
 }
@@ -321,6 +324,7 @@ impl Agent {
                 state: Mutex::new(state),
                 listeners: Mutex::new(Vec::new()),
                 active: Mutex::new(None),
+                background: Mutex::new(AbortSignal::new()),
                 idle: tokio::sync::Notify::new(),
                 hooks: Mutex::new(Hooks {
                     stream_fn: options.stream_fn,
@@ -564,12 +568,37 @@ impl Agent {
         self.shared.active.lock().unwrap().clone()
     }
 
-    /// Abort the current run, if one is active. The signal reaches the
-    /// provider stream (which ends with `stopReason: "aborted"`) and the tools.
+    /// Abort the current run, if one is active, and the background calls. The
+    /// signal reaches the provider stream (which ends with `stopReason: "aborted"`)
+    /// and the tools.
     pub fn abort(&self) {
+        // Background first: a run that waits on them then sees both aborted.
+        self.abort_background();
+        self.abort_reply();
+    }
+
+    /// Abort the reply only. Background calls keep running, and their results
+    /// reach the next run.
+    pub fn abort_reply(&self) {
         if let Some(signal) = self.signal() {
             signal.abort();
         }
+    }
+
+    /// Abort the background calls, also those a run that ended left behind. The
+    /// reply goes on.
+    pub fn abort_background(&self) {
+        self.shared.background.lock().unwrap().abort();
+    }
+
+    /// The signal for the background calls of a run about to start: a fresh one
+    /// when the last was aborted.
+    fn background_signal(&self) -> AbortSignal {
+        let mut signal = self.shared.background.lock().unwrap();
+        if signal.aborted() {
+            *signal = AbortSignal::new();
+        }
+        signal.clone()
     }
 
     /// Abort the current run because the session is ending (quit, shutdown),
@@ -781,6 +810,7 @@ impl Agent {
         config.on_response = settings.on_response;
         config.api_key = settings.api_key;
         config.signal = Some(signal);
+        config.background_signal = Some(self.background_signal());
         config.permission_gate = hooks.permission_gate;
         config.on_background_task_count_change = hooks.on_background_task_count_change;
         config.message_queued = Some(self.message_queued.clone());
