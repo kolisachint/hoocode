@@ -67,7 +67,7 @@ The model can hand work to a fresh session with `SessionSpawn`. Before it starts
 you see the brief (Goal, Decisions, Dead ends, Next step) in the approval card, and
 what will run unattended: the tools your `auto_allow` setting approves without asking.
 The new session runs on its own in this folder and outlives hoocode. It returns
-nothing to the session that started it. The task panel's **Detached** tab lists each
+nothing to the session that started it. The task pane lists each
 one as `detached  <goal>  <status>`, with status `running`, `parked`, `done` or
 `failed: <reason>`. A call that needs approval parks the run until you open it with
 `hoocode --session <path>` (the path is on its row) and answer yes, no, or approve
