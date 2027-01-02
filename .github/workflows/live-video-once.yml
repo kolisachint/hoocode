@@ -1,7 +1,7 @@
 name: Live video once
 
-# Throwaway branch, never merged. This push only looks: is there a Magic Hour key, and does the
-# free estimate accept it? Nothing is created and nothing is charged.
+# Throwaway branch, never merged. One real 5 second video (120 credits at most), asked for by the
+# owner. It runs on the published release. Do not re-run: every run can charge again.
 
 on:
   push:
@@ -10,35 +10,23 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: live-video-once
+
 jobs:
-  look:
+  video:
+    if: github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    env:
-      K1: ${{ secrets.MAGIC_HOUR_API_KEY }}
-      K2: ${{ secrets.MAGICHOUR_API_KEY }}
-      K3: ${{ secrets.MAGIC_HOUR_KEY }}
-      K4: ${{ secrets.MAGICHOUR_KEY }}
-      K5: ${{ secrets.MAGIC_HOUR }}
-      K6: ${{ secrets.MAGICHOUR }}
-      K7: ${{ secrets.MAGIC_HOUR_API }}
-      K8: ${{ secrets.MAGIC_API_KEY }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - name: Which name holds a key, and does the free estimate take it
+      - name: Install the published release
         run: |
-          python3 - <<'PY'
-          import os, sys, urllib.parse
-          sys.path.insert(0, "scripts/live")
-          import check_video_models as c
-          names = ["MAGIC_HOUR_API_KEY", "MAGICHOUR_API_KEY", "MAGIC_HOUR_KEY", "MAGICHOUR_KEY",
-                   "MAGIC_HOUR", "MAGICHOUR", "MAGIC_HOUR_API", "MAGIC_API_KEY"]
-          found = [(n, os.environ.get(f"K{i}", "")) for i, n in enumerate(names, 1)]
-          found = [(n, k) for n, k in found if k]
-          print("secrets set:", [n for n, _ in found] or "none of the names tried")
-          for name, key in found:
-              print(name, "clean:", key == key.strip() and "=" not in key)
-              q = urllib.parse.urlencode({"tool": "text-to-video", "model": c.MODEL,
-                  "resolution": c.RESOLUTION, "end_seconds": 5, "audio": "false"})
-              print("estimate:", c.api(key.strip(), f"/estimate/video?{q}"))
-          PY
+          curl -fsSL https://kolisachint.github.io/hoocode/install.sh | sh -s -- --version v1.0.31
+          "$HOME/.hoocode/bin/hoocode" --version
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg tmux >/dev/null
+      - name: One video on Muse Ember 1.1
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          MAGIC_HOUR_API_KEY: ${{ secrets.MAGIC_HOUR_KEY }}
+        run: python3 scripts/live/live_video_once.py "$HOME/.hoocode/bin/hoocode" opencode-go/muse-ember-1.1
