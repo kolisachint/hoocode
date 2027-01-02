@@ -36,9 +36,9 @@ use crate::runtime::Diagnostics;
 /// call is never asked, so a plugin tool named `WebFetch` gets only this one prompt per origin.
 const NET_TOOL: &str = "WebFetch";
 
-/// Internal (not in `--help`, tests only): when set to exactly `1`, the WASM host lets loopback
-/// addresses through its SSRF block, so an integration test can serve a plugin's request from a
-/// local server. It is read from the process environment only, never from plugin config, so a
+/// Internal (not in `--help`, tests only): when set to exactly `1`, the WASM host and the
+/// built-in web tools let loopback addresses through the SSRF block, so an integration test can
+/// serve a request from a local server. It is read from the process environment only, never from plugin config, so a
 /// plugin cannot switch it on. Never set it anywhere else.
 pub const INTERNAL_WASM_LOOPBACK_ENV: &str = "HOOCODE_INTERNAL_WASM_ALLOW_LOOPBACK";
 
@@ -210,12 +210,16 @@ fn new_host(
     trust: &hoocode_ai_util::tls::TrustedCas,
 ) -> Result<WasmHost, WasmError> {
     let host = WasmHost::new(cache_dir.to_path_buf())?.with_tls_trust(trust)?;
-    let allow = loopback_switch_on(std::env::var_os(INTERNAL_WASM_LOOPBACK_ENV).as_deref());
-    Ok(if allow {
+    Ok(if loopback_allowed() {
         host.with_loopback_allowed()
     } else {
         host
     })
+}
+
+/// Whether this process was started with the test-only loopback switch.
+pub(crate) fn loopback_allowed() -> bool {
+    loopback_switch_on(std::env::var_os(INTERNAL_WASM_LOOPBACK_ENV).as_deref())
 }
 
 /// Whether a value of [`INTERNAL_WASM_LOOPBACK_ENV`] turns the switch on: exactly `1`.
@@ -341,6 +345,16 @@ impl ToolNetGate {
             .clone()
     }
 
+    /// Marks the origin of `url` as allowed: the user was already asked about it.
+    pub(crate) fn allow(&self, url: &str) {
+        if let Some(origin) = origin_of(url) {
+            self.decisions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(origin, Ok(()));
+        }
+    }
+
     fn ask(&self, url: &str) -> Result<(), String> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         let call = AgentToolCall {
@@ -375,6 +389,12 @@ impl NetGate for ToolNetGate {
         let decision = self.ask(url);
         decisions.insert(origin, decision.clone());
         decision
+    }
+}
+
+impl hoocode_code_tool_web::WebGate for ToolNetGate {
+    fn check(&self, url: &str) -> Result<(), String> {
+        NetGate::check(self, url)
     }
 }
 

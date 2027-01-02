@@ -4,7 +4,7 @@
 //! the image model is a scripted OpenAI Responses endpoint in this file, so no real provider or
 //! image is ever touched. Covers an allowed call (file in `images/`, the model is told, no base64
 //! in the session or a later chat request), a refused one without `auto_allow`, a friendly error
-//! for a bad call, and print mode having no `Image` tool.
+//! for a bad call, and print mode and a subagent, where the image is ready before the run ends.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -428,9 +428,15 @@ fn an_edit_without_a_source_gets_a_friendly_error_and_no_request() {
     );
 }
 
-/// Print mode: the `Image` tool is not in the schema sent to the model, even with the setting on.
-#[test]
-fn print_mode_has_no_image_tool_even_with_the_setting_on() {
+/// What one `hoocode -p start` run did: its HOME, and the requests each model got.
+struct Printed {
+    home: PathBuf,
+    chat: Vec<String>,
+    images: Vec<String>,
+    _root: tempfile::TempDir,
+}
+
+fn print_run(auto_allow: bool, script: Vec<Value>, edit: impl FnOnce(&mut Value)) -> Printed {
     let root = tempfile::Builder::new()
         .prefix("image-tool-print-")
         .tempdir()
@@ -439,9 +445,13 @@ fn print_mode_has_no_image_tool_even_with_the_setting_on() {
     let (home, work) = (base.join("home"), base.join("work"));
     fs::create_dir_all(home.join(".hoocode")).unwrap();
     fs::create_dir_all(&work).unwrap();
-    let chat = MockLlm::start(vec![json!({"text": "hi"})]);
-    let images = ImageMock::start(Vec::new());
-    write_config(&home, &chat, &images, true);
+    let chat = MockLlm::start(script);
+    let images = ImageMock::start(image_events());
+    write_config(&home, &chat, &images, auto_allow);
+    let path = home.join(".hoocode/settings.json");
+    let mut settings = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    edit(&mut settings);
+    fs::write(&path, settings.to_string()).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_hoocode"))
         .args([
             "--offline",
@@ -466,16 +476,88 @@ fn print_mode_has_no_image_tool_even_with_the_setting_on() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let requests = chat.requests();
-    let first = requests.first().expect("one chat request");
-    let body: Value = serde_json::from_str(first).expect("request json");
-    let names: Vec<&str> = body["body"]["tools"]
+    let images = images.requests.lock().expect("log").clone();
+    Printed {
+        home,
+        chat: chat.requests(),
+        images,
+        _root: root,
+    }
+}
+
+/// The tool names of a chat request.
+fn offered(request: &str) -> Vec<String> {
+    let request: Value = serde_json::from_str(request).expect("request json");
+    request["body"]["tools"]
         .as_array()
-        .expect("tools")
-        .iter()
-        .filter_map(|t| t["function"]["name"].as_str())
-        .collect();
-    assert!(names.contains(&"Read"), "{names:?}");
-    assert!(!names.contains(&"Image"), "{names:?}");
-    assert!(images.requests.lock().expect("log").is_empty());
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t["function"]["name"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// `Image` is a core tool: print mode has it with no setting and no image model set, from the
+/// login alone. The image is made in the background, and the run does not end before it is ready.
+#[test]
+fn print_mode_makes_an_image_with_no_setup() {
+    let run = print_run(
+        true,
+        vec![
+            image_call(json!({"action": "create", "prompt": "a red fox"})),
+            json!({"text": "queued"}),
+            json!({"text": "the fox is ready"}),
+        ],
+        |settings| *settings = json!({}),
+    );
+    assert!(offered(&run.chat[0]).contains(&"Image".to_owned()));
+    assert_eq!(run.images.len(), 1, "{:?}", run.images);
+    assert!(find_file(&run.home, "img-1.png").is_some());
+    assert!(
+        run.chat.iter().any(|r| r.contains("img-1 done")),
+        "the model was told"
+    );
+}
+
+/// A subagent has it too, and its run also waits for the image.
+#[test]
+fn a_subagent_makes_an_image() {
+    let run = print_run(
+        true,
+        vec![
+            json!({"tool_calls": [{"name": "Agent", "arguments": {
+                "subagent_type": "general-purpose", "description": "draw a fox",
+                "prompt": "draw a fox", "background": false,
+                "model": "mock/mock-model",
+            }}]}),
+            image_call(json!({"action": "create", "prompt": "a red fox"})),
+            json!({"text": "queued"}),
+            json!({"text": "the fox is ready"}),
+            json!({"text": "done"}),
+        ],
+        |_| {},
+    );
+    assert!(offered(&run.chat[1]).contains(&"Image".to_owned()));
+    assert_eq!(run.images.len(), 1, "{:?}", run.images);
+    assert!(find_file(&run.home, "img-1.png").is_some());
+}
+
+/// With nobody there to say yes, no image is made and nothing is spent. Turned off, the tool is
+/// not offered at all.
+#[test]
+fn print_mode_needs_a_yes_and_follows_the_setting() {
+    let run = print_run(
+        false,
+        vec![
+            image_call(json!({"action": "create", "prompt": "a red fox"})),
+            json!({"text": "ok"}),
+        ],
+        |_| {},
+    );
+    assert!(offered(&run.chat[0]).contains(&"Image".to_owned()));
+    assert!(run.images.is_empty(), "an image request was sent");
+
+    let run = print_run(true, vec![json!({"text": "hi"})], |settings| {
+        settings["enableImage"] = json!(false);
+    });
+    assert!(!offered(&run.chat[0]).contains(&"Image".to_owned()));
 }

@@ -24,6 +24,10 @@ use std::collections::HashMap;
 
 /// Current process depth (suffix of `HOOCODE_SUBAGENT_DEPTH`).
 pub const SUBAGENT_DEPTH_ENV: &str = "SUBAGENT_DEPTH";
+
+/// The root session's model (suffix of `HOOCODE_SUBAGENT_TIER_BASE`), which `fast`, `standard` and
+/// `capable` are read against at every depth. Read only by a process with a depth.
+pub const SUBAGENT_TIER_BASE_ENV: &str = "SUBAGENT_TIER_BASE";
 /// Tree-wide max depth (suffix of `HOOCODE_SUBAGENT_MAX_DEPTH`).
 pub const SUBAGENT_MAX_DEPTH_ENV: &str = "SUBAGENT_MAX_DEPTH";
 /// Root pool concurrency (suffix of `HOOCODE_SUBAGENT_CONCURRENCY`).
@@ -218,4 +222,12 @@ pub fn tool_allowlist_needs_mcp(tools: Option<&[String]>) -> bool {
     tools.iter().any(|t| {
         hoocode_agent_types::ToolSelector::parse(t).is_ok_and(|selector| selector.may_match_mcp())
     })
+}
+
+/// The root session's model, when this process is a subagent of it.
+pub fn inherited_tier_base(env: &impl SubagentEnv) -> Option<String> {
+    if current_subagent_depth(env) == 0 {
+        return None;
+    }
+    env.var(SUBAGENT_TIER_BASE_ENV).filter(|v| !v.is_empty())
 }

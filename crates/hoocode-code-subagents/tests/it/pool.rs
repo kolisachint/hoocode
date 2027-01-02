@@ -836,7 +836,7 @@ fn write_project_agent(cwd: &Path, name: &str, content: &str) {
     std::fs::write(dir.join(format!("{name}.md")), content).unwrap();
 }
 
-const ORCHESTRATOR: &str = "---\nname: orchestrator\ndescription: Breaks work into subtasks and delegates each.\ntools: Read, CodeSearch\ndelegate: true\n---\nDelegate subtasks via the Agent tool.\n";
+const ORCHESTRATOR: &str = "---\nname: orchestrator\ndescription: Breaks work into subtasks and delegates each.\ntools: Read, Shell\ndelegate: true\n---\nDelegate subtasks via the Agent tool.\n";
 
 async fn run_with_cap(cwd: &Path, agent: &str, max_depth: &str) -> Vec<String> {
     let p = SubagentPool::new(SubagentPoolOptions {
@@ -864,7 +864,7 @@ async fn a_delegate_agent_gets_task_tools_when_nesting_is_permitted() {
     let argv = run_with_cap(dir.path(), "orchestrator", "2").await;
     assert!(argv.contains(&"--enable-subagents".to_string()));
     let tools = arg_after(&argv, "--tools").unwrap();
-    assert_eq!(tools, "Read,CodeSearch,Agent,AgentOutput");
+    assert_eq!(tools, "Read,Shell,Agent,AgentOutput");
 }
 
 #[tokio::test]
@@ -873,7 +873,7 @@ async fn a_delegate_agent_gets_no_task_tools_at_the_default_cap() {
     write_project_agent(dir.path(), "orchestrator", ORCHESTRATOR);
     let argv = run_with_cap(dir.path(), "orchestrator", "1").await;
     assert!(!argv.contains(&"--enable-subagents".to_string()));
-    assert_eq!(arg_after(&argv, "--tools").unwrap(), "Read,CodeSearch");
+    assert_eq!(arg_after(&argv, "--tools").unwrap(), "Read,Shell");
 }
 
 #[tokio::test]
@@ -898,7 +898,7 @@ async fn forwards_an_agents_disallowed_tools() {
     write_project_agent(
         dir.path(),
         "limited",
-        "---\nname: limited\ndescription: restricted agent.\ntools: Read, CodeSearch, Shell\ndisallowedTools: Shell\n---\nbody",
+        "---\nname: limited\ndescription: restricted agent.\ntools: Read, Edit, Shell\ndisallowedTools: Shell\n---\nbody",
     );
     let argv = run_with_cap(dir.path(), "limited", "1").await;
     let denied = arg_after(&argv, "--disallowed-tools").unwrap_or_default();
@@ -1225,7 +1225,7 @@ async fn a_project_agent_overrides_the_builtin_prompt_tools_and_model() {
     );
     assert_eq!(
         arg_after(&argv, "--tools").as_deref(),
-        Some("Read,CodeSearch")
+        Some("Read,Shell:read-only")
     );
     assert_eq!(arg_after(&argv, "--model").as_deref(), Some("pinned-model"));
     p.dispose();
@@ -1239,7 +1239,7 @@ async fn uses_the_builtin_agents_frontmatter_tool_allowlist() {
     let argv = read_argv(dir.path());
     assert_eq!(
         arg_after(&argv, "--tools").as_deref(),
-        Some("Read,CodeSearch")
+        Some("Read,Shell:read-only")
     );
     p.dispose();
 }
@@ -1269,10 +1269,7 @@ async fn spawns_a_claude_format_agent_with_its_prompt_tools_and_model() {
     assert!(arg_after(&argv, "--system-prompt")
         .unwrap()
         .contains("You are a security reviewer."));
-    assert_eq!(
-        arg_after(&argv, "--tools").as_deref(),
-        Some("Read,CodeSearch,Shell")
-    );
+    assert_eq!(arg_after(&argv, "--tools").as_deref(), Some("Read,Shell"));
     assert_eq!(arg_after(&argv, "--model").as_deref(), Some("sonnet"));
     p.dispose();
 }
@@ -1408,6 +1405,10 @@ fn fallback_error_matches_region_rejections() {
     )));
     assert!(SubagentPool::is_inherited_model_fallback_error(&failed(
         "region restricted"
+    )));
+    // OpenCode, seen live on 2027-01-02: the workspace has the model switched off.
+    assert!(SubagentPool::is_inherited_model_fallback_error(&failed(
+        "Task failed: 403 Model access is disabled for gpt-5.4-mini in this workspace."
     )));
 }
 

@@ -260,7 +260,7 @@ fn rpc_denies_a_gated_call_that_needs_approval_with_a_message() {
                 reason.starts_with("Tool \"Shell\" needs approval"),
                 "{reason}"
             );
-            assert!(reason.contains("rpc mode denies it"), "{reason}");
+            assert!(reason.contains("say so in your answer"), "{reason}");
             assert!(reason.contains("auto_allow for mode \"build\""), "{reason}");
         }
         v => panic!("{v:?}"),

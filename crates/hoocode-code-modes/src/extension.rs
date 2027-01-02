@@ -9,6 +9,7 @@ use crate::plan::{
     parse_goal_args, parse_grill_target, plan_path, GrillTarget, PlanLoad,
 };
 use crate::prompts::{default_mode_prompt, DEFAULT_MODE};
+use hoocode_agent_types::{upgrade_allow_list, READ_ONLY_SHELL};
 pub use hoocode_code_agent_session::NotifyLevel;
 use hoocode_code_agent_session::{
     CommandFuture, ExtensionCommandInfo, ExtensionHooks, ExtensionUiRequest, SessionEvent,
@@ -119,6 +120,23 @@ pub struct ModeSession {
     pub mode_search_paths: Vec<String>,
 }
 
+/// The names to activate for an `enabled_tools` list: a read-only Shell entry (or the removed
+/// `CodeSearch`) activates `Shell`. The permission gate applies the read-only limit.
+fn active_names(entries: Vec<String>) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for entry in upgrade_allow_list(entries) {
+        let name = if entry.eq_ignore_ascii_case(READ_ONLY_SHELL) {
+            "Shell".to_owned()
+        } else {
+            entry
+        };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
 /// `session_start`: resolve the mode from `hoo-config.json` (skipped in light
 /// mode and inside a spawned subagent, which carries its own prompt).
 pub fn resolve_active_mode(session: &ModeSession, config: &HooConfig) -> ActiveMode {
@@ -137,7 +155,9 @@ pub fn resolve_active_mode(session: &ModeSession, config: &HooConfig) -> ActiveM
     ActiveMode {
         system_prompt: raw.map(|p| p.replace("{{PLAN_PATH}}", &rel_plan)),
         plan_path: Some(plan),
-        enabled_tools: config::mode_list(config, &mode, "enabled_tools").filter(|t| !t.is_empty()),
+        enabled_tools: config::mode_list(config, &mode, "enabled_tools")
+            .filter(|t| !t.is_empty())
+            .map(active_names),
         mode,
     }
 }
@@ -469,4 +489,19 @@ fn mode_commands_source_info() -> serde_json::Value {
         "scope": "temporary",
         "origin": "top-level",
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A mode written for an older hoocode keeps its tools: the search becomes Shell, which the
+    /// permission gate then limits to reading.
+    #[test]
+    fn a_mode_that_listed_the_search_tool_activates_shell() {
+        let names = |list: &[&str]| active_names(list.iter().map(|s| s.to_string()).collect());
+        assert_eq!(names(&["Read", "CodeSearch"]), ["Read", "Shell"]);
+        assert_eq!(names(&["Read", "Shell:read-only"]), ["Read", "Shell"]);
+        assert_eq!(names(&["CodeSearch", "Shell", "Edit"]), ["Shell", "Edit"]);
+    }
 }

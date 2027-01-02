@@ -36,8 +36,9 @@ use tokio::sync::{mpsc, oneshot};
 use crate::agent_log::agent_log;
 use crate::clearance::{ensure_response_line_full, response_line, NO_UI_REASON};
 use crate::depth::{
-    current_subagent_depth, resolve_max_subagent_depth, tool_allowlist_needs_mcp,
-    DEFER_MCP_SCHEMAS_ENV, SUBAGENT_DEPTH_ENV, SUBAGENT_SKIP_MCP_ENV,
+    current_subagent_depth, inherited_tier_base, resolve_max_subagent_depth,
+    tool_allowlist_needs_mcp, DEFER_MCP_SCHEMAS_ENV, SUBAGENT_DEPTH_ENV, SUBAGENT_SKIP_MCP_ENV,
+    SUBAGENT_TIER_BASE_ENV,
 };
 use crate::dispatch::DispatchEvaluator;
 use crate::events::{classify_subagent_line, SubagentStdoutLine};
@@ -72,6 +73,8 @@ static INHERITED_MODEL_FALLBACK_ERROR: LazyLock<Regex> = LazyLock::new(|| {
         r#"usage[_\s-]?limit|subscription|quota|rate.?limit|too many requests|429|insufficient|"#,
         r#"out of credit|credit balance|billing|payment required|402|"#,
         r#"model[^\n]*(not found|unavailable|not available|not supported|does not exist|invalid|unsupported)|"#,
+        // Access switched off for the workspace, or a model the provider retired.
+        r#"model access[^\n]{0,16}(disabled|denied)|has been deprecated|"#,
         r#"no api key|no auth configured|authentication|unauthorized|forbidden|permission"#,
         // region / geo-fencing: the catalog lists models the account cannot call.
         r#"|requires?[^\n]{0,24}regions?|region[^\n]{0,16}(not available|unsupported|restricted)|"#,
@@ -1256,7 +1259,11 @@ impl PoolInner {
             .filter(|m| !m.is_empty() && m != MODEL_INHERIT);
         let scope = self.state().scope.clone();
         select_model(
-            &ModelRequest { pin, ..request },
+            &ModelRequest {
+                pin,
+                tier_base: inherited_tier_base(&self.env),
+                ..request
+            },
             self.settings.as_ref(),
             &self.available_models,
             &scope,
@@ -1595,6 +1602,11 @@ impl PoolInner {
             format!("{CHILD_ENV_PREFIX}{SUBAGENT_DEPTH_ENV}"),
             depth.to_string(),
         );
+        let tier_base = format!("{CHILD_ENV_PREFIX}{SUBAGENT_TIER_BASE_ENV}");
+        match inherited_tier_base(&self.env).or_else(|| task.inherited_model.clone()) {
+            Some(model) => env.insert(tier_base, model),
+            None => env.remove(&tier_base),
+        };
         // The resolved Shell default (env, then `subagentShellTimeoutSeconds`,
         // then 1200 s), so the child's Shell tool and this process's stall
         // bound agree. The child reads it from its environment.
@@ -2452,6 +2464,7 @@ impl PoolInner {
                 ask: if fallback { None } else { task.model.clone() },
                 effort: task.effort.clone(),
                 pin: None,
+                tier_base: None,
                 inherited: task.inherited_model.clone().filter(|m| !m.is_empty()),
             },
             !fallback,
@@ -2873,6 +2886,27 @@ mod child_env_tests {
             assert!(!child.contains_key(name), "{name} must be stripped");
         }
         assert_eq!(child.get("PATH").map(String::as_str), Some("/usr/bin"));
+    }
+
+    /// The root's model travels down the chain, and a process with no depth ignores a stray one.
+    #[tokio::test]
+    async fn the_tier_base_is_the_roots_model_at_every_depth() {
+        let base = "HOOCODE_SUBAGENT_TIER_BASE";
+        let task = SubagentPoolTask {
+            task_id: "t1".to_owned(),
+            inherited_model: Some("p/session".to_owned()),
+            ..Default::default()
+        };
+        let env = |pairs: &[(&str, &str)]| -> HashMap<String, String> {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        let root = pool_with_env(env(&[(base, "p/stray")]));
+        assert_eq!(root.inner.child_env(&task)[base], "p/session");
+        let nested = pool_with_env(env(&[(base, "p/root"), ("HOOCODE_SUBAGENT_DEPTH", "1")]));
+        assert_eq!(nested.inner.child_env(&task)[base], "p/root");
     }
 }
 

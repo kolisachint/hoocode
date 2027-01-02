@@ -1,7 +1,7 @@
 ---
 name: plugin-authoring
 description: How to author a portable, reusable hoocode plugin. Covers when a capability is worth extracting, how to name and describe it so it triggers again, and what makes it portable across repos and machines. Use before calling ProposePlugin, or when deciding whether a recipe you just completed is worth keeping.
-allowed-tools: Read, Write, Edit, CodeSearch
+allowed-tools: Read, Write, Edit, Shell
 ---
 
 # Authoring a plugin

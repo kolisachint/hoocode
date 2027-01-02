@@ -1,0 +1,40 @@
+[package]
+name = "hoocode-code-browser"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "The built-in browser of the hoocode coding agent: one shared Chromium per session, one tab lease per agent, driven through the external agent-browser program"
+readme = "README.md"
+
+[package.metadata.hoocode]
+publish = false
+
+[lib]
+# This crate has no doctests; skip the rustdoc test build (build-speed D4).
+doctest = false
+
+[[bin]]
+name = "hoo-browser"
+path = "src/bin/hoo-browser.rs"
+test = false
+
+# The helper listens on a Unix socket; off Unix the crate is empty.
+[target.'cfg(unix)'.dependencies]
+base64 = { workspace = true }
+bytes = { workspace = true }
+hoocode-ai-util = { workspace = true }
+hoocode-runtime = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true, features = ["server"] }
+hyper-util = { workspace = true, features = ["service"] }
+libc = { workspace = true }
+rand = { workspace = true }
+rmcp = { workspace = true, features = ["server", "transport-streamable-http-client-unix-socket", "transport-streamable-http-server"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }

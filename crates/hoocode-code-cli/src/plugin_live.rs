@@ -14,6 +14,7 @@ use hoocode_code_mcp::PluginServers;
 use hoocode_code_settings::SettingsManager;
 use hoocode_code_tool_api::ToolDefinition;
 
+use crate::bundled;
 use crate::ext_tools;
 use crate::native_child::ChildNativeState;
 use crate::native_tools::{self, NativeHolder};
@@ -49,7 +50,8 @@ pub(crate) struct PluginToolSource {
 
 impl PluginSource for PluginToolSource {
     fn generation(&self) -> u64 {
-        hoocode_code_plugins::generation()
+        self.switches()
+            .generation(hoocode_code_plugins::generation())
     }
 
     fn auto_activate(&self) -> bool {
@@ -60,15 +62,29 @@ impl PluginSource for PluginToolSource {
         if !self.ext {
             return (Vec::new(), Vec::new());
         }
-        let set = hoocode_code_plugins::current();
+        let on = self.switches();
+        let (set, replaced) = bundled::effective(&hoocode_code_plugins::current(), on);
         let mut diagnostics = Diagnostics::new();
+        // A subagent repeats nothing the main session has said.
+        if !self.subagent {
+            diagnostics.extend(
+                replaced
+                    .into_iter()
+                    .map(|line| (crate::args::DiagnosticKind::Warning, line)),
+            );
+        }
         // Copy the config values out, then release the settings lock before any component is
         // compiled or loaded.
         let configs = {
             let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner());
             ext_tools::plugin_configs(&set, &settings)
         };
-        let tools = Vec::new();
+        // The built-in web tools come first, so no plugin can take their names.
+        let mut tools = if on.web {
+            bundled::web_tools(self.gate.clone(), self.settings.clone())
+        } else {
+            Vec::new()
+        };
         // Tier C native helpers (PL-18): bare names with the same collision rules, trusted-only.
         // First in load order wins across tiers: each plugin registers its WASM tools then its
         // native tools before the next plugin is considered, so an earlier plugin's native tool
@@ -77,7 +93,6 @@ impl PluginSource for PluginToolSource {
         // this process has a parent channel to ask EnsureHelper through: without a relay
         // every call would fail, so no shared tool is offered. Plain plugin MCP tools and
         // non-shared helpers stay absent, like the plugin MCP servers.
-        let mut tools = tools;
         let holder = self.native.clone();
         // Without tier C (the app-server) the holder is never synced: no
         // supervisor, and no hint publishing below.
@@ -119,6 +134,7 @@ impl PluginSource for PluginToolSource {
             crate::native_tools::publish_hints(&hint_entries);
         }
         let mut taken_acc: Vec<(String, ToolOrigin)> = taken.to_vec();
+        taken_acc.extend(tools.iter().map(|t| (t.name.clone(), t.origin.clone())));
         for plugin in &set.plugins {
             let single = hoocode_code_plugins::PluginSet {
                 plugins: vec![plugin.clone()],
@@ -179,8 +195,14 @@ impl PluginToolSource {
         if self.subagent {
             Vec::new()
         } else {
-            hoocode_code_plugins::current().mcp_servers()
+            bundled::effective(&hoocode_code_plugins::current(), self.switches())
+                .0
+                .mcp_servers()
         }
+    }
+
+    fn switches(&self) -> bundled::Switches {
+        bundled::Switches::of(&self.settings.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }
 
@@ -322,6 +344,42 @@ mod tests {
         hoocode_code_plugins::set_current(hoocode_code_plugins::PluginSet::default());
         assert!(hoocode_code_plugins::generation() > before);
         assert!(source(false).mcp_hub().is_none());
+    }
+
+    /// The `/settings` switches reach a running session as a plugin change does: each one moves
+    /// the generation, and the next build adds or drops its tools.
+    #[test]
+    fn the_built_in_groups_follow_their_switches() {
+        hoocode_code_plugins::set_current(hoocode_code_plugins::PluginSet::default());
+        let source = source(true);
+        let names = || -> Vec<String> {
+            let (tools, notices) = source.tools(&[]);
+            assert!(notices.is_empty(), "{notices:?}");
+            tools.iter().map(|t| t.name.clone()).collect()
+        };
+        let set = |web: bool, browser: bool| {
+            let before = source.generation();
+            let mut settings = source.settings.lock().unwrap();
+            settings.set_enable_web(web);
+            settings.set_enable_browser(browser);
+            drop(settings);
+            assert_ne!(source.generation(), before);
+        };
+        assert!(names().is_empty());
+        set(true, false);
+        assert_eq!(names(), ["WebFetch", "WebSearch"]);
+        #[cfg(unix)]
+        {
+            set(false, true);
+            assert_eq!(names().len(), 8);
+            assert!(names().iter().all(|n| n.starts_with("browser_")));
+            assert_eq!(
+                hoocode_code_permissions::native_hint_for("hoo-browser", "browser_eval"),
+                Some(hoocode_code_permissions::NativeToolHint::Dangerous)
+            );
+        }
+        set(false, false);
+        assert!(names().is_empty());
     }
 
     /// A plugin fixture with one tier C helper: `tool_name` with `permission`,

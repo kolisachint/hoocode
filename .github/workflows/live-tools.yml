@@ -1,0 +1,114 @@
+name: Live tools
+
+# The built-in tools against the real world, on the binary a user would install: real pages and
+# a real Chrome with a scripted model, then a real model (scripts/eval/live_tools.py), then the
+# terminal screens with it (scripts/eval/live_screens.sh). Never part of ci.yml, because it
+# depends on other people's servers and spends the key's quota.
+#
+# Starts when the label ci:live-tools is added to a pull request, or by hand. The model parts
+# need the repository secret OPENCODE_API_KEY and are skipped without it, so they are skipped
+# on a fork's pull request, which gets no secrets. Nothing can make or pay for media.
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Model cases to run, comma-separated (all when empty)"
+        default: ""
+      repeat:
+        description: "Times to run each model case"
+        default: "3"
+
+concurrency:
+  group: live-tools-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ci:live-tools'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TARGET: x86_64-unknown-linux-musl
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: mozilla-actions/sccache-action@v0.0.11
+      - name: Toolchain (rust-toolchain.toml)
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+          sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+          echo "CC_${TARGET//-/_}=musl-gcc" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: live-tools
+          cache-targets: false
+      - name: Build and pack, as binaries.yml does
+        run: |
+          cargo build --locked --release --target "$TARGET" --bin hoocode
+          mkdir -p "dist/live/hoocode-$TARGET"
+          cp README.md LICENSE "target/$TARGET/release/hoocode" "dist/live/hoocode-$TARGET/"
+          cd dist/live
+          tar czf "hoocode-$TARGET.tar.gz" "hoocode-$TARGET"
+          rm -r "hoocode-$TARGET"
+          sha256sum -- *.tar.gz > SHA256SUMS
+          ls -l
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hoocode-linux-x86_64
+          path: dist/live/
+          retention-days: 7
+
+  live-tools:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch the build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --name hoocode-linux-x86_64 --dir release/vlive
+      - name: Install it with install.sh
+        run: |
+          python3 -m http.server 8099 --bind 127.0.0.1 --directory release >/dev/null 2>&1 &
+          sleep 1
+          HOOCODE_RELEASE_BASE_URL=http://127.0.0.1:8099 sh install/install.sh --version vlive
+          kill %1
+          ls -l "$HOME/.hoocode/bin"
+          "$HOME/.hoocode/bin/hoo" --version
+          echo "$HOME/.hoocode/bin" >> "$GITHUB_PATH"
+      - name: Real pages and a real Chrome, scripted model
+        run: scripts/eval/live_tools.py pages --bin "$(command -v hoocode)"
+      - name: Muse Ember 1.1 on OpenCode Go
+        if: always()
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          ONLY: ${{ inputs.only }}
+          REPEAT: ${{ inputs.repeat || '3' }}
+        run: |
+          if [ -z "$OPENCODE_API_KEY" ]; then
+            echo "::notice::OPENCODE_API_KEY is not set, so the model part was skipped."
+            exit 0
+          fi
+          scripts/eval/live_tools.py model --bin "$(command -v hoocode)" --repeat "$REPEAT" ${ONLY:+--only "$ONLY"}
+      - name: The switches on screen, with the same model
+        if: always()
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          if [ -z "$OPENCODE_API_KEY" ]; then exit 0; fi
+          scripts/eval/live_screens.sh "$(command -v hoocode)"

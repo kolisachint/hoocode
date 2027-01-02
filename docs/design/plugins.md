@@ -1,6 +1,6 @@
 # Plugins
 
-Status (2026-11-20): Plugins and extensions. Built: Agent Plugins 1.0 load and install, `/plugin`, opt-in model tools, the WIT world `hoocode:extension@0.1.0` (`wit/`), the WASM host (`hoocode-code-wasm`), and v1: the webtools plugin (`hoo-web-plugin/plugin/`, listed in the pre-trusted `hoo-plugins` marketplace). Tool identity and names are option D (decided 2026-11-19). Built in P2 (2026-11-19): `ToolOrigin`, the names (WASM tools as declared, MCP tools `mcp__<server>__<tool>`), selectors in `--tools` and agent lists, collision diagnostics. Built in P2b (2026-11-19): selectors in permission rules, a gate and clearance relays that read the origin, malformed selectors refused everywhere. Built in P4 (2026-11-19): the TUI origin label and renderer hints. Built in PL-18 (2026-11-20, branch `agent/pl18-core`): native helpers (tier C). See Naming and identity. Open: PL-1 to PL-5, PL-13 to PL-17, PL-19 to PL-22. Still ahead: the browser plugin built on tier C (PL-19 to PL-22). See Tiers, Native tier contract and Browser plugin.
+Status (2027-01-01): Plugins and extensions. The web and browser tools are built into hoocode, off by default (see Built-in web and browser); no first-party plugin uses the WASM host now. Built: Agent Plugins 1.0 load and install, `/plugin`, opt-in model tools, the WIT world `hoocode:extension@0.1.0` (`wit/`), the WASM host (`hoocode-code-wasm`), and v1: the webtools plugin (`hoo-web-plugin/plugin/`, listed in the pre-trusted `hoo-plugins` marketplace). Tool identity and names are option D (decided 2026-11-19). Built in P2 (2026-11-19): `ToolOrigin`, the names (WASM tools as declared, MCP tools `mcp__<server>__<tool>`), selectors in `--tools` and agent lists, collision diagnostics. Built in P2b (2026-11-19): selectors in permission rules, a gate and clearance relays that read the origin, malformed selectors refused everywhere. Built in P4 (2026-11-19): the TUI origin label and renderer hints. Built in PL-18 (2026-11-20, branch `agent/pl18-core`): native helpers (tier C). See Naming and identity. Open: PL-1 to PL-5, PL-13 to PL-17, PL-19 to PL-22. Still ahead: the browser plugin built on tier C (PL-19 to PL-22). See Tiers, Native tier contract and Browser plugin.
 
 ## Principles
 
@@ -203,6 +203,23 @@ Implementation plan (locked 2026-11-19). Each phase ends with its tests passing.
 
 Checks: 8 parallel subagents on one browser; popups, dialogs and downloads stay with their owner; no focus change; helper overhead under 20 ms at p95; a killed helper or Chrome recovers or fails cleanly; a subagent's windows close when it ends.
 
+### Built-in web and browser
+
+Decided 2027-01-01 (user): the web and browser tools ship in the binary, switched off. The plugins they came from are no longer needed.
+
+| Group | Switch | Code | Runs |
+|---|---|---|---|
+| Web: `WebFetch`, `WebSearch` | `enableWeb` | `hoocode-code-tool-web` on the `webtools-*` crates (crates.io, MIT, ours) | In process. Origin `BuiltIn`. |
+| Browser: the eight `browser_*` tools | `enableBrowser` | `hoocode-code-browser`, moved here from `hoo-browser-plugin` (MIT, ours) | A tier C helper: this binary, started through a link named `hoo-browser` (`<agent dir>/cache/helpers/<id>/hoo-browser`). Origin `plugin:hoo-browser`. |
+
+- Wiring: `hoocode-code-cli/src/bundled.rs`. Both groups come to the session through its plugin source, so a switch in `/settings` (Tools, `[group]` rows) applies from the next turn. The plugin generation carries the two switches.
+- Both switches are read from the user settings only. A repo cannot turn network tools on.
+- An installed `webtools` or `hoo-browser` plugin is left out of the session while the built-in group is on, with one notice, so no tool appears twice. While the group is off the plugin works as before.
+- Web requests pass the same steps as a plugin's (`hoocode-ai-util` `net.rs`, one implementation for both): scheme and literal address, then the gate (`WebFetch`, once per origin in a call), then the resolved addresses, then a connection to those addresses only. No proxy (as PL-16). Certificates from `hoocode_ai_util::tls`. `WebFetch` is also a gated built-in, so its own URL is asked about before the call and not again inside it; a private address is refused in preflight, before the question.
+- Search settings: `web.*` in the user settings, then `pluginConfig.webtools.*`, so a plugin user keeps the setup.
+- Browser: the engine (agent-browser) and Chromium stay external programs, as in Browser plugin. The data folder is the plugin's, so logins carry over. A helper that exits while it starts ends the wait with the last line of its log. The ready wait is 60 s, since a first start downloads agent-browser.
+- Not in the app-server: the browser, as every tier C helper.
+
 ### Contract: `hoocode:extension@0.1.0`
 
 | Interface | Source | Gated |
@@ -380,6 +397,14 @@ Reading: trimming halves the added build time (clean check, dev and release) and
 
 | Date | Decision |
 |---|---|
+| 2027-01-01 | The web and browser tools are built into the binary and off by default (`enableWeb`, `enableBrowser`, user settings only). User: "ship webtools inbuilt core tools and not wasm plugin", "ship the in binary just keep them off". Supersedes the two 2026-11-17 rows that made web access a plugin, and the browser plugin as the way to get a browser. |
+| 2027-01-01 | The built-in browser keeps the identity `hoo-browser` (tools, selectors, permission hints, data folder), so modes, agents and logins made for the plugin still work. The built-in web tools have the origin `BuiltIn`: a rule written as `plugin:webtools/WebFetch` must be changed to `WebFetch`. |
+| 2027-01-01 | The browser helper is the hoocode binary under another name, not a second binary: one download, one version, and nothing extra to sign. |
+| 2027-01-01 | The WASM host stays for third-party plugins. With no first-party plugin left it is about 14 MiB of the binary for no default feature, so PL-15 is due: decide whether to keep it. |
+| 2027-01-02 | Checked live: the release binary, installed with `install.sh`, on Muse Ember 1.1 through OpenCode Go (16 cases, three times each, `live-tools.yml`). Kept: web and browser off by default (on, they add about 550 and 990 tokens to every request); web tools named and described as they are (the model chose WebFetch, WebSearch or the browser correctly each time without being told); `Shell:read-only` in place of CodeSearch (every refused command was a write or a loop); the browser helper inside the binary. |
+| 2027-01-02 | A tool that needs approval where nobody can answer says that nothing was done and to say so. Found live: a refused `Image` call was replaced by a hand-drawn SVG without a word. |
+| 2027-01-02 | Website approval stays as it is: "always" for `WebFetch` allows every site, and `browser_open` asks about none. One rule per site for both was proposed after the live runs. User: "Leave it as it is". |
+| 2027-01-02 | Proposed, not decided: remove the WASM host (PL-15). No first-party plugin needs it, and it is about 14 MiB of the binary. It would end support for third-party WASM plugins, so it is the user's call and its own change. |
 | 2026-10-08 | Plugin model tools are opt-in (`enablePluginTools`, default false). Subagents never get them. |
 | 2026-10-08 | Installs from a trusted marketplace do not ask. Accepted risk, recorded. |
 | 2026-10-08 | Plugins written by hoocode are Agent Plugins packages only. No Claude or Copilot layouts, no `marketplace.json`. |
@@ -477,7 +502,7 @@ Reading: trimming halves the added build time (clean check, dev and release) and
 | PL-12 | M5: end to end and cleanup | M | Done 2026-11-17 (branches `claude/eager-pascal-o0xkwr` in hoocode, hoo-web-plugin, hoo-plugins; live install needs them merged) | List in `hoocode-official-plugins` and pre-trust it. Tests: marketplace add, install, trust; the echo fixture (`ext_echo_echo`) works through a mock LLM in a subagent (`subagent_evals`, `subagent_plugin_tool_*`, which fail on a denial in the tool result); live `ext_webtools_fetch` and `ext_webtools_search` are covered by a manual live check, planned as `scripts/eval/webtools_live.py`; a gated call prompts; the SSRF block refuses a private IP (loopback allowed only by the test setting). Delete hoocode `webfetch`/`websearch` helpers, `--enable-webtools`, `enableWebTools`, `webtools.*` settings. Update `docs/user/` and `docs/maps/` in the same commit. Replaces AG-1. |
 | PL-13 | Notebook plugin | L | A user asks for notebooks | Workspace interface 0.2. Own `serde_json::Value` editor with `preserve_order`, indent 1, no ASCII escaping, new cell ids via `wasi:random`. Execution: a skill using `jupyter execute`; MCP server only for stateful kernels. |
 | PL-14 | Revisit hooks | S | Agent Plugins 1.1 final | Read the portable hooks contract. Decide whether to support it. |
-| PL-15 | Second-consumer review | S | Two releases after PL-12 | If only one WASM plugin exists, record it and decide whether to keep the host. |
+| PL-15 | Second-consumer review | S | Now (2027-01-01): the web tools are built in, so no first-party plugin uses the host | If only one WASM plugin exists, record it and decide whether to keep the host. |
 | PL-16 | Plugin HTTP through an explicit HTTPS_PROXY (CONNECT) | M | A user behind an explicit proxy | Needs care: the proxy resolves the host, so the SSRF address pin can't apply; opt-in only. |
 | PL-17 | Tool identity separate from the model-facing name (option D) | M | Now (roadmap item 0). Phases: P1 design (2026-11-19); P2 core and P2b (built 2026-11-19, not merged); P3 plugin; P4 TUI; P5 live end-to-end; P6 review | See Naming and identity. P2: `ToolOrigin`, names, selectors, collision diagnostics, evals, `docs/user`, `docs/maps`, CHANGELOG. P3: webtools `WebFetch` and `WebSearch`, hint, wasm rebuild. P4: origin label, `toolExternal`, hint dispatch, goldens (tui.md). P5: Tavily rerun, incl. a subagent in json mode. P6: Opus review of the three branches before any PR. |
 | PL-18 | Tier C core: native helpers | L | Done 2026-11-20 (branch `agent/pl18-core`) | Built: manifest fields (`server`), supervisor (download, verify, start, watch, restart), Unix-socket Streamable HTTP in `hoocode-agent-mcp` (reqwest `unix_socket` + rmcp), per-agent tokens, declared tools, the narrowed subagent rule, the EnsureHelper relay. Left: Windows (EN-11), archives in downloads, warm-pool grandchildren have no EnsureHelper. |

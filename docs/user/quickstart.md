@@ -50,7 +50,7 @@ conversations are compacted automatically. `--no-session` keeps a run ephemeral.
 ```bash
 hoocode -p "Summarise this repo"                  # answer and exit
 hoocode -p --mode json "List the TODOs in src/"   # JSON events
-hoocode --tools Read,CodeSearch -p "Review src/"  # read-only
+hoocode --tools Read,Shell:read-only -p "Review src/"  # read-only
 hoocode --mode rpc                                # JSON-RPC
 ```
 

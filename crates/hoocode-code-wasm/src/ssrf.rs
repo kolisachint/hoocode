@@ -9,21 +9,16 @@
 //! - After the gate allows the request, [`resolve_and_check`] resolves the host
 //!   and refuses it when any address is private, loopback, link-local, or
 //!   otherwise not a public unicast address.
+//!
+//! The check itself lives in `hoocode_ai_util::net`, shared with the built-in web tools; this
+//! module reads the target of a component's request.
 
-use std::io;
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
-use std::sync::Arc;
-
-pub(crate) use hoocode_ai_util::net::blocked_reason;
+#[cfg(test)]
+use hoocode_ai_util::net::{blocked_reason, Resolver};
+pub(crate) use hoocode_ai_util::net::{
+    check_literal, resolve_and_check, system_resolver, CheckError, Resolve, Target,
+};
 use http::Uri;
-
-/// The scheme, host and port of a request target, checked to be http or https.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Target {
-    /// The host without IPv6 brackets.
-    pub(crate) host: String,
-    pub(crate) port: u16,
-}
 
 /// Read the scheme, host and port of `uri`. Only `http` and `https` pass.
 pub(crate) fn parse_target(uri: &Uri) -> Result<Target, String> {
@@ -45,78 +40,11 @@ pub(crate) fn parse_target(uri: &Uri) -> Result<Target, String> {
     Ok(Target { host, port })
 }
 
-/// The check before the gate. A literal IP host is checked against the block;
-/// a host name passes, because it cannot be checked without resolving it.
-pub(crate) fn check_literal(target: &Target, allow_loopback: bool) -> Result<(), String> {
-    match target.host.parse::<IpAddr>() {
-        Ok(ip) => match blocked_reason(ip, allow_loopback) {
-            Some(reason) => Err(format!("{} is {reason}", target.host)),
-            None => Ok(()),
-        },
-        Err(_) => Ok(()),
-    }
-}
-
-/// Resolves a host name to socket addresses. A type so tests can count lookups.
-pub(crate) type Resolver = dyn Fn(&str, u16) -> io::Result<Vec<SocketAddr>> + Send + Sync;
-
-/// A shared [`Resolver`].
-pub(crate) type Resolve = Arc<Resolver>;
-
-/// The resolver that asks the operating system.
-pub(crate) fn system_resolver() -> Resolve {
-    Arc::new(|host: &str, port: u16| -> io::Result<Vec<SocketAddr>> {
-        Ok((host, port).to_socket_addrs()?.collect())
-    })
-}
-
-/// Why [`resolve_and_check`] refused a target. The guest sees the same error
-/// for both; the variant only names the reason in the host log.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum CheckError {
-    /// The host did not resolve (or resolved to nothing).
-    Dns(String),
-    /// The host resolved to an address the block refuses.
-    Blocked(String),
-}
-
-/// Resolve `target` through `resolve` and check every address. `Ok` returns the
-/// checked addresses, which the send connects to. A literal IP host is not
-/// resolved. Blocks on DNS, so call it on a blocking thread.
-///
-/// `allow_loopback` lets 127.0.0.0/8 and ::1 through. It is for tests only.
-pub(crate) fn resolve_and_check(
-    target: &Target,
-    allow_loopback: bool,
-    resolve: &Resolver,
-) -> Result<Vec<SocketAddr>, CheckError> {
-    let addrs = match target.host.parse::<IpAddr>() {
-        Ok(ip) => vec![SocketAddr::new(ip, target.port)],
-        Err(_) => resolve(&target.host, target.port)
-            .map_err(|e| CheckError::Dns(format!("cannot resolve {}: {e}", target.host)))?,
-    };
-    if addrs.is_empty() {
-        return Err(CheckError::Dns(format!(
-            "{} resolves to no address",
-            target.host
-        )));
-    }
-    for addr in &addrs {
-        if let Some(reason) = blocked_reason(addr.ip(), allow_loopback) {
-            return Err(CheckError::Blocked(format!(
-                "{} resolves to {} ({reason})",
-                target.host,
-                addr.ip()
-            )));
-        }
-    }
-    Ok(addrs)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::Ipv6Addr;
+    use std::io;
+    use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
     fn v4(s: &str) -> IpAddr {
         IpAddr::V4(s.parse().unwrap())

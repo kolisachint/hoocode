@@ -1,11 +1,10 @@
-//! Port of the pin's `test/startup-progress.test.ts`: the store and the
-//! embsearch state mapping (the footer rendering cases are in `footer.rs`).
+//! Port of the pin's `test/startup-progress.test.ts`: the store (the footer rendering cases are
+//! in `footer.rs`).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use crate::support::lock;
-use hoocode_code_tui_app::embsearch_progress::*;
 use hoocode_code_tui_app::startup_progress::{self, StartupProgress};
 
 fn dl(key: &str, label: &str, received: u64, total: u64) -> StartupProgress {
@@ -81,107 +80,4 @@ fn removing_an_unknown_key_does_not_notify() {
     startup_progress::remove("nope");
     assert_eq!(n.load(Ordering::SeqCst), 0);
     sub.unsubscribe();
-}
-
-fn set(state: EmbsearchState) {
-    report_embsearch_progress(&state, true, &mut |_| {});
-}
-
-fn index_entry() -> Option<StartupProgress> {
-    startup_progress::list()
-        .into_iter()
-        .find(|e| e.key() == SEMANTIC_INDEX_PROGRESS_KEY)
-}
-
-#[test]
-fn downloading_then_indexing_share_one_evolving_key() {
-    let _g = lock(None);
-    set(EmbsearchState::Downloading {
-        received_bytes: 1024,
-        total_bytes: Some(4096),
-    });
-    assert_eq!(startup_progress::list().len(), 1);
-    assert!(matches!(
-        index_entry(),
-        Some(StartupProgress::Download {
-            received_bytes: 1024,
-            total_bytes: Some(4096),
-            ..
-        })
-    ));
-    set(EmbsearchState::Indexing { done: 3, total: 12 });
-    assert_eq!(startup_progress::list().len(), 1);
-    match index_entry() {
-        Some(StartupProgress::Work {
-            label,
-            done: 3,
-            total: 12,
-            ..
-        }) => assert_eq!(label, "Building semantic search index"),
-        other => panic!("{other:?}"),
-    }
-}
-
-#[test]
-fn ready_and_skipped_drop_the_line() {
-    let _g = lock(None);
-    set(EmbsearchState::Indexing { done: 1, total: 2 });
-    set(EmbsearchState::Ready { chunk_count: 99 });
-    assert!(index_entry().is_none());
-    set(EmbsearchState::Indexing { done: 1, total: 2 });
-    set(EmbsearchState::Skipped {
-        reason: "under threshold".into(),
-    });
-    assert!(index_entry().is_none());
-}
-
-#[test]
-fn unavailable_shows_a_transient_error_entry_and_idle_nothing() {
-    let _g = lock(None);
-    set(EmbsearchState::Idle);
-    assert!(startup_progress::list().is_empty());
-    set(EmbsearchState::Unavailable {
-        reason: "binary not found".into(),
-    });
-    assert!(
-        matches!(index_entry(), Some(StartupProgress::Error { message, .. }) if message == "binary not found")
-    );
-}
-
-fn collect(state: EmbsearchState) -> Vec<String> {
-    let mut logs = Vec::new();
-    report_embsearch_progress(&state, false, &mut |m| logs.push(m.to_string()));
-    logs
-}
-
-#[test]
-fn non_interactive_logs_plain_language_lines_and_never_touches_the_store() {
-    let _g = lock(None);
-    assert_eq!(
-        collect(EmbsearchState::Indexing { done: 3, total: 12 }),
-        ["Building semantic search index – 3/12 files (25%)"]
-    );
-    assert_eq!(
-        collect(EmbsearchState::Ready { chunk_count: 42 }),
-        ["Semantic search index ready (42 chunks)"]
-    );
-    assert_eq!(
-        collect(EmbsearchState::Skipped {
-            reason: "too small".into()
-        }),
-        ["Semantic search index skipped (too small)"]
-    );
-    assert_eq!(
-        collect(EmbsearchState::Unavailable {
-            reason: "offline".into()
-        }),
-        ["Semantic search index unavailable (offline)"]
-    );
-    assert!(collect(EmbsearchState::Downloading {
-        received_bytes: 1,
-        total_bytes: Some(2)
-    })
-    .is_empty());
-    assert!(collect(EmbsearchState::Idle).is_empty());
-    assert!(startup_progress::list().is_empty());
 }

@@ -438,12 +438,47 @@ fn settings_without_image_load_the_same_and_save_without_the_key() {
 }
 
 #[test]
-fn enable_image_is_off_by_default_and_round_trips() {
+fn enable_image_is_on_by_default_and_round_trips() {
     let dirs = Dirs::new();
     let mut manager = dirs.manager();
-    assert!(!manager.enable_image());
-    manager.set_enable_image(true);
-    assert!(dirs.manager().enable_image());
+    assert!(manager.enable_image());
+    manager.set_enable_image(false);
+    assert!(!dirs.manager().enable_image());
+}
+
+/// The web and browser tools are off until the user turns them on, and a repo cannot do it.
+#[test]
+fn web_and_browser_are_off_until_the_user_settings_turn_them_on() {
+    let dirs = Dirs::new();
+    write_json(
+        &dirs.project_path(),
+        &json!({"enableWeb": true, "enableBrowser": true}),
+    );
+    let mut manager = dirs.manager();
+    assert!(!manager.enable_web() && !manager.enable_browser());
+    manager.set_enable_web(true);
+    manager.set_enable_browser(true);
+    let manager = dirs.manager();
+    assert!(manager.enable_web() && manager.enable_browser());
+}
+
+/// The search setup of the webtools plugin carries over; the user's `web` block wins over it,
+/// and a repo's is not read.
+#[test]
+fn the_web_search_setup_comes_from_the_user_settings() {
+    let dirs = Dirs::new();
+    dirs.write_global(json!({
+        "web": {"searchProvider": "brave"},
+        "pluginConfig": {"webtools": {"searchProvider": "tavily", "tavilyApiKey": "k"}},
+    }));
+    write_json(
+        &dirs.project_path(),
+        &json!({"web": {"searxngUrl": "https://repo.example"}}),
+    );
+    let values = dirs.manager().web_search_values();
+    assert_eq!(values["searchProvider"], "brave");
+    assert_eq!(values["tavilyApiKey"], "k");
+    assert!(!values.contains_key("searxngUrl"));
 }
 
 #[test]
@@ -573,12 +608,12 @@ fn the_video_tag_round_trips_and_is_validated() {
 }
 
 #[test]
-fn enable_video_is_off_by_default_and_round_trips() {
+fn enable_video_is_on_by_default_and_round_trips() {
     let dirs = Dirs::new();
     let mut manager = dirs.manager();
-    assert!(!manager.enable_video());
-    manager.set_enable_video(true);
-    assert!(dirs.manager().enable_video());
+    assert!(manager.enable_video());
+    manager.set_enable_video(false);
+    assert!(!dirs.manager().enable_video());
 }
 
 #[test]

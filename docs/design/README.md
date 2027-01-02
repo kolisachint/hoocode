@@ -96,6 +96,7 @@ Status (2026-12-03): Built: the done bar, the CI jobs and guards, the release pi
 - Integration tests live in `crates/<crate>/tests/it/<name>.rs`, registered as `mod <name>;` in `tests/it/main.rs`. Each crate has one `it` test binary. Helpers go in `tests/it/{common,support}/`. The `test-layout` CI job fails on any other `crates/*/tests/*.rs`.
 - Doctests: 75 of 76 crates set `doctest = false`. CI runs no doctest step (see EN-6).
 - Subagent evals: `python3 scripts/eval/subagent_evals.py --include-slow` (real binary, mock LLM). Run them before a subagent change ships.
+- Live tools: `python3 scripts/eval/live_tools.py pages` (real pages and Chrome, mock LLM) and `... model` (real model, needs `OPENCODE_API_KEY`); `scripts/eval/live_screens.sh` drives the switches in tmux. By hand or `live-tools.yml`; never in `ci.yml`.
 - Image model checks (by hand, the release check, never in CI): `python3 scripts/live/check_image_models.py` is a dry run that sends nothing. `--spend` really sends one image request per row and uses quota on the account in `~/.hoocode/auth.json`; `--only PROVIDER/ID` checks one row; `--edit` checks editing (rows with `edit: true`). Add a row to `crates/hoocode-ai-models/data/image-models.json`, or set a `true` flag, only after the check passes for it. Models use the stored tokens as they are; open hoocode once to refresh an expired Codex token, then run it again.
 
 **Tests and goldens**
@@ -196,6 +197,7 @@ Other workflows: `fuzz.yml` (nightly 03:37 UTC, 9 fuzz targets); `tui-parity.yml
 | `binaries.yml` | `release.yml`, a GitHub release made by hand, or by hand | none | 4 archives (one macOS job builds both darwin targets), `SHA256SUMS`, npm, PyPI |
 | `retry-no-runner.yml` | CI, Release, Merge Release or dev-cache finishing as failed | none | nothing; re-runs failed jobs when a job got no runner and no job ran and failed, at most twice per run |
 | `dev-cache.yml` | nightly, by hand, `main` pushes that change `Cargo.lock` or the toolchain | none | the `dev-cache` prerelease |
+| `live-tools.yml` | the label `ci:live-tools` added to a PR, or by hand | `ci:live-tools` | nothing; builds the release binary, installs it with `install.sh`, then runs the built-in tools on real pages and a real Chrome, and on Muse Ember 1.1 when the secret `OPENCODE_API_KEY` is set (media providers are a local stand-in) |
 | `fuzz.yml`, `tui-parity.yml`, `models-sync.yml` | schedule or by hand | none | `models-sync` opens a PR |
 
 Other labels: `deps:cargo`, `deps:actions` (Dependabot); `area:cli`, `area:tui`, `area:docs`; GitHub's defaults (`bug`, `enhancement` and so on).

@@ -12,7 +12,7 @@ Rule: when the user asks to implement, ask which item first. The top of Next is 
 | Names and migration | Milestones 0a to 0d: trimmed crates, rename to hoocode, `~/.hoocode`, `HOOCODE_` only, `.agents` read-only. 2026-10 | [README.md](README.md) |
 | Reliability | Milestone 1: rpc fails closed, `text_slice`, panic audit, 9 fuzz targets, macOS test job, in-process `@file` walk. 2026-10 | [runtime.md](runtime.md) |
 | Runtime | One io runtime, three lanes, caps, watchdog, ordered shutdown, panic hook, memory limits, release profile, idle budget. Milestones 2, 5 and 10. 2026-10 | [runtime.md](runtime.md) |
-| Agent tools | Read, Shell, Edit, Write, CodeSearch, AskUserQuestion, DocSearch, TodoWrite, background shell. Web tools are a flag only. Milestone 3. 2026-10 | [agent.md](agent.md) |
+| Agent tools | Read, Shell, Edit, Write, AskUserQuestion, TodoWrite, background shell. Image and Video, core since 2027-01-01. Web and browser tools built in, off by default (2027-01-01). Milestone 3. 2026-10 | [agent.md](agent.md) |
 | Models | `scopedModels` with effort, categories and aliases. Subagents use scoped models. 2026-10 | [agent.md](agent.md) |
 | Scheduler and `/loop` | Cron store, `/loop` forms, `/loop auto`, late-fire rule. Milestone 7. 2026-10 | [agent.md](agent.md) |
 | Extras | Daily version check, `hoocode update`, turn chime. Milestone 8. 2026-10 | [agent.md](agent.md) |
@@ -66,7 +66,7 @@ B15. [EN-31](README.md#open) `dev-cache` also holds hoocode units and test binar
 ### Then
 
 8. [UI-28](tui.md#open) Hard-coded keys into the keymap, and the scoped models category key (S). Done 2026-11-12 (a683043)
-13. [RT-6](runtime.md#open) CodeSearch: compile term regexes once (S)
+13. RT-6 CodeSearch: compile term regexes once. Dropped 2027-01-01: the tool is removed
 14. [RT-7](runtime.md#open) UserMessageComponent: render stamp at construction (S)
 15. [RT-8](runtime.md#open) `ShellOutput` wait on a Condvar (S)
 16. [RT-9](runtime.md#open) `MessageUpdate` sets dirty (S)
@@ -108,7 +108,7 @@ B15. [EN-31](README.md#open) `dev-cache` also holds hoocode units and test binar
 | [RT-32](runtime.md#open) | Fix the frame-build tail from the bash block now? | No. Wait until the user asks |
 | [AG-12](agent.md#open) | Wire `/goal` to `/loop auto`? | Not yet. Do it when someone asks for `/goal` |
 | [AG-19](agent.md#open) | Remove `DocSearch` instead of indexing docs? | Decided 2026-11-07: yes, remove (with the single-view decision of 2026-11-07); code removal pending |
-| [AG-20](agent.md#open) | Build semantic code search? | No. Keep the "not available" message |
+| [AG-20](agent.md#open) | Build semantic code search? | No |
 | [AG-27](agent.md#open) | Add a CI step for the app-server schema check? | Yes, nightly and non-blocking |
 | [SA-6](subagents.md#open) | Remove the unused `known_issue` mechanism? | Yes, with its report branch |
 | [UI-7](tui.md#open) | OSC 11 auto theme: in scope, or drop? | In scope. Short timeout, then fall back to `COLORFGBG` |

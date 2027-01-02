@@ -170,9 +170,6 @@ pub fn tips() -> Vec<Tip> {
             .rows(&["/compact summarises the context and keeps going."])
             .note("/compact")
             .with_moments(&[Idle]),
-        Tip::new("search", "Search ranks by meaning, not just by keyword").rows(&[
-            "The search tool fuses lexical and semantic hits when embsearch is installed.",
-        ]),
         Tip::new("agents-md", "Teach it your project once")
             .rows(&[
                 "An AGENTS.md at the repo root is read every session. Rules, conventions, gotchas.",

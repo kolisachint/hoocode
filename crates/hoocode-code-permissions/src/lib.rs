@@ -4,7 +4,7 @@ mod safe_shell;
 pub use safe_shell::is_safe_shell_command;
 
 use hoocode_agent_types::{
-    AgentToolCall, PermissionDecision, PermissionGate, ToolOrigin, ToolSelector,
+    AgentToolCall, PermissionDecision, PermissionGate, ToolOrigin, ToolSelector, READ_ONLY_SHELL,
 };
 use hoocode_code_modes::config::{self, HooConfig};
 use serde_json::Value;
@@ -140,6 +140,14 @@ fn read_selectors(config: &HooConfig, mode: &str, key: &str) -> (Vec<ToolSelecto
             Some(text) => ToolSelector::parse(text).map_err(|e| format!("{key}: {e}")),
             None => Err(format!("{key} entry {entry} is not a string")),
         };
+        // A read-only Shell is a limit on what is allowed. Denying or auto-allowing it would
+        // read as the whole Shell.
+        let parsed = match parsed {
+            Ok(ToolSelector::ReadOnlyShell) if key != "enabled_tools" => Err(format!(
+                "{key}: {READ_ONLY_SHELL} is only for enabled_tools (read-only commands already run without asking)"
+            )),
+            other => other,
+        };
         match parsed {
             Ok(selector) => selectors.push(selector),
             Err(problem) => problems.push(problem),
@@ -155,6 +163,25 @@ fn selectors(config: &HooConfig, mode: &str, key: &str) -> Result<Vec<ToolSelect
         (selectors, problems) if problems.is_empty() => Ok(selectors),
         (_, problems) => Err(problems[0].clone()),
     }
+}
+
+/// Whether an `enabled_tools` list gives `Shell` for reading only: through `Shell:read-only`, or
+/// through the removed `CodeSearch` (see `upgrade_allow_list`), and not as `Shell`.
+fn shell_limited(enabled: &[ToolSelector]) -> bool {
+    let named = |wanted: &str| {
+        enabled
+            .iter()
+            .any(|s| matches!(s, ToolSelector::Name(n) if n.eq_ignore_ascii_case(wanted)))
+    };
+    !named("Shell") && (enabled.contains(&ToolSelector::ReadOnlyShell) || named("CodeSearch"))
+}
+
+/// Why a read-only Shell refuses this call, or `None` when its command only reads.
+fn read_only_refusal(input: &Value) -> Option<String> {
+    let command = input.get("command").and_then(Value::as_str).unwrap_or("");
+    (!is_safe_shell_command(command)).then(|| {
+        "Shell is read-only here. Use plain commands that only read (rg, grep, find, ls, cat, head, tail, wc, git log, git diff, git show, git grep), joined with pipes or &&, with quoted patterns and no $ expansion or file redirect.".to_owned()
+    })
 }
 
 /// Whether one of `selectors` takes the tool `name` from `origin`.
@@ -1281,6 +1308,11 @@ pub fn evaluate(
                 "Tool \"{tool_name}\" is blocked: mode \"{mode}\" has a malformed enabled_tools rule ({problem}). Fix it in hoo-config.json."
             ))
         }
+        Ok(enabled) if shell && shell_limited(&enabled) => {
+            if let Some(reason) = read_only_refusal(input) {
+                return Verdict::Block(reason);
+            }
+        }
         Ok(enabled) if !enabled.is_empty() && !takes(&enabled, tool_name, origin) => {
             return Verdict::Block(format!(
                 "Tool \"{tool_name}\" is not enabled in mode \"{mode}\" (enabled: {}).",
@@ -1427,7 +1459,7 @@ pub fn evaluate(
             return Verdict::Park;
         }
         return Verdict::Block(format!(
-            "Tool \"{tool_name}\" needs approval, but no client can answer in this session (rpc mode denies it). Add it to auto_allow for mode \"{mode}\" in hoo-config.json to allow it."
+            "Tool \"{tool_name}\" needs approval, but no client can answer in this session, so nothing was done: say so in your answer. Add it to auto_allow for mode \"{mode}\" in hoo-config.json to allow it."
         ));
     }
     Verdict::Prompt
@@ -1508,6 +1540,9 @@ pub struct HooPermissionGate {
     /// The modes in which "Always" was chosen for Image. Session-only: never written to
     /// config, and a new gate starts empty.
     image_always: Arc<Mutex<HashSet<String>>>,
+    /// The run's tool list gives `Shell` for reading only: any other command is blocked, even
+    /// with `skip_permissions`.
+    read_only_shell: bool,
 }
 
 impl HooPermissionGate {
@@ -1519,7 +1554,14 @@ impl HooPermissionGate {
             relay: None,
             park: Arc::new(OnceLock::new()),
             image_always: Arc::new(Mutex::new(HashSet::new())),
+            read_only_shell: false,
         }
+    }
+
+    /// Limits `Shell` to commands that only read (`--tools Shell:read-only`).
+    pub fn with_read_only_shell(mut self, limited: bool) -> Self {
+        self.read_only_shell = limited;
+        self
     }
 
     /// Sets what a detached run does when a call parks: called with the call,
@@ -1564,6 +1606,11 @@ impl HooPermissionGate {
         origin: &ToolOrigin,
         input: &Value,
     ) -> Option<String> {
+        if self.read_only_shell && *origin == ToolOrigin::BuiltIn && tool_name == "Shell" {
+            if let Some(reason) = read_only_refusal(input) {
+                return Some(reason);
+            }
+        }
         let merged = config::read_merged_config(&self.cwd);
         match evaluate(&merged, &self.cwd, tool_name, origin, input, self.channel) {
             Verdict::Allow => None,
@@ -1812,6 +1859,79 @@ mod tests {
             ),
             Verdict::Prompt
         );
+    }
+
+    /// An `enabled_tools` list with a read-only Shell, or the removed `CodeSearch`, lets Shell
+    /// search and blocks everything else. `Shell` itself beside it is the whole Shell.
+    #[test]
+    fn a_read_only_shell_searches_and_does_nothing_else() {
+        let dir = fresh_cwd();
+        let verdict = |tools: Value, command: &str| {
+            let config =
+                json!({"active_mode": "scout", "modes": {"scout": {"enabled_tools": tools}}});
+            evaluate(
+                config.as_object().unwrap(),
+                dir.path(),
+                "Shell",
+                &ToolOrigin::BuiltIn,
+                &shell(command),
+                ApprovalChannel::Ui,
+            )
+        };
+        for limited in [
+            json!(["Read", "Shell:read-only"]),
+            json!(["Read", "CodeSearch"]),
+        ] {
+            for command in [
+                "rg -n 'fn main' src",
+                "find . -name '*.rs' | head -5",
+                "git log --oneline && git show HEAD",
+            ] {
+                assert_eq!(
+                    verdict(limited.clone(), command),
+                    Verdict::Allow,
+                    "{command}"
+                );
+            }
+            for command in [
+                "rm -rf target",
+                "find . -name '*.rs' -delete",
+                "find . -exec rm {} +",
+                "rg x > out.txt",
+                "cargo test",
+                "ls; touch a",
+                "cat $(rm a)",
+            ] {
+                let verdict = verdict(limited.clone(), command);
+                assert!(
+                    matches!(&verdict, Verdict::Block(reason) if reason.contains("read-only")),
+                    "{command}: {verdict:?}"
+                );
+            }
+        }
+        assert_eq!(
+            verdict(json!(["Shell", "CodeSearch"]), "cargo test"),
+            Verdict::Prompt
+        );
+    }
+
+    /// The run's own limit (`--tools Shell:read-only`) holds even where nothing else asks.
+    #[test]
+    fn a_read_only_run_blocks_other_commands() {
+        let dir = fresh_cwd();
+        let gate = HooPermissionGate::new(
+            dir.path().to_path_buf(),
+            ApprovalChannel::Headless { fail_closed: false },
+            None,
+        )
+        .with_read_only_shell(true);
+        let blocked = |command: &str| {
+            gate.check_call("Shell", &ToolOrigin::BuiltIn, &shell(command))
+                .is_some()
+        };
+        assert!(!blocked("rg main"));
+        assert!(blocked("touch a"));
+        assert!(blocked("rg main; touch a"));
     }
 
     #[test]

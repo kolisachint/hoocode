@@ -61,7 +61,7 @@ pub struct SelfDoc {
 pub struct BuildSystemPromptOptions {
     /// Custom system prompt (replaces the default).
     pub custom_prompt: Option<String>,
-    /// Tools to include. Default: read, bash, edit, write, CodeSearch.
+    /// Tools to include. Default: Read, Shell, Edit, Write.
     pub selected_tools: Option<Vec<String>>,
     /// One-line tool snippets keyed by tool name.
     pub tool_snippets: Vec<(String, String)>,
@@ -383,7 +383,7 @@ pub fn build_system_prompt(options: &BuildSystemPromptOptions) -> String {
         return prompt;
     }
 
-    let default_tools: Vec<String> = ["Read", "Shell", "Edit", "Write", "CodeSearch"]
+    let default_tools: Vec<String> = ["Read", "Shell", "Edit", "Write"]
         .iter()
         .map(|s| s.to_string())
         .collect();
@@ -414,17 +414,10 @@ pub fn build_system_prompt(options: &BuildSystemPromptOptions) -> String {
     };
     let has = |name: &str| tools.iter().any(|t| t == name);
     let has_bash = has("Shell");
-    let has_search = has("CodeSearch");
     let has_read = has("Read");
 
-    if has_search {
-        add(if has_bash {
-            "CodeSearch finds where code lives by concept, behavior, or half-known name (ranked, respects .gitignore); shell out to rg/find/ls only for exact matching lines, counts, or a raw listing"
-        } else {
-            "For code discovery use CodeSearch — it finds where code lives by concept, behavior, or half-known name, and respects .gitignore"
-        });
-    } else if has_bash {
-        add("Use Shell for file exploration (ls, rg/grep, find)");
+    if has_bash {
+        add("Use Shell to search and list files: rg (or grep -rn when rg is missing), rg --files, find, ls. Start narrow, by name or exact text, then Read the lines that matter");
     }
     for guideline in &options.prompt_guidelines {
         let normalized = guideline.trim();
@@ -564,19 +557,12 @@ mod tests {
     }
 
     #[test]
-    fn emits_the_routing_guideline_only_when_both_search_and_bash_are_active() {
-        let both = build_system_prompt(&opts(Some(&["CodeSearch", "Shell"])));
-        assert!(both.contains("shell out to rg/find/ls only for"));
-        let search_only = build_system_prompt(&opts(Some(&["CodeSearch"])));
-        assert!(search_only.contains("For code discovery use CodeSearch"));
-        assert!(!search_only.contains("shell out to rg/find/ls only for"));
-    }
-
-    #[test]
-    fn falls_back_to_the_shell_guideline_when_search_is_absent() {
-        let bash_only = build_system_prompt(&opts(Some(&["Shell"])));
-        assert!(bash_only.contains("Use Shell for file exploration"));
-        assert!(!bash_only.contains("CodeSearch"));
+    fn the_search_guideline_comes_with_shell_only() {
+        let with_shell = build_system_prompt(&opts(Some(&["Read", "Shell"])));
+        assert!(with_shell.contains("Use Shell to search and list files: rg"));
+        let read_only = build_system_prompt(&opts(Some(&["Read"])));
+        assert!(!read_only.contains("Use Shell"));
+        assert!(!with_shell.contains("CodeSearch"));
     }
 
     #[test]

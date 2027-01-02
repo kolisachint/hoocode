@@ -3,9 +3,9 @@
 │   Tool output    200 lines · 8 KB │ current   1 on                                               │
 │   Models         all models       │ price     2,710 tok/turn                                     │
 │   Context        3 settings       │                                                              │
-│   Behavior       6 settings       │ Enable or disable tools and tool groups (web, semantic       │
-│   Interface      8 settings       │ search), each priced by what its schema costs per turn.      │
-│   Plugins        3 settings       │ Changes persist across sessions.                             │
+│   Behavior       6 settings       │ Enable or disable tools and tool groups (web, browser),      │
+│   Interface      8 settings       │ each priced by what its schema costs per turn. Changes       │
+│   Plugins        3 settings       │ persist across sessions.                                     │
 │   Image display  2 settings       │                                                              │
 │   Learning       5 settings       │ per turn  4,140 tokens                                       │
 │   Advanced       6 settings       │ prompt    1,430 tokens                                       │

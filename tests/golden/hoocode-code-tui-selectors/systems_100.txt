@@ -3,9 +3,9 @@
    Tool output    200 lines · 8 KB    current   1 on
    Models         all models          price     2,710 tok/turn
    Context        3 settings
-   Behavior       6 settings          Enable or disable tools and tool groups (web, semantic
-   Interface      8 settings          search), each priced by what its schema costs per turn.
-   Plugins        3 settings          Changes persist across sessions.
+   Behavior       6 settings          Enable or disable tools and tool groups (web, browser),
+   Interface      8 settings          each priced by what its schema costs per turn. Changes
+   Plugins        3 settings          persist across sessions.
    Image display  2 settings
    Learning       5 settings          per turn  4,140 tokens
    Advanced       6 settings          prompt    1,430 tokens
@@ -50,20 +50,20 @@ r5 c0-17 fg=#e5e5e7 bg=#303043
 r5 c18-27 fg=#a7a7a7 bg=#303043
 r5 c28-36 fg=#e5e5e7 bg=#303043
 r5 c37 fg=#e5e5e7 bg=#363854
-r5 c38-91 fg=#a7a7a7 bg=#363854
-r5 c92-99 fg=#e5e5e7 bg=#363854
+r5 c38-92 fg=#a7a7a7 bg=#363854
+r5 c93-99 fg=#e5e5e7 bg=#363854
 r6 c0-17 fg=#e5e5e7 bg=#303043
 r6 c18-27 fg=#a7a7a7 bg=#303043
 r6 c28-36 fg=#e5e5e7 bg=#303043
 r6 c37 fg=#e5e5e7 bg=#363854
-r6 c38-92 fg=#a7a7a7 bg=#363854
-r6 c93-99 fg=#e5e5e7 bg=#363854
+r6 c38-91 fg=#a7a7a7 bg=#363854
+r6 c92-99 fg=#e5e5e7 bg=#363854
 r7 c0-17 fg=#e5e5e7 bg=#303043
 r7 c18-27 fg=#a7a7a7 bg=#303043
 r7 c28-36 fg=#e5e5e7 bg=#303043
 r7 c37 fg=#e5e5e7 bg=#363854
-r7 c38-69 fg=#a7a7a7 bg=#363854
-r7 c70-99 fg=#e5e5e7 bg=#363854
+r7 c38-61 fg=#a7a7a7 bg=#363854
+r7 c62-99 fg=#e5e5e7 bg=#363854
 r8 c0-17 fg=#e5e5e7 bg=#303043
 r8 c18-27 fg=#a7a7a7 bg=#303043
 r8 c28-36 fg=#e5e5e7 bg=#303043

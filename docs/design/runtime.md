@@ -223,7 +223,6 @@ Build order, as approved 2026-11-06: step 1 RT-1; step 2 RT-2 to RT-9; step 3 RT
 | RT-3 [P-M4] | `message_count()` and `has_messages()` | S | None | Two methods. No closure API (the session lock is not reentrant). |
 | RT-4 [P-M3] | `SessionManager` `by_id` index | S | None | `manager.rs:183` is `HashMap<String, FileEntry>`. Map id to an index into entries; rebuild at load, new, and branch rewrite. |
 | RT-5 [P-C3] | One process-wide HTTP client | S | None | `ai-util` `tls.rs` `http_client_builder`. One `OnceLock` reqwest client; timeout per request; proxy env read at first use. No HTTP/2. Codex websocket and agent-mcp out of scope. |
-| RT-6 [P-X1] | CodeSearch: compile term regexes once per term | S | None | `code-tool-search` `rerank.rs:51`. |
 | RT-7 [P-X2] | UserMessageComponent: render stamp at construction | S | None | `code-tui-widgets` `user_message.rs:63-65`. |
 | RT-8 [P-X3] | `ShellOutput` wait: Condvar on exit | S | None | Condvar on exit plus a bounded wait slice for abort. No Condvar in `code-tool-bash` today. |
 | RT-9 [P-S5] | `MessageUpdate` does not set dirty | S | None | `code-tui-app` `mode/events.rs:426-432`. The throttled `run_streaming_render` sets dirty. Status compares working time in whole seconds. |

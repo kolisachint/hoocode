@@ -82,7 +82,7 @@ impl Mode {
         self.show_session_plugin_notices();
     }
 
-    fn show_session_plugin_notices(&mut self) {
+    pub(super) fn show_session_plugin_notices(&mut self) {
         for notice in self.session.take_plugin_notices() {
             self.show_warning(&notice);
         }

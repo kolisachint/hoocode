@@ -1,6 +1,6 @@
 //! Process-wide store for the footer's transient progress lines
-//! (`core/startup-progress.ts`): first-run tool downloads, the semantic index
-//! build, `/learn`. Keyed so concurrent jobs each own a stable line; a caller
+//! (`core/startup-progress.ts`): first-run tool downloads and
+//! `/learn`. Keyed so concurrent jobs each own a stable line; a caller
 //! removes its key when the work settles. `clear` runs when the first user
 //! turn begins.
 

@@ -33,7 +33,10 @@ pub fn builtin_tool_definition(name: &str) -> Option<ToolRenderDefinition> {
     match name {
         "Read" => Some(read::definition()),
         "Write" => Some(write::definition()),
+        // Removed 2027-01-01; sessions saved before that still show its calls.
         "CodeSearch" => Some(search::definition()),
+        "WebFetch" => Some(web::webfetch_definition()),
+        "WebSearch" => Some(web::websearch_definition()),
         "Shell" => Some(bash::definition()),
         "Edit" => Some(edit::definition()),
         _ => None,

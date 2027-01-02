@@ -1143,18 +1143,57 @@ impl SettingsManager {
         self.set("platform", value);
     }
 
-    /// The `Image` tool. Off by default; it also needs a scoped model with `image` set.
+    /// The built-in `WebFetch` and `WebSearch` tools. Off by default. Read from the user (global)
+    /// settings only: a repo's settings cannot turn network tools on.
+    pub fn enable_web(&self) -> bool {
+        self.user_switch("enableWeb")
+    }
+
+    pub fn set_enable_web(&mut self, enabled: bool) {
+        self.set("enableWeb", Some(enabled.into()));
+    }
+
+    /// The built-in `browser_*` tools. Off by default, from the user (global) settings only.
+    pub fn enable_browser(&self) -> bool {
+        self.user_switch("enableBrowser")
+    }
+
+    pub fn set_enable_browser(&mut self, enabled: bool) {
+        self.set("enableBrowser", Some(enabled.into()));
+    }
+
+    /// A switch a repo's settings cannot set. Off unless the user settings hold `true`.
+    fn user_switch(&self, key: &str) -> bool {
+        defined(self.global.get(key)).and_then(Value::as_bool) == Some(true)
+    }
+
+    /// The user's search settings (`web.searchProvider` and its keys). A key that is not set
+    /// there comes from the webtools plugin's `pluginConfig.webtools`, so moving from the
+    /// plugin to the built-in tools needs no new setup.
+    pub fn web_search_values(&self) -> std::collections::BTreeMap<String, String> {
+        let mut values = self.plugin_config_values("webtools");
+        let own = defined(self.global.get("web")).and_then(Value::as_object);
+        for (key, value) in own.into_iter().flatten() {
+            if let Some(value) = value.as_str() {
+                values.insert(key.clone(), value.to_owned());
+            }
+        }
+        values
+    }
+
+    /// The `Image` tool. On by default; the model is the scoped one with `image` set, or else
+    /// the first one a login can use.
     pub fn enable_image(&self) -> bool {
-        self.bool_or("enableImage", false)
+        self.bool_or("enableImage", true)
     }
 
     pub fn set_enable_image(&mut self, enabled: bool) {
         self.set("enableImage", Some(enabled.into()));
     }
 
-    /// The `Video` tool. Off by default; it also needs a scoped model with `video` set.
+    /// The `Video` tool. On by default; its model is found as for `Image`.
     pub fn enable_video(&self) -> bool {
-        self.bool_or("enableVideo", false)
+        self.bool_or("enableVideo", true)
     }
 
     pub fn set_enable_video(&mut self, enabled: bool) {
@@ -1196,25 +1235,9 @@ impl SettingsManager {
         self.set("deferMcpSchemas", Some(enabled.into()));
     }
 
-    pub fn enable_semantic_index(&self) -> bool {
-        self.bool_or("enableSemanticIndex", true)
-    }
-
     /// `checkForUpdates`: the startup version check (`hoocode-code-update`).
     pub fn check_for_updates(&self) -> bool {
         self.bool_or("checkForUpdates", true)
-    }
-
-    pub fn set_enable_semantic_index(&mut self, enabled: bool) {
-        self.set("enableSemanticIndex", Some(enabled.into()));
-    }
-
-    pub fn embsearch_binary_path(&self) -> Option<String> {
-        self.string("embsearchBinaryPath")
-    }
-
-    pub fn embsearch_threshold_bytes(&self) -> u64 {
-        whole(self.get("embsearchThresholdBytes")).unwrap_or(0)
     }
 
     pub fn light(&self) -> bool {

@@ -141,7 +141,7 @@ hoocode -p "Summarize this repo"                        # print the answer and e
 hoocode -p --mode json "List the TODOs in src/"         # JSON event stream
 hoocode --model anthropic/claude-sonnet-4-6 "Review the last commit"
 hoocode --continue "And now fix the first one"          # continue the last session
-hoocode --tools Read,CodeSearch -p "Review src/"        # read-only run
+hoocode --tools Read,Shell:read-only -p "Review src/"   # read-only run
 hoocode --mode rpc                                      # JSON-RPC over stdin/stdout
 hoocode --skip-permissions "Fix the failing tests"      # no approval prompts
 ```

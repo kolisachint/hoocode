@@ -1,7 +1,9 @@
 //! Which addresses an untrusted URL may not reach (the SSRF block): plugin HTTP
 //! requests and images downloaded from a provider's reply.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::sync::Arc;
 
 /// Why `ip` may not be reached, or `None` when it is a public address.
 pub fn blocked_reason(ip: IpAddr, allow_loopback: bool) -> Option<&'static str> {
@@ -115,4 +117,80 @@ fn blocked_v6(ip: Ipv6Addr, allow_loopback: bool) -> Option<&'static str> {
         return Some("discard-only");
     }
     None
+}
+
+/// The scheme, host and port of a request target, checked to be http or https.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    /// The host without IPv6 brackets.
+    pub host: String,
+    pub port: u16,
+}
+
+/// The check before the gate. A literal IP host is checked against the block;
+/// a host name passes, because it cannot be checked without resolving it.
+pub fn check_literal(target: &Target, allow_loopback: bool) -> Result<(), String> {
+    match target.host.parse::<IpAddr>() {
+        Ok(ip) => match blocked_reason(ip, allow_loopback) {
+            Some(reason) => Err(format!("{} is {reason}", target.host)),
+            None => Ok(()),
+        },
+        Err(_) => Ok(()),
+    }
+}
+
+/// Resolves a host name to socket addresses. A type so tests can count lookups.
+pub type Resolver = dyn Fn(&str, u16) -> io::Result<Vec<SocketAddr>> + Send + Sync;
+
+/// A shared [`Resolver`].
+pub type Resolve = Arc<Resolver>;
+
+/// The resolver that asks the operating system.
+pub fn system_resolver() -> Resolve {
+    Arc::new(|host: &str, port: u16| -> io::Result<Vec<SocketAddr>> {
+        Ok((host, port).to_socket_addrs()?.collect())
+    })
+}
+
+/// Why [`resolve_and_check`] refused a target. A plugin sees the same error for both; the
+/// variant only names the reason.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CheckError {
+    /// The host did not resolve (or resolved to nothing).
+    Dns(String),
+    /// The host resolved to an address the block refuses.
+    Blocked(String),
+}
+
+/// Resolve `target` through `resolve` and check every address. `Ok` returns the
+/// checked addresses, which the send connects to. A literal IP host is not
+/// resolved. Blocks on DNS, so call it on a blocking thread.
+///
+/// `allow_loopback` lets 127.0.0.0/8 and ::1 through. It is for tests only.
+pub fn resolve_and_check(
+    target: &Target,
+    allow_loopback: bool,
+    resolve: &Resolver,
+) -> Result<Vec<SocketAddr>, CheckError> {
+    let addrs = match target.host.parse::<IpAddr>() {
+        Ok(ip) => vec![SocketAddr::new(ip, target.port)],
+        Err(_) => resolve(&target.host, target.port)
+            .map_err(|e| CheckError::Dns(format!("cannot resolve {}: {e}", target.host)))?,
+    };
+    if addrs.is_empty() {
+        return Err(CheckError::Dns(format!(
+            "{} resolves to no address",
+            target.host
+        )));
+    }
+    for addr in &addrs {
+        if let Some(reason) = blocked_reason(addr.ip(), allow_loopback) {
+            return Err(CheckError::Blocked(format!(
+                "{} resolves to {} ({reason})",
+                target.host,
+                addr.ip()
+            )));
+        }
+    }
+    Ok(addrs)
 }

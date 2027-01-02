@@ -16,8 +16,20 @@ fn tools(value: Value) -> (Vec<String>, Vec<String>) {
 #[test]
 fn maps_claude_tool_names_case_insensitive() {
     let (t, d) = tools(json!("Read, Grep, Bash"));
-    assert_eq!(t, ["Read", "CodeSearch", "Shell"]);
+    // Shell searches, so Grep adds nothing beside Bash.
+    assert_eq!(t, ["Read", "Shell"]);
     assert!(d.is_empty());
+}
+
+/// An agent that could only read and search keeps a Shell that only reads, under every name the
+/// search had.
+#[test]
+fn a_search_tool_reads_as_a_read_only_shell() {
+    for search in ["Grep", "Glob", "find", "CodeSearch", "codesearch"] {
+        let (t, d) = tools(json!(format!("Read, {search}")));
+        assert_eq!(t, ["Read", "Shell:read-only"], "{search}");
+        assert!(d.is_empty(), "{d:?}");
+    }
 }
 
 #[test]
@@ -25,14 +37,14 @@ fn keeps_qualified_selectors_as_written() {
     let (t, d) = tools(json!(
         "Read, plugin:webtools/WebFetch, plugin:webtools/WebFetch, Grep"
     ));
-    assert_eq!(t, ["Read", "plugin:webtools/WebFetch", "CodeSearch"]);
+    assert_eq!(t, ["Read", "plugin:webtools/WebFetch", "Shell:read-only"]);
     assert!(d.is_empty());
 }
 
 #[test]
 fn accepts_a_yaml_list_but_emits_a_format_warning() {
-    let (value, diagnostics) = normalize_tools(&json!(["Read", "CodeSearch"]), None);
-    assert_eq!(value, ["Read", "CodeSearch"]);
+    let (value, diagnostics) = normalize_tools(&json!(["Read", "Shell"]), None);
+    assert_eq!(value, ["Read", "Shell"]);
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(
         diagnostics[0].kind,
@@ -50,7 +62,7 @@ fn keeps_unknown_names_as_selectors_without_a_diagnostic() {
 }
 
 #[test]
-fn maps_claude_webfetch_websearch_to_the_webtools_plugin_tools() {
+fn maps_claude_webfetch_websearch_to_the_web_tools() {
     let (t, d) = tools(json!("WebFetch, WebSearch"));
     assert_eq!(t, ["WebFetch", "WebSearch"]);
     assert!(d.is_empty());
@@ -58,7 +70,7 @@ fn maps_claude_webfetch_websearch_to_the_webtools_plugin_tools() {
 
 #[test]
 fn dedupes_resolved_tools() {
-    assert_eq!(tools(json!("Grep, Glob, find")).0, ["CodeSearch"]);
+    assert_eq!(tools(json!("Grep, Glob, find")).0, ["Shell:read-only"]);
 }
 
 #[test]
@@ -77,10 +89,11 @@ fn keeps_ls_as_a_selector_with_no_alias() {
 
 #[test]
 fn alias_map_only_targets_known_hoocode_tools() {
-    // Web aliases point at the webtools plugin's tools, which are not built-in.
+    // The web tools are off by default, so they are not in the list of names every session has.
     for (_, target) in CLAUDE_TOOL_ALIASES {
         assert!(
-            HOOCODE_TOOL_NAMES.contains(target) || *target == "WebFetch" || *target == "WebSearch",
+            HOOCODE_TOOL_NAMES.contains(target)
+                || ["WebFetch", "WebSearch", "Shell:read-only"].contains(target),
             "{target}"
         );
     }
@@ -127,7 +140,7 @@ fn parses_a_claude_code_style_agent_natively() {
     assert!(d.is_empty());
     let agent = agent.unwrap();
     assert_eq!(agent.name, "explorer");
-    assert_eq!(agent.tools.unwrap(), ["Read", "CodeSearch", "Shell"]);
+    assert_eq!(agent.tools.unwrap(), ["Read", "Shell"]);
     assert_eq!(agent.model.as_deref(), Some("sonnet"));
     assert_eq!(agent.prompt, "You are a read-only explorer.");
     assert_eq!(agent.source, AgentSource::ClaudeProject);
@@ -164,7 +177,7 @@ fn returns_null_for_an_invalid_name() {
 
 #[test]
 fn captures_a_disallowed_tools_denylist() {
-    let raw = "---\nname: limited\ndescription: An agent with a denied tool.\ntools: Read, CodeSearch, Shell\ndisallowedTools: Shell\n---\nbody";
+    let raw = "---\nname: limited\ndescription: An agent with a denied tool.\ntools: Read, Edit, Shell\ndisallowedTools: Shell\n---\nbody";
     let agent = parse(raw, AgentSource::Project).0.unwrap();
     assert!(agent.tools.unwrap().contains(&"Shell".to_string()));
     assert_eq!(agent.disallowed_tools.unwrap(), ["Shell"]);
@@ -305,7 +318,8 @@ fn a_bare_plugin_name_in_an_agent_tools_list_is_kept() {
     assert!(d.is_empty(), "{d:?}");
     let agent = agent.unwrap();
     assert_eq!(agent.tools.unwrap(), ["Read", "Lookup"]);
-    assert_eq!(agent.disallowed_tools.unwrap(), ["CodeSearch", "Other"]);
+    // A denied search tool denies nothing: there is none any more, and Shell was never meant.
+    assert_eq!(agent.disallowed_tools.unwrap(), ["Other"]);
 }
 
 #[test]

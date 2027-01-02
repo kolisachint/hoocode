@@ -91,7 +91,7 @@ const SHUTDOWN_NOTIFY_TIMEOUT: Duration = Duration::from_millis(500);
 /// How long helpers get to become ready, and how their restarts are bounded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SupervisorConfig {
-    /// Ready = socket exists and `initialize` succeeds. Default 10 s.
+    /// Ready = socket exists and `initialize` succeeds. Default 60 s: a first start may download what the helper needs (an exit ends the wait).
     pub ready_timeout: Duration,
     /// Restarts allowed in any `restart_window` before the helper is down.
     pub max_restarts: u32,
@@ -104,7 +104,7 @@ pub struct SupervisorConfig {
 impl Default for SupervisorConfig {
     fn default() -> Self {
         Self {
-            ready_timeout: Duration::from_secs(10),
+            ready_timeout: Duration::from_secs(60),
             max_restarts: 5,
             restart_window: Duration::from_secs(3 * 60),
             shutdown_timeout: Duration::from_secs(2),
@@ -1091,6 +1091,8 @@ impl Supervisor {
                 &self.inner.root_identity,
                 self.inner.config.ready_timeout,
             ) => ready,
+            // A helper that gives up says why in its log: report that now, not a timeout later.
+            _ = child.wait() => Err(NativeError::Spawn(stopped_early(plugin, &log))),
         };
         match ready {
             Ok(ready_client) => {
@@ -1202,6 +1204,17 @@ fn not_running(plugin: &str) -> NativeError {
     NativeError::Down {
         plugin: plugin.to_owned(),
         reason: "the helper is not running".to_owned(),
+    }
+}
+
+/// Why a helper that exited before it was ready did so: the last line of its log.
+#[cfg(unix)]
+fn stopped_early(plugin: &str, log: &Path) -> String {
+    let text = std::fs::read(log).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    match text.lines().map(str::trim).rfind(|line| !line.is_empty()) {
+        Some(line) => format!("{plugin} could not start: {line}"),
+        None => format!("{plugin} stopped while it was starting"),
     }
 }
 

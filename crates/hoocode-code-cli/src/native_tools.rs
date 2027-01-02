@@ -47,8 +47,8 @@ pub(crate) struct NativeHolder {
 
 struct HolderInner {
     supervisor: Option<Arc<Supervisor>>,
-    /// The sorted plugin names the active supervisor serves.
-    plugins: Vec<String>,
+    /// The helpers the active supervisor serves, by plugin name.
+    helpers: Vec<NativeHelperEntry>,
     /// The user `binaryPath` overrides the active supervisor was built with.
     overrides: HashMap<String, std::path::PathBuf>,
 }
@@ -58,7 +58,7 @@ impl NativeHolder {
         Arc::new(Self {
             inner: Mutex::new(HolderInner {
                 supervisor: None,
-                plugins: Vec::new(),
+                helpers: Vec::new(),
                 overrides: HashMap::new(),
             }),
         })
@@ -80,7 +80,6 @@ impl NativeHolder {
             .filter(|entry| trusted.contains(entry.plugin.as_str()))
             .collect();
         helpers.sort_by(|a, b| a.plugin.cmp(&b.plugin));
-        let names: Vec<String> = helpers.iter().map(|e| e.plugin.clone()).collect();
 
         let raw = Value::Object(settings.global_settings().clone());
         // `binaryPath` is user-level only (spec D3): a cloned repo's project settings must
@@ -88,7 +87,7 @@ impl NativeHolder {
         let (overrides, mut warnings) = binary_path_overrides(&raw);
         let same = {
             let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            inner.plugins == names && inner.overrides == overrides && inner.supervisor.is_some()
+            inner.helpers == helpers && inner.overrides == overrides && inner.supervisor.is_some()
         };
         if same {
             // Neither the helper set nor the `binaryPath` overrides changed:
@@ -116,7 +115,7 @@ impl NativeHolder {
                 });
             }
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            inner.plugins = Vec::new();
+            inner.helpers = Vec::new();
             inner.overrides = HashMap::new();
             return warnings;
         }
@@ -135,7 +134,7 @@ impl NativeHolder {
         publish_hints(&helpers);
         let old = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            inner.plugins = names;
+            inner.helpers = helpers;
             inner.overrides = overrides;
             inner.supervisor.replace(supervisor)
         };

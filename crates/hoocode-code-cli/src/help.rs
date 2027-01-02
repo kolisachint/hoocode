@@ -44,7 +44,7 @@ mod tests {
     #[test]
     fn help_lists_the_supported_flags() {
         let help = render_help(false);
-        assert!(help.starts_with("hoocode - AI coding agent with Read, Shell, Edit, Write and CodeSearch tools\n\nUsage:\n  hoocode [options] [@files...] [messages...]\n"));
+        assert!(help.starts_with("hoocode - AI coding agent with Read, Shell, Edit and Write tools\n\nUsage:\n  hoocode [options] [@files...] [messages...]\n"));
         for flag in [
             "--provider <name>",
             "--no-tools, -nt",
@@ -57,7 +57,7 @@ mod tests {
             assert!(help.contains(flag), "missing {flag}");
         }
         assert!(
-            help.ends_with("  CodeSearch - Ranked code search (read-only)\n"),
+            help.ends_with("(off until /settings -> Tools -> Browser)\n"),
             "{help}"
         );
     }

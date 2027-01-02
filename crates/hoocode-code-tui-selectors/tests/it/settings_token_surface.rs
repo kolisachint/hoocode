@@ -205,9 +205,7 @@ fn orders_the_tool_rows_the_way_hoocode_ts_names_them() {
     };
     let pane = SettingsSelectorComponent::new(
         SettingsConfig {
-            tools: ["Write", "Read", "Shell", "Edit", "CodeSearch"]
-                .map(tool)
-                .to_vec(),
+            tools: ["Write", "Read", "Shell", "Edit"].map(tool).to_vec(),
             tips_enabled: false,
             ..SettingsConfig::default()
         },
@@ -222,12 +220,12 @@ fn orders_the_tool_rows_the_way_hoocode_ts_names_them() {
         .map(|i| i.id.clone())
         .filter(|id| !id.starts_with("group:"))
         .collect();
-    assert_eq!(rows, ["CodeSearch", "Shell", "Edit", "Read", "Write"]);
+    assert_eq!(rows, ["Shell", "Edit", "Read", "Write"]);
 }
 
 /// A disabled Cron tool is listed (its name is its hoocode-ts name, so it sorts
 /// by plain name: CronCreate, CronDelete, CronList come before the renamed core
-/// tools, whose hoocode-ts names start with lowercase or `Search`).
+/// tools, whose hoocode-ts names start with lowercase).
 #[test]
 fn a_disabled_cron_tool_sorts_by_its_hoocode_ts_name() {
     let _g = lock();
@@ -243,7 +241,6 @@ fn a_disabled_cron_tool_sorts_by_its_hoocode_ts_name() {
                 tool("CronList", true),
                 tool("Shell", true),
                 tool("CronDelete", false),
-                tool("CodeSearch", true),
                 tool("CronCreate", true),
             ],
             tips_enabled: false,
@@ -262,14 +259,7 @@ fn a_disabled_cron_tool_sorts_by_its_hoocode_ts_name() {
         .collect();
     assert_eq!(
         rows,
-        [
-            "CronCreate",
-            "CronDelete",
-            "CronList",
-            "CodeSearch",
-            "Shell",
-            "Read"
-        ]
+        ["CronCreate", "CronDelete", "CronList", "Shell", "Read"]
     );
 }
 

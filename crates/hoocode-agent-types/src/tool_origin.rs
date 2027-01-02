@@ -144,7 +144,7 @@ impl fmt::Display for ToolOrigin {
 }
 
 /// One entry of a selector list: `Name`, `plugin:<p>`, `plugin:<p>/<Tool>`, `plugin:*`,
-/// `mcp:<s>`, `mcp:<s>/<tool>` or `mcp:*`. Anything else is malformed.
+/// `mcp:<s>`, `mcp:<s>/<tool>`, `mcp:*` or `Shell:read-only`. Anything else is malformed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolSelector {
     /// The tool whose model-facing name is this. Case-insensitive.
@@ -161,6 +161,51 @@ pub enum ToolSelector {
     McpTool { server: String, tool: String },
     /// Every MCP tool.
     AnyMcp,
+    /// The built-in `Shell`, limited to commands that only read ([`READ_ONLY_SHELL`]). It means
+    /// something only in a list of what is allowed; the permission gate applies the limit.
+    ReadOnlyShell,
+}
+
+/// The entry that gives an agent or a run `Shell` for reading only (`rg`, `ls`, `git log`).
+pub const READ_ONLY_SHELL: &str = "Shell:read-only";
+
+/// The search tool removed on 2027-01-01: the shell covers it.
+const RETIRED_SEARCH_TOOL: &str = "CodeSearch";
+
+/// Reads an allow-list written for an older hoocode: the removed `CodeSearch` becomes
+/// [`READ_ONLY_SHELL`], so a list that could search still can, and still cannot change
+/// anything. An entry that adds nothing (`Shell` is listed too, or a repeat) is left out. Only for
+/// lists of what is allowed: in a deny or auto-allow list the old name matches no tool.
+pub fn upgrade_allow_list(entries: Vec<String>) -> Vec<String> {
+    let full_shell = allows_full_shell(&entries);
+    let mut out: Vec<String> = Vec::new();
+    for entry in entries {
+        let entry = if entry.trim().eq_ignore_ascii_case(RETIRED_SEARCH_TOOL) {
+            READ_ONLY_SHELL.to_owned()
+        } else {
+            entry
+        };
+        let read_only = ToolSelector::parse(&entry) == Ok(ToolSelector::ReadOnlyShell);
+        if read_only && (full_shell || out.contains(&entry)) {
+            continue;
+        }
+        out.push(entry);
+    }
+    out
+}
+
+/// Whether an allow-list has `Shell` only through [`READ_ONLY_SHELL`].
+pub fn shell_is_read_only(entries: &[String]) -> bool {
+    !allows_full_shell(entries)
+        && entries
+            .iter()
+            .any(|e| ToolSelector::parse(e) == Ok(ToolSelector::ReadOnlyShell))
+}
+
+fn allows_full_shell(entries: &[String]) -> bool {
+    entries
+        .iter()
+        .any(|e| matches!(ToolSelector::parse(e), Ok(ToolSelector::Name(n)) if n.eq_ignore_ascii_case("Shell")))
 }
 
 /// Why a selector entry is refused.
@@ -248,6 +293,9 @@ impl ToolSelector {
                 _ => Err(malformed()),
             };
         }
+        if text.eq_ignore_ascii_case(READ_ONLY_SHELL) {
+            return Ok(Self::ReadOnlyShell);
+        }
         if bare_name(text) {
             if old_tool_name(text) {
                 Err(ToolSelectorError::OldName(text.to_owned()))
@@ -280,6 +328,7 @@ impl ToolSelector {
                     server: s, tool: t, ..
                 },
             ) => s == server && t == tool,
+            (Self::ReadOnlyShell, ToolOrigin::BuiltIn) => name == "Shell",
             _ => false,
         }
     }
@@ -290,7 +339,7 @@ impl ToolSelector {
         match self {
             Self::Name(name) => !name.starts_with("mcp__"),
             Self::AnyPlugin | Self::Plugin(_) | Self::PluginTool { .. } => true,
-            Self::Mcp(_) | Self::McpTool { .. } | Self::AnyMcp => false,
+            Self::Mcp(_) | Self::McpTool { .. } | Self::AnyMcp | Self::ReadOnlyShell => false,
         }
     }
 
@@ -301,7 +350,9 @@ impl ToolSelector {
     pub fn may_match_mcp(&self) -> bool {
         match self {
             Self::Name(name) => name.starts_with("mcp__"),
-            Self::AnyPlugin | Self::Plugin(_) | Self::PluginTool { .. } => false,
+            Self::AnyPlugin | Self::Plugin(_) | Self::PluginTool { .. } | Self::ReadOnlyShell => {
+                false
+            }
             Self::Mcp(_) | Self::McpTool { .. } | Self::AnyMcp => true,
         }
     }
@@ -315,6 +366,39 @@ impl ToolSelector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn list(entries: &[&str]) -> Vec<String> {
+        entries.iter().map(|e| e.to_string()).collect()
+    }
+
+    #[test]
+    fn an_old_search_entry_reads_as_a_read_only_shell() {
+        assert_eq!(
+            upgrade_allow_list(list(&["Read", "CodeSearch", "codesearch"])),
+            ["Read", "Shell:read-only"]
+        );
+        // A full Shell already covers it.
+        assert_eq!(
+            upgrade_allow_list(list(&["Read", "CodeSearch", "shell"])),
+            ["Read", "shell"]
+        );
+        assert!(shell_is_read_only(&list(&["Read", "shell:read-only"])));
+        assert!(!shell_is_read_only(&list(&["Shell:read-only", "Shell"])));
+        assert!(!shell_is_read_only(&list(&["Read"])));
+    }
+
+    #[test]
+    fn the_read_only_shell_selector_takes_only_the_built_in_shell() {
+        let selector = ToolSelector::parse("SHELL:read-only").unwrap();
+        assert_eq!(selector, ToolSelector::ReadOnlyShell);
+        assert!(selector.matches("Shell", &ToolOrigin::BuiltIn));
+        assert!(!selector.matches("Read", &ToolOrigin::BuiltIn));
+        assert!(!selector.matches("Shell", &wasm("web", "Shell")));
+        // The old name alone takes nothing, so a deny or auto-allow entry cannot widen.
+        assert!(!ToolSelector::parse("CodeSearch")
+            .unwrap()
+            .matches("Shell", &ToolOrigin::BuiltIn));
+    }
 
     fn wasm(plugin: &str, tool: &str) -> ToolOrigin {
         ToolOrigin::Plugin {

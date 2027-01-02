@@ -1,6 +1,6 @@
 # Agent
 
-Status (2026-11-19): Built: agent tools, scoped models, scheduler and `/loop`, extras (version check, chime), DocSearch, MCP client, plugins (see plugins.md), app-server and rpc approvals. Partly built: web tools (flag only; replaced by the webtools plugin, plugins.md PL-12), semantic index (flag only), MCP schema deferral (setting read by nothing). Tool names follow option D (2026-11-19, plugins.md PL-17). Built in P2: origin, names, selectors in `--tools`. Built in P2b (2026-11-19): selectors in permission rules, the gate and the approval relays read the origin, malformed selectors refused. Open: P4 (TUI). Open items are at the end.
+Status (2027-01-01): Built: agent tools, scoped models, scheduler and `/loop`, extras (version check, chime), DocSearch, MCP client, plugins (see plugins.md), app-server and rpc approvals. Web and browser tools are built in, off by default (2027-01-01, plugins.md Built-in web and browser). Partly built: MCP schema deferral (setting read by nothing). Tool names follow option D (2026-11-19, plugins.md PL-17). Built in P2: origin, names, selectors in `--tools`. Built in P2b (2026-11-19): selectors in permission rules, the gate and the approval relays read the origin, malformed selectors refused. Open: P4 (TUI). Open items are at the end.
 
 ## Principles
 
@@ -33,17 +33,18 @@ Numbers a contributor needs:
 | Tool | Registered in | Default | Notes |
 |---|---|---|---|
 | `Read`, `Shell`, `Edit`, `Write` | `hoocode-code-tools-fs`, `hoocode-code-tool-bash` | on | Core four. The last core tool cannot be turned off. |
-| `CodeSearch` | `hoocode-code-tool-search` | on | Lexical search. |
+| `WebFetch`, `WebSearch` | `hoocode-code-tool-web` | off (`enableWeb`, user settings) | See plugins.md Built-in web and browser. |
+| `browser_*` (8) | `hoocode-code-browser` | off (`enableBrowser`, user settings) | macOS and Linux. Not in the app-server. |
 | `AskUserQuestion` | `hoocode-code-tools-optin` `ask_options.rs` | on | Dialog host is the TUI, or `NoUi` outside it. |
 | `CronCreate`, `CronList`, `CronDelete` | `hoocode-code-scheduler` | on, interactive only | Never in print, json, rpc or subagent runs. |
 | `Agent`, `AgentOutput` | `hoocode-code-subagents` | on | `Agent` starts a subagent. `AgentOutput` reads its result. |
 | `ShellOutput`, `ShellKill` | `hoocode-code-tool-bash` `job_tools.rs` | on when `enableBackgroundShell` (default true) and interactive | Background shell jobs. |
 | `TodoWrite` | `hoocode-code-tools-optin` `todo.rs` | on (`enableTodoWrite`, default true) | Main session only. |
-| `Image` | `hoocode-code-tool-image` | off (`enableImage`) | Build mode only. Background. Not in print, json or subagent runs. See Image tool. |
+| `Image`, `Video` | `hoocode-code-tool-image` | on (`enableImage`, `enableVideo`) when a login can make one | Build mode only. Background. Every mode and subagents, except `--light`, warm workers and detached runs. Each one asks. See Image tool. |
 | `SearchPlugins`, `ListPlugins`, `InstallPlugin`, `UninstallPlugin`, `ProposePlugin` | `hoocode-code-tools-optin` `plugins.rs` | off (`enablePluginTools`) | Main session only. Takes effect at the next session. |
 | Plugin and MCP tools | `hoocode-code-wasm` (WASM, name as the plugin declares it); `hoocode-code-mcp` and `hoocode-agent-mcp` (MCP, `mcp__<server>__<tool>`) | per plugin or server | See plugins.md Naming and identity and MCP client. |
 
-- Default active list (`DEFAULT_ACTIVE_TOOL_NAMES`, `hoocode-code-agent-session/src/session.rs`): `Read`, `Shell`, `Edit`, `Write`, `CodeSearch`, `AskUserQuestion`, `CronCreate`, `CronList`, `CronDelete`, `DocSearch`.
+- Default active list (`DEFAULT_ACTIVE_TOOL_NAMES`, `hoocode-code-agent-session/src/session.rs`): `Read`, `Shell`, `Edit`, `Write`, `AskUserQuestion`, `CronCreate`, `CronList`, `CronDelete`, `DocSearch`.
 ### Image tool
 
 `Image` creates a picture, or edits one, with the model tagged `image` in `scopedModels`. Its
@@ -142,6 +143,7 @@ Settings key `scopedModels` in `~/.hoocode/settings.json` (or the project file).
 |---|---|
 | Name match | Alias (exact), then exact id, then a unique substring of the id. Several matches is an error that lists the candidates. |
 | Hard limit | Subagents use only scoped models. An empty scope falls back to all logged-in models. |
+| Categories without a scope | Picked from the session's model and the models of its own provider that cost at most half as much (one with no price does not count). `capable` is the session's model. A nested dispatch reads them against the root's model (`HOOCODE_SUBAGENT_TIER_BASE`). A model id can still name any logged-in model. |
 | Categories | One per entry, zero or one. Several entries may share one. Tie-break: list order. |
 | Untagged entries | Usable by name or alias only. Never picked for a category. |
 | Empty category | Nearest tier within scope. Order `cheap`, `fast`, `standard`, `capable`. If the lowest tier is empty, step up. The result names the model used. |
@@ -187,16 +189,15 @@ Settings key `scopedModels` in `~/.hoocode/settings.json` (or the project file).
 
 ### Web tools
 
-- Web access is the webtools plugin, not a built-in tool: its tools are `WebFetch` and `WebSearch`, the names the plugin declares (plugins.md Naming and identity, PL-12, PL-17). Built in P2 (2026-11-19); the webtools plugin's own release renames its tools (P3).
-- hoocode has no web flag, web settings or web helpers. The `Claude` aliases of `WebFetch` and `WebSearch` in agent frontmatter go: the names are the tools' own (PL-17).
-- The permission gate still names a plugin's network calls `WebFetch` (`hoocode-code-permissions`). That is a permission category, not a tool name. The TUI picks a renderer from the plugin's hint (`web-fetch`, `web-search`), not from the name (tui.md External tools).
+- `WebFetch` and `WebSearch` are built in and off by default (plugins.md Built-in web and browser, 2027-01-01).
+- The permission gate also names a plugin's network calls `WebFetch` (`hoocode-code-permissions`). There it is a permission category, not the tool. The TUI picks a renderer from the plugin's hint (`web-fetch`, `web-search`), not from the name (tui.md External tools); the built-in tools draw by their own names.
 
 ### DocSearch and capability index
 
 - Tool `DocSearch`: params `query` (required) and `limit` (optional).
 - Searches live capabilities only: kinds `subagent`, `plugin`, `skill`. Not docs (AG-19).
 - Index: crate `hoocode-code-capabilities`. BM25 with camelCase and snake_case splitting. In-process, no dependencies.
-- Semantic index: `--enable-semantic-index` and `enableSemanticIndex` (default true, read only when set in a file). Today it prints "semantic indexing is not available in this build" when `embsearch` is found, and "embsearch binary not found" otherwise. No embsearch client exists. `CodeSearch` stays lexical.
+- Code search is `rg` in Shell. `CodeSearch` and the semantic index setting were removed on 2027-01-01; `--enable-semantic-index` is still accepted and says it is not available.
 
 ### Extensions
 
@@ -362,6 +363,10 @@ rpc (`--mode rpc`):
 
 | Date | Decision |
 |---|---|
+| 2027-01-01 | `CodeSearch` is removed (user: "its redundant and we can use shell"). The model searches with `rg` in Shell. Ripgrep is not bundled: where it is missing, `grep -rn` and `git grep` do the work |
+| 2027-01-01 | `Shell:read-only` is a tool-list entry (`--tools`, `enabled_tools`, an agent's `tools`): Shell limited to commands that only read (the `safe_shell` list), blocked otherwise even with `skip_permissions`. An allow-list that names `CodeSearch` reads as it, so an agent that could only read and search still can only read and search. A deny-list entry for `CodeSearch` does nothing. `explore` and `plan` use it |
+| 2027-01-01 | `Image` and `Video` are core tools (user): on by default, in every mode and in `general-purpose`. Each one still asks, and where nobody can answer it is blocked unless `auto_allow` names it. Supersedes "off by default" and "not in print, json or subagent runs" of 2026-12-23. Print and json wait for the file, as a run does not end while background work is open |
+| 2027-01-01 | With no model tagged, `Image` and `Video` use the first verified model a login can use; the approval names it. With no such login the tool is left out of the prompt, so it costs nothing, and joins at the next prompt after a login |
 | 2026-12-25 | An image quota or rate-limit failure holds back `Image` calls for that model and size for 45 s (Agnes refused 4K and made 2K seconds later), before the user is asked. It is kept in the provider health record under its own key (`image:<provider>/<model>:<size>`), so it never stops chat subagents, and a chat reply never clears it. A record inside the tool was the other option: it would be lost on `/new` or be a second process-wide one |
 | 2026-12-25 | `Image` takes an optional `size` (`1K`, `2K`, `4K`; default 1K). What a model makes is `resolutions` in `image-models.json`, the one place; only Agnes has more than 1K. Another size is refused before the user is asked, never lowered in silence. The image caps went from 20 MB to 64 MB, since a 4K PNG can pass 20 MB; `Video` sources stay at 20 MB, as they are uploaded unscaled |
 | 2026-12-25 | An `Image` edit with no `aspect_ratio` takes the ratio closest to its source, picked in preflight so the approval shows it. Agnes made a 1024x1024 of a 1312x736 source. Only models with `sizes: true` get it: a hosted chat model sees the source, and a ratio in words would reshape a 4:3 picture it might keep. Every edit that loses the source's shape says so, whatever the model |
@@ -411,6 +416,7 @@ rpc (`--mode rpc`):
 | 2026-12-25 | The `Image` tool's text asks the chat model for one rich prompt: exact wording in quotes, counts stated, what should be there, and `Read` when the content matters. Decided with the user. |
 | 2026-12-25 | The chat model looks at each finished image once with `Read`, says what is wrong, and does not make another unless asked. Replaces "`Read` when the content matters": pictures were reported unseen. It costs the tokens of one image. Decided with the user. |
 | 2026-12-23 | `Image` is a row of the Tools list in `/settings`, with its schema cost, and its value is `enableImage`. `/scoped-models` (the `i` tag) is the one home for its model. The Image row shows the tagged model. Decided with the user. |
+| 2027-01-02 | Without `scopedModels`, a category stays on the session's provider, and leaves the session's model only for one at half its price or less (Models and scoped models). Found live: one OpenCode key serves Go and Zen, and the subagents of a Muse Ember session on Go were sent to `gpt-5.4-mini` and `gpt-5.4-pro` on Zen, which bills per use and had them switched off; then `explore` ran on a model 16% cheaper that called tools which do not exist. A model whose access is switched off also retries on the session's model |
 
 ## Open
 
@@ -429,7 +435,7 @@ rpc (`--mode rpc`):
 | AG-17 | Decide `/learn` | S | None | The tip shows as unavailable (`tips.rs`). Remove the tip, or build the command. Decision says no. |
 | AG-18 | Thinking escalation | S | A way to measure its effect | Config is merged at `hoocode-code-modes/src/config.rs` (~69-78) but never applied. Apply it or delete the read. |
 | AG-19 | Remove `DocSearch` (was: index docs) | S | Decided 2026-11-07 | Remove the tool (with UI-21 decision 7) instead of indexing `docs/user/`. Code removal with the robustness matrix is the next session. |
-| AG-20 | Semantic code search | L | User asks for semantic search | Build the `embsearch` daemon client behind the `EmbsearchService` seam (line JSON over stdio). Make `--enable-semantic-index` do something. Fall back to keyword search with a reason. Until then, remove the flag or keep the "not available" message. |
+| AG-20 | Semantic code search (`CodeSearch` and its seam are gone since 2027-01-01) | L | User asks for semantic search | Build the `embsearch` daemon client behind the `EmbsearchService` seam (line JSON over stdio). Make `--enable-semantic-index` do something. Fall back to keyword search with a reason. Until then, remove the flag or keep the "not available" message. |
 | AG-21 | Un-defer MCP Apps | L | A tool the user relies on ships a `ui://` resource | Declare `text/html;profile=mcp-app`. Read `_meta.ui.resourceUri`. Serve a host page on `127.0.0.1` with a session token. Use a sandboxed iframe on a second origin. Open links only after confirmation. Done when a headless Chromium test passes, with CSP and origin tests. App tool calls use the same rules as model calls. |
 | AG-22 | app-server: WebSocket on TCP with a token | M | Remote clients | Bind to loopback by default. Require a token. |
 | AG-23 | app-server: `item/tool/requestUserInput` | M | A client needs it | Built 2026-12-13 (Questions, above). |

@@ -88,7 +88,8 @@ Exit leaves the alternate screen and prints nothing (`Tui::stop`). SIGTERM and S
 | `Edit` | `edit.rs` |
 | `Write` | `write.rs`: the content previews under the header while there is no result; the result (the content, or the error) is then the one copy |
 | `TodoWrite` (opt-in) | `todo.rs`: one header row (`TodoWrite  3 items · 1 done`). The plan shows in the task panel |
-| `CodeSearch` | `search.rs` |
+| `CodeSearch` (removed 2027-01-01) | `search.rs`, kept for saved sessions |
+| `WebFetch`, `WebSearch` (built in, off by default) | `web.rs` |
 | `Agent`, `AgentOutput` (subagents) | `subagent.rs`. An Agent block's result slot shows its run's live tail (the newest 5 rows, collapsed) while the run goes, else its result. The tail and the run lookup are `hoocode-code-subagents` `live.rs` (`tail`, `is_running`, `run_for_tool_call`); the block is fed by `mode/subagents.rs` `apply_subagent_event`. `app.subagent.attach` (leader `n`, at the prompt) attaches to the newest Agent block's run (`mode/attach.rs` `attach_newest_agent_block`) |
 | Plugin-management tools (`SearchPlugins`, `ListPlugins`, ...) | `plugins.rs` |
 | Plugin and MCP tools: renderer by the plugin's `render` hint (`web-fetch`, `web-search`; any other id or none is the generic row). Never by name | `web.rs` for the two web ids; `mod.rs` (`renderer_for`, `hinted_definition`) |

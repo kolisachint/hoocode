@@ -4,10 +4,10 @@
 use crate::{has_code_expansion, is_assignment, redirects_are_harmless, split_words, Word};
 
 /// Programs that only read, whatever their (non-listed) arguments.
-const READ_ONLY_PROGRAMS: [&str; 33] = [
+const READ_ONLY_PROGRAMS: [&str; 34] = [
     "ls", "pwd", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "which", "whoami",
     "uname", "basename", "dirname", "realpath", "readlink", "stat", "du", "df", "nl", "cut", "tr",
-    "diff", "cmp", "comm", "true", "false", "echo", "printf", "tree", "file", "sort",
+    "diff", "cmp", "comm", "true", "false", "echo", "printf", "tree", "file", "sort", "find",
 ];
 
 /// Whether `arg` is a long option naming `name` (`--name`, `--name=x`,
@@ -30,7 +30,7 @@ fn short_flag(arg: &str, flag: char) -> bool {
 /// Programs with arguments that write or run code (see [`has_unsafe_arg`]).
 /// For these, a word the shell could expand into such an argument (an
 /// unquoted `*`, `?`, `[` or `{` before any `/`) is not safe either.
-const RISKY_ARG_PROGRAMS: [&str; 6] = ["sort", "tree", "rg", "file", "tail", "git"];
+const RISKY_ARG_PROGRAMS: [&str; 7] = ["sort", "tree", "rg", "file", "tail", "git", "find"];
 
 /// Arguments that make an otherwise read-only program write, run code or
 /// never end.
@@ -50,6 +50,13 @@ fn has_unsafe_arg(program: &str, args: &[String]) -> bool {
         "file" => short('C') || long(&["compile"]),
         // `tail -f` never ends.
         "tail" => short('f') || short('F') || long(&["follow"]),
+        // `-exec`, `-execdir`, `-ok` and `-okdir` run a program, `-delete` removes, `-fprint`,
+        // `-fprintf` and `-fls` write a file. `-files0-from` reads names from a file.
+        "find" => args.iter().any(|a| {
+            ["-exec", "-ok", "-delete", "-fprint", "-fls"]
+                .iter()
+                .any(|unsafe_action| a.starts_with(unsafe_action))
+        }),
         _ => false,
     }
 }

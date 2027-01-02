@@ -122,7 +122,7 @@ pub struct CreatedAgentSession {
 }
 
 /// `createAllToolDefinitions` for the default session: read, bash, edit,
-/// write and CodeSearch with their settings.
+/// and write with their settings.
 pub fn default_base_tools(ctx: &BaseToolsContext<'_>) -> Vec<ToolDefinition> {
     default_base_tools_with_jobs(ctx, None)
 }

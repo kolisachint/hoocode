@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: web and browser tools in hoocode itself (2027-01-01)
+- **`WebFetch` and `WebSearch` are built in, and off.** Turn them on in `/settings`, Tools, `[group] Web`, or with `"enableWeb": true` in your user settings. Search needs no key (DuckDuckGo); Brave, Tavily and SearXNG are set under `web`. Each new site asks first, and private addresses are refused.
+- **The browser is built in, and off.** `[group] Browser` in the same place, or `"enableBrowser": true`. It drives the Chrome or Chromium you have. macOS and Linux.
+- **The `webtools` and `hoo-browser` plugins are no longer needed.** They keep working while the built-in group is off. When it is on the plugin is not used, and hoocode says so. Your search keys and browser logins carry over. A permission rule written as `plugin:webtools/WebFetch` must become `WebFetch`.
+- A plugin helper that cannot start says why at once, instead of timing out.
+
+### Changed: `Image` and `Video` are core tools (2027-01-01)
+- **On by default, in every mode and in subagents.** The model has them as soon as a login can make an image or a video, with no model to pick first. Each one still asks, and `--print` makes one only when `auto_allow` names the tool. Turn them off with `"enableImage": false` and `"enableVideo": false`.
+
+### Removed: `CodeSearch` (2027-01-01)
+- **The model searches with `rg` in Shell.** Tool lists, modes and subagents that name `CodeSearch` (or Claude's `Grep` and `Glob`) get `Shell:read-only`: a Shell that runs only commands that read. Use it yourself with `--tools Read,Shell:read-only`.
+- The "Semantic search" switch is gone from `/settings`. It did nothing.
+
+### Fixed: subagents ran on a provider you did not choose (2027-01-02)
+- **Without scoped models, a subagent stays on your session's provider.** It runs on the model you picked, or on one that costs at most half as much. One OpenCode key serves both Go and Zen, so a Go session's subagents could be sent to a Zen model that bills per use. An agent's `fast`, `standard` or `capable` is now read against your session's model, at every depth.
+- **A model your account has switched off** no longer fails the subagent: it runs once more on your session's model.
+
 ## [1.0.30] - 2026-12-25
 
 ### Fixed: a turn whose retry worked (2026-12-26)

@@ -8,6 +8,7 @@
 mod app_server;
 pub mod args;
 pub mod auth;
+mod bundled;
 mod config_command;
 mod detached;
 mod ext_tools;
@@ -187,6 +188,8 @@ pub(crate) fn tls_env_from_flags(
     }
     env
 }
+
+pub use bundled::run_as_helper;
 
 /// Process entry point used by the `hoocode` binary. Returns the exit code.
 pub fn main(argv: &[String]) -> i32 {

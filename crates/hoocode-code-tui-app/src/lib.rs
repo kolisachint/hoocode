@@ -7,7 +7,6 @@ pub mod chime;
 pub mod clearance_card;
 pub mod clearance_queue;
 pub mod dialog_bridge;
-pub mod embsearch_progress;
 pub mod end_shift;
 pub mod expandable_text;
 pub mod extension_editor;

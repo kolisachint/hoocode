@@ -304,7 +304,7 @@ fn each_running_row_carries_its_own_live_timer_next_to_the_activity() {
     let mut panel = TaskPanelComponent::new();
     panel.set_view(TaskPanelView::Subagents);
     let run = task_store().create("scan the repo", sub("explore", Some("run-1")));
-    running_agent("run-1", "explore#1", Some("CodeSearch"));
+    running_agent("run-1", "explore#1", Some("Read"));
     set_status(run.id, TaskStatus::InProgress);
     advance_clock_for_tests(34_000);
     let lines = render(&mut panel);
@@ -391,7 +391,7 @@ fn nests_a_linked_run_under_its_plan_item_in_the_flat_lens_and_counts_it() {
             ..sub("explore", Some("run-1"))
         },
     );
-    running_agent("run-1", "explore#1", Some("CodeSearch"));
+    running_agent("run-1", "explore#1", Some("Read"));
     set_status(run.id, TaskStatus::InProgress);
     // An unlinked run stays out of the flat lens entirely.
     let unlinked = task_store().create("free-floating run", sub("plan", None));
