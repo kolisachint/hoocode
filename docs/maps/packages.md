@@ -132,10 +132,10 @@ in those tables; the generator keeps each crate's Status by name.
 | `agent-compaction` | Session compaction for hoocode agents | 3 | 1484 / 1355 | keep |
 | `agent-core` | Core agent runtime for hoocode agents | 2 | 2050 / 0 | keep |
 | `agent-harness` | Agent harness for hoocode agents | 5 | 3312 / 1085 | keep |
-| `agent-loop` | Agent loop for hoocode agents | 1 | 4239 / 424 | keep |
+| `agent-loop` | Agent loop for hoocode agents | 1 | 4367 / 424 | keep |
 | `agent-mcp` | MCP client for hoocode agents on rmcp: stdio and Streamable HTTP servers, tool calls with progress, caps and deadlines | 3 | 2038 / 1990 | keep |
 | `agent-session` | Session trees for hoocode agents: entry format, storage, repositories | 2 | 2414 / 0 | keep |
-| `agent-types` | Shared types for hoocode agents | 26 | 2046 / 0 | keep |
+| `agent-types` | Shared types for hoocode agents | 26 | 2074 / 0 | keep |
 
 ### Coding agent (`code-*`, `app-server*`)
 
@@ -147,7 +147,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `code-auth` | Credential storage for the hoocode coding agent: auth.json API keys and OAuth tokens with locked refresh | 4 | 879 / 994 | keep |
 | `code-browser` | The built-in browser of the hoocode coding agent: one shared Chromium per session, one tab lease per agent, driven through the external agent-browser program | 1 | 5801 / 2547 | keep |
 | `code-capabilities` | Capability index for the hoocode coding agent: BM25 search over loaded skills, subagents and plugins (DocSearch) | 0 | 577 / 0 | keep |
-| `code-cli` | CLI argument parsing and mode dispatch for the hoocode coding agent | 1 | 13389 / 297 | keep |
+| `code-cli` | CLI argument parsing and mode dispatch for the hoocode coding agent | 1 | 13405 / 297 | keep |
 | `code-main` | Main entry point for the hoocode coding agent | 0 | 11 / 4494 | the `hoocode` binary |
 | `code-mcp` | MCP server discovery and folder/plugin trust for the hoocode coding agent: mcp.json sources, precedence, trust store and /mcp states (no MCP client here) | 3 | 2031 / 0 | keep |
 | `code-media` | Image handling for the hoocode coding agent: format sniffing, resize/re-encode for model input | 4 | 1779 / 608 | keep |
@@ -163,7 +163,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `code-scheduler` | Cron scheduler for the hoocode coding agent: the CronCreate, CronList and CronDelete tools and the store that fires due prompts | 2 | 2917 / 0 | keep |
 | `code-session` | Session handling for the hoocode coding agent | 6 | 2527 / 1121 | keep |
 | `code-settings` | Global and project settings.json for the hoocode coding agent | 9 | 2473 / 1955 | keep |
-| `code-subagents` | Subagent orchestration for the hoocode coding agent | 3 | 13963 / 13136 | keep |
+| `code-subagents` | Subagent orchestration for the hoocode coding agent | 3 | 14092 / 13178 | keep |
 | `code-task-store` | In-process task store for the hoocode coding agent (TodoWrite plan items, subagent runs) | 9 | 1468 / 0 | keep |
 | `code-tool-api` | Shared tool plumbing for the hoocode coding agent: tool definitions, output truncation, path resolution | 13 | 1157 / 125 | keep |
 | `code-tool-bash` | The Shell tool for the hoocode coding agent: shell resolution, process-tree kill, streamed and truncated output, background jobs (ShellOutput, ShellKill) | 5 | 3228 / 1911 | keep |

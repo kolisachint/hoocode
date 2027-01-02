@@ -92,6 +92,8 @@ pub struct InboxRecord {
     /// read in full (after the context was compacted, say).
     pub report_path: Option<String>,
     pub error: Option<String>,
+    /// `AgentOutput` told the model how the run ended.
+    pub read: bool,
 }
 
 impl InboxRecord {
@@ -245,6 +247,10 @@ struct InboxState {
     /// not take each other's (see [`SubagentInbox::reserve_label`]).
     reserved_labels: HashMap<(Scope, String), Reservation>,
     observed_pools: HashSet<u64>,
+    /// How many `AgentOutput` calls wait for a run, by (session, label): its task
+    /// id changes when it starts. They take its report, so its notification must
+    /// not ([`SubagentInbox::deliver_in`]).
+    readers: HashMap<(Scope, String), usize>,
     /// (session, model-facing label `explore#4`) -> the task id whose dispatch
     /// dir holds its `session.jsonl`. A resumed run is bound to the original session.
     session_ids: HashMap<(Scope, String), String>,
@@ -254,6 +260,44 @@ struct InboxState {
 }
 
 impl InboxState {
+    fn is_waited_for(&self, key: &str) -> bool {
+        self.records.get(key).is_some_and(|rec| {
+            self.readers
+                .contains_key(&(rec.session.clone(), rec.label.clone()))
+        })
+    }
+
+    fn stop_waiting(&mut self, run: &(Scope, String)) {
+        if let Some(count) = self.readers.get_mut(run) {
+            *count -= 1;
+            if *count == 0 {
+                self.readers.remove(run);
+            }
+        }
+    }
+
+    /// How a run stands, and its report when this is the call that takes it.
+    fn read(&mut self, key: &str) -> Option<(InboxRecord, Option<String>)> {
+        let rec = self.records.get_mut(key)?;
+        let before = rec.clone();
+        let body = match rec.lifecycle {
+            TaskLifecycle::Running | TaskLifecycle::Collected => None,
+            TaskLifecycle::Done => {
+                rec.read = true;
+                let body = rec.body.take();
+                if body.is_some() {
+                    rec.lifecycle = TaskLifecycle::Collected;
+                }
+                body
+            }
+            _ => {
+                rec.read = true;
+                None
+            }
+        };
+        Some((before, body))
+    }
+
     /// Any session: a task id, or the first record with that label.
     fn get(&self, handle: &str) -> Option<&InboxRecord> {
         self.records
@@ -359,6 +403,32 @@ pub struct SubagentInbox {
     settled: Notify,
     /// Woken whenever a cancel is asked for (the executes watching their run).
     cancel_asked: Notify,
+}
+
+/// An `AgentOutput` call that waits for a run's report. Dropped when the call
+/// is stopped; the report then stays in the inbox.
+struct Reader<'a> {
+    inbox: &'a SubagentInbox,
+    run: Option<(Scope, String)>,
+}
+
+impl Reader<'_> {
+    /// Stop waiting and read, in one step: a notification cannot come between.
+    fn read(&mut self) -> Option<(InboxRecord, Option<String>)> {
+        let run = self.run.take()?;
+        let mut state = self.inbox.state();
+        state.stop_waiting(&run);
+        let key = state.key_in(run.0.as_deref(), &run.1)?;
+        state.read(&key)
+    }
+}
+
+impl Drop for Reader<'_> {
+    fn drop(&mut self) {
+        if let Some(run) = self.run.take() {
+            self.inbox.state().stop_waiting(&run);
+        }
+    }
 }
 
 impl SubagentInbox {
@@ -505,6 +575,7 @@ impl SubagentInbox {
                 body: None,
                 report_path: None,
                 error: None,
+                read: false,
             },
         );
         state.order.push(key);
@@ -721,6 +792,7 @@ impl SubagentInbox {
             body: None,
             report_path: None,
             error: None,
+            read: false,
         };
         state.records.insert(task_id.to_string(), rec.clone());
         state.order.push(task_id.to_string());
@@ -883,8 +955,8 @@ impl SubagentInbox {
 
     /// Hand a finished run's report to its notification: collect the body
     /// (as `AgentOutput` would) and remember where the full report was
-    /// written. `None` when it was already collected, by an `AgentOutput`
-    /// that got there first.
+    /// written. `None` when an `AgentOutput` collected it first, or waits
+    /// for it and is about to.
     pub fn deliver_in(
         &self,
         session: Option<&str>,
@@ -897,12 +969,64 @@ impl SubagentInbox {
         if report_path.is_some() {
             rec.report_path = report_path;
         }
-        if rec.lifecycle != TaskLifecycle::Done {
+        if rec.lifecycle != TaskLifecycle::Done || state.is_waited_for(&key) {
             return None;
         }
+        let rec = state.records.get_mut(&key)?;
         let body = rec.body.take()?;
         rec.lifecycle = TaskLifecycle::Collected;
         Some(body)
+    }
+
+    /// Whether an `AgentOutput` told the model how the run ended, or waits to.
+    pub fn is_read_in(&self, session: Option<&str>, handle: &str) -> bool {
+        let state = self.state();
+        state.key_in(session, handle).is_some_and(|key| {
+            state.is_waited_for(&key) || state.records.get(&key).is_some_and(|rec| rec.read)
+        })
+    }
+
+    /// Note that the model was told how the run ends: it cancelled it.
+    pub fn mark_read(&self, task_id: &str) {
+        if let Some(rec) = self.state().records.get_mut(task_id) {
+            rec.read = true;
+        }
+    }
+
+    /// How a run of `session` stands, and its report when this call takes it.
+    pub fn read_in(
+        &self,
+        session: Option<&str>,
+        handle: &str,
+    ) -> Option<(InboxRecord, Option<String>)> {
+        let mut state = self.state();
+        let key = state.key_in(session, handle)?;
+        state.read(&key)
+    }
+
+    /// [`Self::read_in`] once the run settles, or as it stands after `timeout`.
+    /// The report goes to this call: a notification that is written meanwhile
+    /// leaves it.
+    pub async fn wait_and_read_in(
+        &self,
+        session: Option<&str>,
+        handle: &str,
+        timeout: Duration,
+    ) -> Option<(InboxRecord, Option<String>)> {
+        let run = {
+            let mut state = self.state();
+            let key = state.key_in(session, handle)?;
+            let rec = state.records.get(&key)?;
+            let run = (rec.session.clone(), rec.label.clone());
+            *state.readers.entry(run.clone()).or_default() += 1;
+            run
+        };
+        let mut reader = Reader {
+            inbox: self,
+            run: Some(run),
+        };
+        self.wait_for_in(Some(session), handle, timeout).await;
+        reader.read()
     }
 
     fn collect_key(&self, key: &str) -> Option<(InboxRecord, String)> {
@@ -913,6 +1037,7 @@ impl SubagentInbox {
         }
         let body = rec.body.take()?;
         rec.lifecycle = TaskLifecycle::Collected;
+        rec.read = true;
         let mut record = rec.clone();
         record.body = Some(body.clone());
         Some((record, body))

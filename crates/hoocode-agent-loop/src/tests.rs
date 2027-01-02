@@ -1258,6 +1258,85 @@ async fn a_failed_background_call_is_told_at_once() {
     assert!(broken < slow, "{told:?}");
 }
 
+/// A result that the model collected itself gives it nothing to answer: its last
+/// words stay last (2027-01-02, a report that came out as "already included").
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_result_already_read_does_not_ask_for_more_words() {
+    for late in [false, true] {
+        let doors = Doors::default();
+        let wait = doors.clone();
+        let bg = background_tool("bg", move |args| {
+            wait.wait("bg");
+            let mut result = echo_result("bg-result: ", &args);
+            result.details = serde_json::json!({ (ALREADY_READ): true });
+            Ok(result)
+        });
+        let mut config = identity_config();
+        let turns = Arc::new(Mutex::new(0));
+        let count = turns.clone();
+        mock_stream(&mut config, move |n, _| {
+            *count.lock().unwrap() = n + 1;
+            match n {
+                0 => tool_calls(&[("bg-1", "bg", serde_json::json!({"value": "read"}))]),
+                1 => {
+                    let doors = doors.clone();
+                    let open = std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(20));
+                        doors.open("bg");
+                    });
+                    if !late {
+                        open.join().unwrap();
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    text("the whole report")
+                }
+                _ => text("Already included above."),
+            }
+        });
+        let (_, messages) =
+            collect(agent_loop(vec![user("go")], context_with(vec![bg]), config)).await;
+        assert_eq!(*turns.lock().unwrap(), 2, "late: {late}");
+        assert!(
+            matches!(final_message(&messages), Some(AgentMessage::Assistant(a)) if text_of(&a.content) == "the whole report"),
+            "{messages:#?}"
+        );
+        // The result is kept: the chat and the next turn see that the run ended.
+        assert!(messages.iter().any(
+            |m| matches!(m, AgentMessage::User(u) if text_of(&u.content.blocks()).contains("bg-result: read"))
+        ));
+    }
+}
+
+/// What the user typed meanwhile is answered, also next to a result already read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_typed_beside_a_result_already_read_is_answered() {
+    let bg = background_tool("bg", move |args| {
+        let mut result = echo_result("bg-result: ", &args);
+        result.details = serde_json::json!({ (ALREADY_READ): true });
+        Ok(result)
+    });
+    let mut config = identity_config();
+    let queue = Arc::new(Mutex::new(Vec::new()));
+    let typed = queue.clone();
+    config.get_steering_messages = Some(Box::new(move || {
+        Ok(std::mem::take(&mut *queue.lock().unwrap()))
+    }));
+    mock_stream(&mut config, move |n, _| match n {
+        0 => tool_calls(&[("bg-1", "bg", serde_json::json!({"value": "read"}))]),
+        1 => {
+            std::thread::sleep(Duration::from_millis(50));
+            typed.lock().unwrap().push(user("and the tests?"));
+            text("the whole report")
+        }
+        _ => text("the tests pass"),
+    });
+    let (_, messages) = collect(agent_loop(vec![user("go")], context_with(vec![bg]), config)).await;
+    assert!(
+        matches!(final_message(&messages), Some(AgentMessage::Assistant(a)) if text_of(&a.content) == "the tests pass"),
+        "{messages:#?}"
+    );
+}
+
 /// Stopping the reply ends the run and leaves the background call running: its
 /// result reaches the next run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

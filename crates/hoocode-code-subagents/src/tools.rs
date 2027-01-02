@@ -525,19 +525,23 @@ fn finalize_dispatch_result(
             } else {
                 "failed ⊗"
             };
+            let mut told = details(
+                subagent_type,
+                false,
+                Some(&reason),
+                task_id,
+                Some(&background.task_id),
+                true,
+            );
+            if subagent_inbox().is_read_in(background.session.as_deref(), &background.task_id) {
+                told[hoocode_agent_types::ALREADY_READ] = Value::from(true);
+            }
             return Ok(text_result(
                 format!(
                     "{} {verdict} — {reason}\n{line}{resume_line}",
                     background.named()
                 ),
-                details(
-                    subagent_type,
-                    false,
-                    Some(&reason),
-                    task_id,
-                    Some(&background.task_id),
-                    true,
-                ),
+                told,
             ));
         }
         if cancelled {
@@ -606,12 +610,12 @@ fn finalize_dispatch_result(
         // does not spend a turn on AgentOutput to read it. The first line is
         // kept as it was: the TUI's notice card is drawn from it alone.
         let report = handoff.report(run_id, &answer, true);
-        let delivered = subagent_inbox().deliver_in(
-            background.session.as_deref(),
-            &background.task_id,
-            report.path.clone(),
-        );
-        let body = if delivered.is_some() {
+        let session = background.session.as_deref();
+        let inbox = subagent_inbox();
+        let delivered = inbox.deliver_in(session, &background.task_id, report.path.clone());
+        // A report that is merely missing from the inbox was not read.
+        let already_read = delivered.is_none() && inbox.is_read_in(session, &background.task_id);
+        let body = if !already_read {
             report.text
         } else {
             // An AgentOutput call collected it first: it is already in context.
@@ -622,17 +626,18 @@ fn finalize_dispatch_result(
             background.named(),
             summarize(&answer),
         );
-        return Ok(text_result(
-            text,
-            details(
-                subagent_type,
-                true,
-                None,
-                task_id,
-                Some(&background.task_id),
-                true,
-            ),
-        ));
+        let mut told = details(
+            subagent_type,
+            true,
+            None,
+            task_id,
+            Some(&background.task_id),
+            true,
+        );
+        if already_read {
+            told[hoocode_agent_types::ALREADY_READ] = Value::from(true);
+        }
+        return Ok(text_result(text, told));
     }
     let report = handoff.report(run_id, &answer, false);
     Ok(text_result(
@@ -1706,17 +1711,19 @@ async fn cancel_background_task(
     let rec = match ask {
         CancelAsk::Settled(rec) => return Ok(already(&rec)),
         CancelAsk::BeforeStart(rec) => {
+            subagent_inbox().mark_read(&rec.task_id);
             return Ok(text_result(
                 format!(
                     "Cancelled {} before it started. Only this run was stopped.",
                     rec.named()
                 ),
                 output_details(Some(handle), "cancelled", true, None),
-            ))
+            ));
         }
         CancelAsk::Running(rec) => rec,
     };
     let cancelled = |rec: &InboxRecord| {
+        subagent_inbox().mark_read(&rec.task_id);
         text_result(
             format!("Cancelled {}. Only this run was stopped.", rec.named()),
             output_details(Some(handle), "cancelled", true, None),
@@ -1790,6 +1797,8 @@ async fn read_background_task(
             pool.max_run_budget_ms().saturating_add(RECONCILE_SLACK_MS),
         );
     }
+    let list = params.get("list").and_then(Value::as_bool) == Some(true);
+    let mut read = None;
     if params.get("wait").and_then(Value::as_bool) == Some(true) {
         // The pool's resolved wait default (`subagentWaitTimeoutSeconds` or
         // its env), else the crate default when there is no working directory.
@@ -1811,27 +1820,27 @@ async fn read_background_task(
                 .map(|n| n.max(0.0) as u64)
                 .unwrap_or(default_wait_ms),
         );
-        match &handle {
-            Some(handle) => {
+        match handle.as_deref() {
+            Some(handle) if list => {
                 inbox.wait_for_in(Some(scope), handle, timeout).await;
             }
+            Some(handle) => read = inbox.wait_and_read_in(scope, handle, timeout).await,
             None => inbox.wait_for_all_in(Some(scope), timeout).await,
         }
     }
 
-    let Some(handle) = handle.filter(|_| params.get("list").and_then(Value::as_bool) != Some(true))
-    else {
+    let Some(handle) = handle.filter(|_| !list) else {
         return format_task_roster(scope);
     };
 
-    let Some(rec) = inbox.get_in(scope, &handle) else {
+    let Some((rec, report)) = read.or_else(|| inbox.read_in(scope, &handle)) else {
         return text_result(
             unknown_handle(scope, &handle),
             output_details(Some(&handle), "unknown", false, None),
         );
     };
     // The run's own id, so a UI can find this run (a label is per session).
-    let mut result = describe_record(&rec, &handle, inbox, scope);
+    let mut result = describe_record(&rec, &handle, report);
     if let Value::Object(details) = &mut result.details {
         details.insert("runId".into(), Value::from(rec.task_id.clone()));
     }
@@ -1839,12 +1848,7 @@ async fn read_background_task(
 }
 
 /// The answer about one run of this session.
-fn describe_record(
-    rec: &InboxRecord,
-    handle: &str,
-    inbox: &crate::inbox::SubagentInbox,
-    scope: Option<&str>,
-) -> AgentToolResult {
+fn describe_record(rec: &InboxRecord, handle: &str, report: Option<String>) -> AgentToolResult {
     let handle = handle.to_string();
     match rec.lifecycle {
         TaskLifecycle::Running => {
@@ -1864,9 +1868,7 @@ fn describe_record(
             )
         }
         TaskLifecycle::Done => {
-            let body = inbox
-                .collect_in(scope, &handle)
-                .map(|(_, body)| body)
+            let body = report
                 .or(rec.summary_line.clone())
                 .unwrap_or_else(|| "(subagent returned no output)".into());
             text_result(body, output_details(Some(&handle), "done", true, None))
@@ -2008,6 +2010,8 @@ mod resume_notice_tests {
                 &handoff,
             )
             .unwrap();
+            let already_read = result.details.get(hoocode_agent_types::ALREADY_READ);
+            assert_eq!(already_read.is_some(), collect_first);
             match &result.content[0] {
                 hoocode_ai_types::Content::Text(t) => t.text.clone(),
                 other => panic!("{other:?}"),

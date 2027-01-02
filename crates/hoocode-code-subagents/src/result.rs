@@ -275,7 +275,7 @@ fn derive_summary(messages: &[AgentMessage]) -> String {
 }
 
 fn last_assistant(messages: &[AgentMessage]) -> Option<&hoocode_ai_types::AssistantMessage> {
-    match messages.last() {
+    match hoocode_agent_types::final_message(messages) {
         Some(AgentMessage::Assistant(assistant)) => Some(assistant),
         _ => None,
     }

@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The approval card names a deep agent by its task** (`from Level one › Level two › Level three`), also when the question comes up before the agent's own report. `o` opens that agent.
 - **After ctrl+c the bottom line says which agents and pictures keep running,** and that `ctrl+x x` stops them. Before, it named the shell jobs only.
 - **A long reason under a failed row ends in `…`.** On a narrow screen it could end in `[`, half of a colour code.
+- **An agent's report is no longer lost on a busy computer.** An agent that waited for a helper could hear of the same result twice, and its last words became "already included" in place of its report.
 - **`/session` keeps a long file path in its own column.**
 - **An agent's report no longer counts as a message from you** in `/session` and in the quit question, and `/fork` does not offer it.
 - **A long command keeps its start** (`Shell ls -la && find…`). One that named a path could show only its end (`…/*'`).
