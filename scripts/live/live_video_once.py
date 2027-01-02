@@ -100,8 +100,6 @@ def attempt(seconds):
 result, detail = attempt(2)
 if result == "refused":
     print(f"== 2 s refused for lack of credits; available: {detail}", flush=True)
-    if detail is None or detail >= PER_SECOND:
-        result, detail = attempt(1)
 if result != "file":
     sys.exit(f"{result}: {detail}")
 probe = ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height,avg_frame_rate,nb_frames:format=duration", "-of", "json", str(detail)]

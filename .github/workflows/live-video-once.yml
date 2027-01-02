@@ -1,0 +1,32 @@
+name: Live video once
+
+# Throwaway branch, never merged. One real video of 2 seconds (48 credits at most), or of 1 second, asked for by the
+# owner. It runs on the published release. Do not re-run: every run can charge again.
+
+on:
+  push:
+    branches: [agent/live-video-once]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-video-once
+
+jobs:
+  video:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the published release
+        run: |
+          curl -fsSL https://kolisachint.github.io/hoocode/install.sh | sh -s -- --version v1.0.31
+          "$HOME/.hoocode/bin/hoocode" --version
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg tmux >/dev/null
+      - name: One video on Muse Ember 1.1
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          MAGIC_HOUR_API_KEY: ${{ secrets.MAGIC_HOUR_KEY }}
+        run: python3 scripts/live/live_video_once.py "$HOME/.hoocode/bin/hoocode" opencode-go/muse-ember-1.1
