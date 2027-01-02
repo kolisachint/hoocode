@@ -23,7 +23,6 @@ use hoocode_code_tui_widgets::tools::{todo, web};
 use hoocode_code_tui_widgets::{AssistantMessageComponent, ThinkingDisplay};
 use hoocode_tui_components::MarkdownTheme;
 use hoocode_tui_render::Component;
-use hoocode_tui_util::visible_width;
 
 use crate::support::{assistant, lock, strip};
 

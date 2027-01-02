@@ -339,9 +339,19 @@ fn span(text: impl Into<String>, style: Style) -> Span<'static> {
     Span::styled(text.into(), style)
 }
 
+/// The keys after a text they stand apart from.
 fn keys_spans(keys: &[KeyHint], st: &Styles, out: &mut Vec<Span<'static>>) {
+    push_keys("  ", keys, st, out);
+}
+
+/// The keys as the next parts of the text before them.
+fn joined_keys(keys: &[KeyHint], st: &Styles, out: &mut Vec<Span<'static>>) {
+    push_keys(" · ", keys, st, out);
+}
+
+fn push_keys(first: &str, keys: &[KeyHint], st: &Styles, out: &mut Vec<Span<'static>>) {
     for (i, hint) in keys.iter().enumerate() {
-        out.push(span(if i == 0 { "  " } else { " · " }, st.dim));
+        out.push(span(if i == 0 { first } else { " · " }, st.dim));
         out.push(span(hint.key.clone(), st.ink));
         if !hint.action.is_empty() {
             out.push(span(format!(" {}", hint.action), st.dim));
@@ -462,17 +472,17 @@ fn left_spans(slot: &LeftSlot, st: &Styles) -> Vec<Span<'static>> {
         LeftSlot::Search(search) => {
             out.push(span("search", st.dim));
             if !search.query.is_empty() {
-                out.push(span("  ", st.dim));
+                out.push(span(" ", st.dim));
                 out.push(span(search.query.clone(), st.ink));
                 let found = match (search.count, search.index) {
                     (0, _) => "no matches".to_string(),
                     (1, _) => "1 match".to_string(),
                     (n, 0) => format!("{n} matches"),
-                    (n, i) => format!("{i}/{n} matches"),
+                    (n, i) => format!("{i} of {n}"),
                 };
-                out.push(span(format!("  {found}"), st.dim));
+                out.push(span(format!(" {found}"), st.dim));
             }
-            keys_spans(&search.keys, st, &mut out);
+            joined_keys(&search.keys, st, &mut out);
         }
     }
     out

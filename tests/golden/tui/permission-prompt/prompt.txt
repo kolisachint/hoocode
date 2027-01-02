@@ -21,10 +21,10 @@
 
 «» «fg=#5cc8bb»◉«» «bold;fg=#e5e5e7»Shell«» «fg=#e5e5e7»touch notes.txt
 «bg=#303043;fg=#e5e5e7» «bg=#f0c674;bold;fg=#14141c» Allow Shell? 
-«bg=#303043;fg=#e5e5e7»   «bg=#303043;fg=#a7a7a7»$ «bg=#303043;fg=#e5e5e7»touch notes.txt
+«bg=#303043;fg=#e5e5e7»   «bg=#303043;fg=#a7a7a7»$  «bg=#303043;fg=#e5e5e7»touch notes.txt
 «bg=#2c3f47;fg=#e5e5e7» «bg=#2c3f47;fg=#5cc8bb»›«bg=#2c3f47;fg=#e5e5e7» 1  yes
 «bg=#303043;fg=#e5e5e7»   2  yes, always for touch this session
 «bg=#303043;fg=#e5e5e7»   3  no, tell it why
 «bg=#393949;fg=#e5e5e7» ▏«bg=#393949;fg=#a7a7a7» or type a reply
-«bg=#303043;fg=#e5e5e7» 1–3«bg=#303043;fg=#a7a7a7» pick · «bg=#303043;fg=#e5e5e7»e«bg=#303043;fg=#a7a7a7» edit first · or type a reply
+«bg=#303043;fg=#e5e5e7» 1–3«bg=#303043;fg=#a7a7a7» pick · «bg=#303043;fg=#e5e5e7»e«bg=#303043;fg=#a7a7a7» edit first · «bg=#303043;fg=#e5e5e7»esc«bg=#303043;fg=#a7a7a7» no
 «<masked: session name>»  <session> · mock-model                                                                           

@@ -288,11 +288,11 @@ fn search() {
         search.count = 5;
         search.index = 2;
     }
-    assert!(text(&data, 100).contains("escaped_quote  2/5 matches"));
+    assert!(text(&data, 100).contains("search escaped_quote 2 of 5"));
     if let Some(search) = data.search.as_mut() {
         search.count = 0;
     }
-    assert!(text(&data, 100).contains("escaped_quote  no matches"));
+    assert!(text(&data, 100).contains("escaped_quote no matches"));
 }
 
 #[test]

@@ -120,7 +120,7 @@ impl Mode {
                 .get_context_usage()
                 .and_then(|u| u.percent)
                 .filter(|_| main),
-            cost: Some(cost).filter(|_| main),
+            cost: main.then_some(cost),
             following: self.follow.as_ref().map(|follow| follow.pid),
         }
     }

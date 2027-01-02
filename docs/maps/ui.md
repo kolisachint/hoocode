@@ -174,7 +174,7 @@ The TUI owns the mechanism; the app owns which key does what.
 - Full-screen (M1d, the default): the body is the transcript (header and chat). The bar row sits above the bottom,
   and carries `↓ N new` while pinned: lines that arrived since the view last pinned or moved. A shorter transcript
   (a clear) starts the count again. The scrollbar column is always reserved (blank while live, so pinning does not
-  reflow), and its glyphs are drawn per body row while pinned. Search marks its matches in the body (`◂ contact` on each matched row) and steps with enter/`n`/`p`. A focused
+  reflow), and its glyphs are drawn per body row while pinned. Search marks its matches in the body (`◂ match` on each matched row) and steps with enter/`n`/`p`. A focused
   picker replaces the bottom rows while pinned. A body image whose picture would reach above the body is named
   `[image]`.
 
@@ -215,7 +215,7 @@ The TUI owns the mechanism; the app owns which key does what.
 | `/` | Block focused, empty prompt: search the transcript. Otherwise typed as text (live or pinned) | Picker |
 | Any other typed character | Block focused: clears the focus, goes live and types. No block focused, pinned: goes live and types. Live: types | The picker's letters |
 | `n` / `p` | Search open: next / previous match. Else the prompt | Picker |
-| Enter | Search locked: next contact. Typing: locks the query. Else the prompt | Picker |
+| Enter | Search locked: next match. Typing: locks the query. Else the prompt | Picker |
 | Esc | Search open: clear it. Else live; during an agent run, also aborts it | Picker |
 | Enter, typed text | Search open: the query (Enter commits). Else pinned: back to live, then the prompt | Picker, never un-pins |
 
