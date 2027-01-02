@@ -247,6 +247,7 @@ is no header, logo or frame; dialogs open as panes in the prompt's place.
 **off** until you turn them on: `/settings`, then **Tools**, then **[group] Web**. They join from
 your next message. (The same switch is `"enableWeb": true` in `~/.hoocode/settings.json`.)
 
+- **"Always" allows every site,** not only the one it was asked for.
 - **Each new site asks first,** once per site in a call, also when a page redirects to another
   site. Add `WebFetch` to a mode's `auto_allow` to stop the question. A mode with an
   `enabled_tools` list must name `WebFetch`, and `WebSearch` to search.
