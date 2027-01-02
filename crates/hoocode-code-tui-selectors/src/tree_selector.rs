@@ -21,6 +21,7 @@ use hoocode_code_settings::TreeFilterMode;
 use hoocode_code_tui_keybindings::{key_hint_text, key_pair_hint, key_text};
 use hoocode_code_tui_theme::style_input;
 use hoocode_code_tui_widgets::console::{help_rows, hints, query_row, Console};
+use hoocode_code_tui_widgets::pane::{wrap_text, SPLIT_MIN_WIDTH};
 use hoocode_code_tui_widgets::tool_execution::shell_exit_code;
 use hoocode_code_tui_widgets::trajectory::diff_stats;
 use hoocode_tui_components::{Input, PickerCursor};
@@ -160,6 +161,8 @@ fn extract_all(content: Option<&Value>) -> String {
     }
 }
 
+/// The most rows of a message beside the list.
+const DETAIL_ROWS: usize = 12;
 /// The longest target a tool call's row shows.
 const TARGET_MAX: usize = 34;
 
@@ -234,7 +237,7 @@ fn call_fact(name: &str, message: &Value, failed: bool) -> String {
         "Shell" if failed => shell_exit_code(&extract_all(message.get("content")))
             .map_or_else(|| "failed".to_string(), |code| format!("exit {code}")),
         // A job that went on by itself has no end here.
-        "Shell" if message["details"].get("taskId").is_some() => "background".to_string(),
+        "Shell" if message["details"].get("jobId").is_some() => "background".to_string(),
         "Shell" => "exit 0".to_string(),
         _ if failed => "failed".to_string(),
         _ => String::new(),
@@ -1182,7 +1185,9 @@ impl TreeList {
 
     /// The selected entry's detail column: its name and place in the list,
     /// then the entry's text.
-    fn detail_rows(&self) -> Vec<Line<'static>> {
+    /// Beside the list there is room for the message itself, in `width` cells;
+    /// under it (`None`) the detail is one row.
+    fn detail_rows(&self, width: Option<usize>) -> Vec<Line<'static>> {
         let pal = Palette::current();
         let Some(flat) = self.filtered_nodes.get(self.cursor.selected()) else {
             return Vec::new();
@@ -1210,7 +1215,29 @@ impl TreeList {
                 pal.dim(),
             ),
         ];
-        vec![Line::from(head), body]
+        let message = &self.nodes[flat.node].entry["message"];
+        let said = matches!(str_field(message, "role"), Some("user" | "assistant"));
+        let text = extract_all(message.get("content"));
+        let Some(width) = width.filter(|_| said && !text.trim().is_empty()) else {
+            return vec![Line::from(head), body];
+        };
+        let style = body.spans.first().map_or(pal.ink(), |span| span.style);
+        let mut rows: Vec<String> = text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .flat_map(|line| wrap_text(line, width))
+            .take(DETAIL_ROWS + 1)
+            .collect();
+        if rows.len() > DETAIL_ROWS {
+            rows.truncate(DETAIL_ROWS);
+            if let Some(last) = rows.last_mut() {
+                last.push('…');
+            }
+        }
+        let rows = rows
+            .into_iter()
+            .map(|row| Line::from(Span::styled(row, style)));
+        std::iter::once(Line::from(head)).chain(rows).collect()
     }
 
     fn handle_input(&mut self, data: &str) {
@@ -1507,8 +1534,11 @@ impl Component for TreeSelectorComponent {
             console.rows = rows;
             console.selected = selected;
             console.bottom = list.footer_lines();
-            console.detail = list.detail_rows();
-            console.list_width = Some(width * 56 / 100);
+            let list_width = width * 56 / 100;
+            // The gutter and a cell of padding on each side of the text.
+            let beside = (width >= SPLIT_MIN_WIDTH).then(|| width - list_width - 4);
+            console.detail = list.detail_rows(beside);
+            console.list_width = Some(list_width);
             drop(list);
             if self.help {
                 let hints = tree_hints();

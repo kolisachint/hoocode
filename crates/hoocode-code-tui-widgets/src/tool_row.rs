@@ -197,12 +197,14 @@ fn shorten_command(cmd: &str, avail: usize) -> String {
 }
 
 /// A target shortens to its minimum, never dropping: paths drop leading
-/// directories, commands cut at a word.
-fn shorten_target(target: &str, avail: usize) -> String {
+/// directories; a command or a sentence, also one that names a path, cuts at
+/// a word and keeps its start.
+fn shorten_target(tool: &str, target: &str, avail: usize) -> String {
     if header_cells(target) <= avail {
         return target.to_string();
     }
-    if target.contains('/') {
+    let file = matches!(tool, "Read" | "Write" | "Edit");
+    if target.contains('/') && (file || !target.contains(char::is_whitespace)) {
         shorten_path(target, avail)
     } else {
         shorten_command(target, avail)
@@ -306,7 +308,7 @@ pub fn fit_header(
     // minimum.
     let rpart = reason.map(|r| header_cells(r) + 3).unwrap_or(0);
     let avail_t = width.saturating_sub(header_cells(&head) + 3 + header_cells(&prim) + rpart);
-    let short = shorten_target(target, avail_t);
+    let short = shorten_target(tool, target, avail_t);
     // Steps 3-4: the reason cuts at a word, or drops.
     let base = render_header_text(&head, &short, &prim, &[], None);
     let avail_r = width.saturating_sub(header_cells(&base) + 3);
@@ -378,7 +380,7 @@ pub fn header_spans(
         // Step 2: the target shortens against the full reason.
         let rpart = reason.map(|r| header_cells(r) + 3).unwrap_or(0);
         let avail_t = width.saturating_sub(header_cells(&head) + 3 + header_cells(&prim) + rpart);
-        let short = shorten_target(target, avail_t);
+        let short = shorten_target(tool, target, avail_t);
         // Steps 3-4: the reason cuts at a word, or drops.
         let base = render_header_text(&head, &short, &prim, &[], None);
         let avail_r = width.saturating_sub(header_cells(&base) + 3);
@@ -522,4 +524,20 @@ pub fn fold_row(text: &str, width: usize, palette: &Palette) -> String {
 /// Whether a rendered row is blank once its styling is gone.
 pub fn is_blank_row(line: &str) -> bool {
     strip_vt_control_characters(line).trim().is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_that_names_a_path_keeps_its_start() {
+        let command =
+            "ls -la && find . -type f -not -path '*/node_modules/*' -not -path './.git/*'";
+        let header = fit_header('●', "Shell", command, &["exit 0"], &[], None, 50);
+        assert!(header.starts_with("● Shell ls -la && find"), "{header}");
+        let path = "packages/storefront/src/checkout/totals/cart-total.ts";
+        let header = fit_header('●', "Read", path, &["5 lines"], &[], None, 40);
+        assert!(header.contains("cart-total.ts"), "{header}");
+    }
 }

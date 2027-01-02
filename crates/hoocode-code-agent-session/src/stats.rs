@@ -220,7 +220,22 @@ pub struct ForkableMessage {
     pub text: String,
 }
 
-/// `collectUserMessagesForForking`: every user message entry with text.
+/// The messages a person typed: a user message that hoocode wrote itself (an
+/// agent's report, a finished job's notice) is not one.
+pub fn typed_messages(messages: &[AgentMessage]) -> usize {
+    let typed = |message: &&AgentMessage| match message {
+        AgentMessage::User(user) => !is_injected(&user.content),
+        _ => false,
+    };
+    messages.iter().filter(typed).count()
+}
+
+fn is_injected(content: &UserContent) -> bool {
+    hoocode_agent_types::injected_summary(&extract_user_message_text(content)).is_some()
+}
+
+/// `collectUserMessagesForForking`: every user message entry with text that a
+/// person typed.
 pub fn collect_user_messages_for_forking(session_manager: &SessionManager) -> Vec<ForkableMessage> {
     session_manager
         .entries()
@@ -232,7 +247,7 @@ pub fn collect_user_messages_for_forking(session_manager: &SessionManager) -> Ve
                 ..
             } => {
                 let text = extract_user_message_text(&user.content);
-                (!text.is_empty()).then(|| ForkableMessage {
+                (!text.is_empty() && !is_injected(&user.content)).then(|| ForkableMessage {
                     entry_id: id.clone(),
                     text,
                 })
@@ -526,5 +541,22 @@ mod last_assistant_text_tests {
     #[test]
     fn prefix_constant_is_the_documented_wording() {
         assert_eq!(FROM_EARLIER_TURN_PREFIX, "(from an earlier turn) ");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn user(text: &str) -> AgentMessage {
+        serde_json::from_value(serde_json::json!({"role": "user", "content": text, "timestamp": 0}))
+            .expect("a user message")
+    }
+
+    #[test]
+    fn an_agents_report_is_not_a_message_the_person_typed() {
+        let report = "\u{203a} \u{25cf} explore#1  Check stock \u{b7} done \u{b7} muse-ember-1.1\n  call_1 \u{b7} resume_task_id: explore#1 \u{b7} full result below\n\nIt is off by one.";
+        let messages = [user("fix it"), user(report), user("and the coupon?")];
+        assert_eq!(typed_messages(&messages), 2);
     }
 }

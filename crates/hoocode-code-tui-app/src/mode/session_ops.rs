@@ -36,6 +36,8 @@ struct SessionFacts<'a> {
     name: String,
     branch: Option<String>,
     stats: &'a hoocode_code_agent_session::stats::SessionStats,
+    /// The messages the person typed, without what agents reported.
+    typed: usize,
     agents: usize,
     agents_ended: usize,
 }
@@ -66,7 +68,7 @@ fn session_facts(facts: &SessionFacts<'_>) -> crate::fact_rows::FactRows {
     let calls = count(stats.tool_calls, "tool call", "tool calls");
     lines.push((
         "Messages",
-        format!("{} from you, {replies}, {calls}", stats.user_messages),
+        format!("{} from you, {replies}, {calls}", facts.typed),
     ));
     lines.push(("Tokens", tokens));
     if stats.cost > 0.0 {
@@ -510,6 +512,7 @@ impl Mode {
                 .session_branch()
                 .map(str::to_string),
             stats: &stats,
+            typed: self.session.typed_messages(),
             agents: agents.len(),
             agents_ended: agents.iter().filter(|run| run.ended_at.is_some()).count(),
         });

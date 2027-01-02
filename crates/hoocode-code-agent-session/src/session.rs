@@ -2864,6 +2864,11 @@ impl AgentSession {
         )
     }
 
+    /// How many messages the person typed (see [`stats::typed_messages`]).
+    pub fn typed_messages(&self) -> usize {
+        stats::typed_messages(&self.messages())
+    }
+
     pub fn get_context_usage(&self) -> Option<ContextUsage> {
         let model = self.model();
         // Read in place: this runs every frame, and a copy of the whole
