@@ -28,7 +28,8 @@ sys.path.insert(0, str(HERE))
 import goldens as G  # noqa: E402
 
 REPO = HERE.parent.parent
-BIN = REPO / "target" / "debug" / "hoocode"
+# The installed command, as a person types it.
+BIN = os.environ.get("LIVE_BIN", "hoocode")
 MODEL = "opencode-go/muse-ember-1.1"
 KEY = os.environ.get("OPENCODE_API_KEY", "")
 SCOPE = [{"model": MODEL}]
@@ -82,16 +83,17 @@ ASK = (
 
 def procs() -> list[tuple[int, int, str]]:
     out = []
-    for p in Path("/proc").iterdir():
-        if p.name.isdigit():
-            try:
-                stat = (p / "stat").read_text()
-                argv = (p / "cmdline").read_bytes().split(b"\0")
-            except OSError:
-                continue
-            ppid = int(stat.rsplit(")", 1)[1].split()[1])
-            out.append((int(p.name), ppid, " ".join(a.decode("utf-8", "replace") for a in argv)))
+    table = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,command="], capture_output=True, text=True).stdout
+    for line in table.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit():
+            out.append((int(parts[0]), int(parts[1]), parts[2]))
     return out
+
+
+def is_app(cmd: str) -> bool:
+    """The program itself, not npm's starter script and not a shell that names it."""
+    return os.path.basename(cmd.split(" ", 1)[0]) == "hoocode"
 
 
 def truth(root: int) -> dict[int, int]:
@@ -99,13 +101,13 @@ def truth(root: int) -> dict[int, int]:
     table = {pid: (ppid, cmd) for pid, ppid, cmd in procs()}
     depth: dict[int, int] = {}
     for pid, (_, cmd) in table.items():
-        if not cmd.startswith(str(BIN)):
+        if not is_app(cmd):
             continue
         n, at, seen = 0, pid, set()
         while at in table and at != root and at not in seen:
             seen.add(at)
             at = table[at][0]
-            if at in table and table[at][1].startswith(str(BIN)):
+            if at in table and is_app(table[at][1]):
                 n += 1
         if at == root:
             depth[n] = depth.get(n, 0) + 1
@@ -157,7 +159,7 @@ class Live:
         self.t = G.Tmux("h", cols, rows)
         self.t.socket = f"live-{name}-{os.getpid()}"
         self.start = time.time()
-        self.t.start(["sh", str(run), str(BIN), "--model", MODEL, "--enable-subagents"], self.work, env)
+        self.t.start(["sh", str(run), BIN, "--model", MODEL, "--enable-subagents"], self.work, env)
         self.frames: list[dict] = []
         self.last = None
         self.lock = threading.Lock()
@@ -171,16 +173,24 @@ class Live:
                 break
             time.sleep(0.1)
         time.sleep(1)
-        self.root = next(pid for pid, _, cmd in procs() if cmd.startswith(str(BIN)) and self.mine(pid))
+        self.root = next(pid for pid, _, cmd in procs() if is_app(cmd) and self.mine(pid))
         threading.Thread(target=self.sample, daemon=True).start()
+        self.shot("start screen")
+        self.type("Say hello in five words. Use no tools.")
+        self.keys("Enter")
+        self.until(lambda: "● done" in self.text(), 60)
+        self.step("one chat turn", wait=1)
         self.type(prompt.replace("8123", str(8100 + (os.getpid() % 800))))
         self.keys("Enter")
 
     def mine(self, pid: int) -> bool:
-        try:
-            return os.readlink(f"/proc/{pid}/cwd") == str(self.work)
-        except OSError:
-            return False
+        if sys.platform != "darwin":
+            try:
+                return os.readlink(f"/proc/{pid}/cwd") == str(self.work)
+            except OSError:
+                return False
+        out = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], capture_output=True, text=True).stdout
+        return f"n{os.path.realpath(self.work)}" in out.splitlines()
 
     def grid(self) -> list:
         rows = []

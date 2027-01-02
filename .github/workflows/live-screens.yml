@@ -1,7 +1,7 @@
 name: Live screens (throwaway)
 
-# Not for merging. Records today's terminal screens on a real model for a design review.
-# Runs on a push to this one branch only. Image and Video are off: nothing makes media.
+# Not for merging. Runs the released hoocode, installed from npm, on a real model and records
+# its screens. Runs on a push to this one branch only. Image and Video are off: nothing makes media.
 
 on:
   push:
@@ -14,45 +14,44 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  CARGO_INCREMENTAL: "0"
-  CARGO_TERM_COLOR: always
-
 jobs:
-  live-screens:
-    runs-on: ubuntu-latest
-    timeout-minutes: 50
-    env:
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: sccache
-      SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+  released:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, set: full}
+          - {os: macos-latest, set: short}
+          - {os: macos-15-intel, set: short}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - uses: mozilla-actions/sccache-action@v0.0.11
-      - name: Toolchain (rust-toolchain.toml)
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: evals
-          cache-targets: false
-      - run: cargo build --locked -p hoocode-code-main
-      - run: command -v tmux || sudo apt-get install -y tmux
+      - run: command -v tmux || { [ "$(uname)" = Darwin ] && brew install tmux || sudo apt-get install -y tmux; }
+      - name: Install the released version
+        run: |
+          npm install -g hoocode@1.0.32
+          hoocode --version
+          file -L "$(find "$(npm root -g)" -path '*hoocode-*/bin/hoocode' | head -1)"
+          uname -sm
       - name: Record the screens on Muse Ember 1.1
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           mkdir -p out
-          run() { timeout 1100 python3 scripts/tui/live_screens.py out "$@" > "out/$1$2.log" 2>&1 || echo "$1$2 exit $?" ; }
-          run walk 100 40 & run walk 60 34 & wait
+          command -v timeout || { timeout() { shift; "$@"; }; }
+          run() { timeout 900 python3 scripts/tui/live_screens.py out "$@" > "out/$1$2.log" 2>&1 || echo "$1$2 exit $?" ; }
+          if [ "${{ matrix.set }}" = full ]; then
+            run walk 100 40 & run walk 60 34 & run ask 60 34 & wait
+            run esc 100 40 & run natural 100 40 & wait
+          else
+            run walk 100 40
+          fi
           tail -n 40 out/*.log
-      - name: Picture, the model's first call
-        env:
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-        run: timeout 300 python3 scripts/live/check_model_choice.py --spend --only picture --runs 6
       # The reviewer reads run logs, not artifacts. Everything in out/ is scrubbed of the key.
       - name: Recordings
         if: always()
         run: |
           find out -name '*.lock' -delete
-          rm -rf out/*/records/home/themes
-          tar c out | xz -9 | base64 -w 2000 | sed 's/^/REC /'
+          rm -rf out/*/records
+          tar c out | python3 -c "import sys,lzma,base64; d=base64.b64encode(lzma.compress(sys.stdin.buffer.read(),preset=9)).decode(); [print('REC '+d[i:i+2000]) for i in range(0,len(d),2000)]"
