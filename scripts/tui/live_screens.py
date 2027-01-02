@@ -31,7 +31,7 @@ REPO = HERE.parent.parent
 BIN = REPO / "target" / "debug" / "hoocode"
 MODEL = "opencode-go/muse-ember-1.1"
 KEY = os.environ.get("OPENCODE_API_KEY", "")
-SCOPE = [{"model": MODEL, "category": c} for c in ("standard",)]
+SCOPE = [{"model": MODEL}]
 
 
 def scrub(text: str) -> str:
@@ -277,98 +277,66 @@ def quiet(s: Live) -> bool:
     return s.alive == 0 and time.time() - s.changed > 25
 
 
-def tour(s: Live) -> None:
-    """What someone does who wants to know what the deepest agent is doing."""
-    s.step("nested: at rest")
-    s.step("ctrl+x l", "C-x", "l")
-    s.step("ctrl+x l again", "C-x", "l")
-    s.step("back to agents", "C-x", "L")
-    s.step("up", "Up")
-    s.step("up up", "Up", "Up")
-    s.step("enter: inside an agent", "Enter", wait=2.5)
-    s.step("inside, later", wait=6)
-    s.step("inside: last block", "C-x", "u")
-    s.step("inside: enter on it", "Enter")
-    s.step("esc", "Escape", wait=1.5)
-    if "Escape back" in s.text() or "esc back" in s.text():
-        s.step("esc again", "Escape", wait=1.5)
-    s.step("typing: /agents")
-    s.type("/agents")
-    s.step("/agents", "Enter")
-    s.step("close /agents", "Escape", wait=1.5)
-
-
-def deep(s: Live) -> None:
-    print("three levels:", s.until(lambda: truth(s.root).get(3, 0) > 0, 420), flush=True)
-    time.sleep(3)
-    tour(s)
-    s.until(lambda: quiet(s), 600)
-
-
-def slow(s: Live) -> None:
+def walk(s: Live) -> None:
+    """Down to the deepest agent, back up, a question on the way, then how it ends."""
     print("three levels:", s.until(lambda: truth(s.root).get(3, 0) > 2, 420), flush=True)
-    time.sleep(8)
-    s.step("nested: at rest")
-    s.step("ctrl+x l", "C-x", "l")
-    s.step("ctrl+x l again", "C-x", "l")
-    s.step("back to agents", "C-x", "L")
-    s.step("up", "Up")
-    s.step("enter: inside an agent", "Enter", wait=2.5)
-    s.step("ctrl+x n: sideways", "C-x", "n", wait=2)
-    s.step("esc", "Escape", wait=1.5)
-    s.type("/agents")
-    s.step("/agents", "Enter")
-    s.step("close /agents", "Escape", wait=1.5)
-    s.keys("C-u")
+    time.sleep(6)
+    s.step("at rest")
+    s.step("up: open the list", "Up")
+    s.step("unfold", "Up", "Up", "Up", "Right")
+    s.step("esc: close it", "Escape")
+    s.step("ctrl+x 3: the first agent", "C-x", "3", wait=2.5)
+    s.step("ctrl+x 1: its agent", "C-x", "1", wait=2.5)
+    s.step("ctrl+x 1: the deepest", "C-x", "1", wait=2.5)
+    s.step("esc: one up", "Escape", wait=1.5)
+    s.step("esc: one up again", "Escape", wait=1.5)
+    s.step("esc: main", "Escape", wait=1.5)
     s.type("Which agents are still running, and what is each doing? One line each.")
-    s.step("ask the main agent", "Enter", wait=12)
-    s.until(lambda: quiet(s), 300)
+    s.step("ask the main chat", "Enter", wait=12)
+    s.until(lambda: quiet(s), 420)
     s.step("finished")
-    s.step("ctrl+x g", "C-x", "g")
-    s.step("up", "Up", "Up")
-    s.step("enter on a finished row", "Enter", wait=2)
+    s.step("up: the finished list", "Up")
+    s.step("esc", "Escape")
+    s.type("/tree")
+    s.step("/tree", "Enter")
+    s.step("close", "Escape")
 
 
 def esc(s: Live) -> None:
     print("three levels:", s.until(lambda: truth(s.root).get(3, 0) > 0, 420), flush=True)
-    time.sleep(2)
-    s.step("before quit")
+    time.sleep(6)
+    s.step("before")
+    s.step("esc while only agents work", "Escape", wait=5)
     s.type("/quit")
     s.step("quit asks", "Enter")
     s.step("stay", "Escape", wait=1.5)
-    s.keys("C-u")
-    s.step("one esc", "Escape", wait=2)
-    s.step("after the esc", wait=8)
-    s.type("What was lost, and what can you still use? Two sentences.")
-    s.step("ask what was lost", "Enter", wait=15)
-    s.until(lambda: quiet(s), 90)
+    s.step("ctrl+x x: stop all", "C-x", "x", wait=6)
+    s.step("later", wait=10)
 
 
 def ask(s: Live) -> None:
     for n in range(6):
         if not s.until(lambda: "Allow" in s.text() or quiet(s), 300) or "Allow" not in s.text():
             break
-        s.step(f"permission {n}")
-        s.step(f"permission {n}, 12 s later", wait=12)
+        s.step(f"permission {n}", wait=3)
         s.step(f"permission {n}: yes", "1", wait=3)
     s.until(lambda: quiet(s), 240)
 
 
 def natural(s: Live) -> None:
     s.until(lambda: s.alive > 0, 180)
-    s.step("agents started", wait=5)
-    s.step("ctrl+x l", "C-x", "l")
-    s.step("ctrl+x l again", "C-x", "l")
+    s.step("agents started", wait=8)
     s.until(lambda: quiet(s), 480)
     s.step("finished")
     s.step("page up", "PPage")
-    s.step("page up again", "PPage")
     s.step("end key", "End")
     s.type("/session")
     s.step("/session", "Enter")
+    s.type("/model")
+    s.step("/model", "Enter")
 
 
-SCENARIOS = {"deep": (deep, DEEP, False, True), "slow": (slow, SLOW, False, True), "esc": (esc, SLOW, False, True),
+SCENARIOS = {"walk": (walk, SLOW, False, True), "esc": (esc, SLOW, False, True),
              "ask": (ask, ASK, True, True), "natural": (natural, NATURAL, False, True)}
 
 

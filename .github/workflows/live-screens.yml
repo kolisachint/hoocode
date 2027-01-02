@@ -36,10 +36,20 @@ jobs:
           shared-key: evals
           cache-targets: false
       - run: cargo build --locked -p hoocode-code-main
-      - name: Each kind of work on the model chosen for it
+      - run: command -v tmux || sudo apt-get install -y tmux
+      - name: Record the screens on Muse Ember 1.1
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
-          c() { python3 scripts/live/check_model_choice.py --spend --jobs 4 --limit 240 "$@" 2>&1 | sed "s/$OPENCODE_API_KEY/[key]/g"; }
-          c --runs 6 --only "failed twice" --only "failed once" > a.log & c --runs 4 --only build --only "quick edit" --only picture --only video > b.log & wait
-          cat a.log b.log
+          mkdir -p out
+          run() { timeout 1100 python3 scripts/tui/live_screens.py out "$@" > "out/$1$2.log" 2>&1 || echo "$1$2 exit $?" ; }
+          run walk 100 40 & run walk 60 34 & run ask 60 34 & wait
+          run esc 100 40 & run natural 100 40 & wait
+          tail -n 40 out/*.log
+      # The reviewer reads run logs, not artifacts. Everything in out/ is scrubbed of the key.
+      - name: Recordings
+        if: always()
+        run: |
+          find out -name '*.lock' -delete
+          rm -rf out/*/records/home/themes
+          tar c out | xz -9 | base64 -w 2000 | sed 's/^/REC /'
