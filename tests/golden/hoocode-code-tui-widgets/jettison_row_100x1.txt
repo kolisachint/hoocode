@@ -1,3 +1,8 @@
-Compacted turns 1–3 · grew 24 · 120 → 144 tokens ·  for peek ▸
+ ● Summary of turns 1–3  no smaller, 120 tokens before ▸
 --- styles ---
-r0 c0-99 fg=#a7a7a7
+r0 c1 fg=#b5bd68
+r0 c3-9 fg=#e5e5e7 bold
+r0 c11-22 fg=#e5e5e7
+r0 c25-53 fg=#a7a7a7
+r0 c55 fg=#a7a7a7
+r0 c98-99 fg=#a7a7a7

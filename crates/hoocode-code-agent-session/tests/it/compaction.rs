@@ -98,8 +98,16 @@ async fn a_summary_that_saves_nothing_is_not_kept() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn manually_compacts_with_a_generated_summary() {
-    let h = Harness::new(HarnessOptions::default());
-    h.set_responses(vec![text("one"), text("two"), text("summary from model")]);
+    let h = Harness::new(HarnessOptions {
+        settings: compaction_settings(serde_json::json!({"keepRecentTokens": 1})),
+        ..Default::default()
+    });
+    h.set_responses(vec![
+        text("one"),
+        text("two"),
+        text("summary from model"),
+        text("summary from model"),
+    ]);
     h.session
         .prompt(&"one ".repeat(200), PromptOptions::default())
         .await

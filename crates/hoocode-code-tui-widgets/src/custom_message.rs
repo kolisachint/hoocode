@@ -409,9 +409,9 @@ fn summary_row(message: &CompactionSummaryMessage, width: usize) -> Vec<String> 
         width - 1,
         &pal,
     ));
-    let used = hoocode_tui_ratatui::spans_width(&spans);
-    spans.push(Span::raw(" ".repeat(width.saturating_sub(used))));
-    vec![hoocode_tui_ratatui::row(spans, width)]
+    let mut line = hoocode_tui_ratatui::row(spans, width);
+    line.push_str(&" ".repeat(width.saturating_sub(visible_width(&line))));
+    vec![line]
 }
 
 /// `CompactionSummaryMessageComponent`: what a compaction kept, folded to
