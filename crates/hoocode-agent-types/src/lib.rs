@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 pub mod injected;
 pub use injected::{
-    is_injected_message, parse_background_result, parse_fallback_header, BackgroundVerdict,
-    JOB_WAKE_MESSAGE,
+    injected_summary, is_injected_message, parse_background_result, parse_fallback_header,
+    BackgroundVerdict, JOB_WAKE_MESSAGE,
 };
 pub mod tool_origin;
 pub use tool_origin::{

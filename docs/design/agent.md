@@ -122,7 +122,7 @@ one create call, polls by id, a download without the key (`hoocode-ai-provider-o
 `videos/`, job types in `hoocode-ai-types`). The record `videos/vid-N.json` (0600) is written
 before the create and holds no key or URL. `action: "resume"` fetches a charged job by id.
 Off until `enableVideo`; the model is the `scopedModels` entry with `"video": "only"` (`v` in
-`/scoped-models`). Verified values are in `ai-models` `data/video-models.json`
+`/model`). Verified values are in `ai-models` `data/video-models.json`
 (`scripts/live/check_video_models.py`). Default 5 s, cap 10 s, 480p, 16:9, no sound, one at a
 time. Not in print, json, light or subagent runs.
 
@@ -134,7 +134,7 @@ Settings key `scopedModels` in `~/.hoocode/settings.json` (or the project file).
 { "model": "provider/id", "effort": "high", "category": "cheap", "alias": "short-name" }
 ```
 
-- `effort` and `category` are optional. `category` is one of `fast`, `standard`, `capable`, `cheap`.
+- `effort` and `category` are optional. `category` is the kind of work: `cheap` or `fast` is look-ups, `standard` is building, `capable` is hard problems. `/model` writes `fast`, `standard` and `capable`.
 - `alias` is unique across the list and uses only `[a-z0-9-]`. It cannot be a category name or a glob.
 - A project `scopedModels` replaces the global list. It never merges. `scopedModels: []` is an empty list, which is present.
 - The old keys `enabledModels` and `modelCategories` are not read. There is no migration.
@@ -142,18 +142,19 @@ Settings key `scopedModels` in `~/.hoocode/settings.json` (or the project file).
 | Rule | Behaviour |
 |---|---|
 | Name match | Alias (exact), then exact id, then a unique substring of the id. Several matches is an error that lists the candidates. |
-| Hard limit | Subagents use only scoped models. An empty scope falls back to all logged-in models. |
-| Categories without a scope | Picked from the session's model and the models of its own provider that cost at most half as much (one with no price does not count). `capable` is the session's model. A nested dispatch reads them against the root's model (`HOOCODE_SUBAGENT_TIER_BASE`). A model id can still name any logged-in model. |
-| Categories | One per entry, zero or one. Several entries may share one. Tie-break: list order. |
-| Untagged entries | Usable by name or alias only. Never picked for a category. |
-| Empty category | Nearest tier within scope. Order `cheap`, `fast`, `standard`, `capable`. If the lowest tier is empty, step up. The result names the model used. |
-| Precedence | An explicit ask (model or category) beats the agent frontmatter `model:`. The pin is only the default. |
+| Hard limit | Agents use only the models the person chose. With none chosen they run on the main chat's model, at every depth (`HOOCODE_SUBAGENT_TIER_BASE`). Nothing is picked by price. An agent file's own `model:` id stands while nothing is chosen. |
+| Kinds of work | `look-up` (reading and searching), `build` (edits, tests, commands), `hard` (design, reviews, after 2 failed tries). Each built-in agent names its own in `model:`. The old category names still work there. |
+| A kind with no model | The main chat's model. |
+| Several entries for one kind | The first in the list. |
+| Main model | Never has a kind. |
+| The model's own choice | It may name a kind of work, never a model. It does so in two cases only: the same task has failed twice (`hard`), or the task is another kind of work than the agent's usual one. The rule stands once in the system prompt (`## Models`), in the Agent tool's `model` text and in the task agent's prompt. A name that is not a kind is not used, and the result says which model ran. |
 | Effort | A scoped effort is clamped to the nearest level the model supports. |
 | Main model | Never gets categories. Categories choose subagent models only. |
 | `--models` | Session-only override of the scope, as `id:effort`. Not written to disk. Passed on to nested subagents. |
 
-- Agent tool params: `model` (a category or a scoped reference) and `effort` (overrides the scoped effort). `complexity` is removed. Each result starts with `[model: ...]`.
-- Keys in `/scoped-models`: `tab` cycles effort. `c` cycles category (bare letter, `scoped_models_selector.rs`). `alt+m` and `shift+alt+m` cycle scoped models and apply their saved effort.
+- Agent tool params: `model` (a kind of work) and `effort` (overrides the chosen effort). `complexity` is removed. Each result starts with `[model: ...]`.
+- `/model` keys: `enter` change, `e` effort, `x` back to the main chat's model. `ctrl+x m` cycles the saved models, each once, with its saved effort.
+- `scripts/live/check_model_choice.py` runs twelve kinds of work against a live model and checks which agent and which model each one got. It makes no picture and no video. It is a dry run without `--spend`.
 - Effort names accepted over app-server: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.
 
 ### Scheduler and `/loop`
@@ -417,6 +418,9 @@ rpc (`--mode rpc`):
 | 2026-12-25 | The chat model looks at each finished image once with `Read`, says what is wrong, and does not make another unless asked. Replaces "`Read` when the content matters": pictures were reported unseen. It costs the tokens of one image. Decided with the user. |
 | 2026-12-23 | `Image` is a row of the Tools list in `/settings`, with its schema cost, and its value is `enableImage`. `/scoped-models` (the `i` tag) is the one home for its model. The Image row shows the tagged model. Decided with the user. |
 | 2027-01-02 | Without `scopedModels`, a category stays on the session's provider, and leaves the session's model only for one at half its price or less (Models and scoped models). Found live: one OpenCode key serves Go and Zen, and the subagents of a Muse Ember session on Go were sent to `gpt-5.4-mini` and `gpt-5.4-pro` on Zen, which bills per use and had them switched off; then `explore` ran on a model 16% cheaper that called tools which do not exist. A model whose access is switched off also retries on the session's model |
+| 2027-01-02 | One model for each kind of work, in the words of the work (look-up, build, hard) and not of the model (fast, standard, capable). Measured live on Muse Ember with three chosen models: 11 of 12 kinds of work already got the right model. Work that had failed twice stayed on the building model 4 times of 4. With the rule written as two cases it went to the hard model 6 times of 6, and work that had failed once stayed 6 times of 6. |
+| 2027-01-02 | With nothing chosen, agents run on the main chat's model. Supersedes the pick at half price of the same day: the person could not see it, and a cheaper model is one key away in `/model`. |
+| 2027-01-02 | Esc on a reply leaves background calls running (`hoocode-agent-loop`), and calls that end together come back as one message. |
 
 ## Open
 

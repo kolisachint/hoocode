@@ -226,6 +226,29 @@ fn toggles_label_timestamps_for_labeled_nodes() {
 }
 
 #[test]
+fn an_agents_report_is_not_called_yours() {
+    let _g = lock();
+    let report = format!(
+        "\u{203a} \u{25cf} general-purpose#1  Review checkout and stock \u{b7} done \u{b7} muse-ember-1.1\n  call_{0}|fc_{0} \u{b7} resume_task_id: general-purpose#1 \u{b7} full result below\n",
+        "01a2d53e72aa7546999c1195e96af869"
+    );
+    let tree = build_tree(vec![
+        user_message("user-1", None, "review the shop"),
+        assistant_message("asst-1", Some("user-1"), "three agents run"),
+        user_message("user-2", Some("asst-1"), &report),
+    ]);
+    let mut s = selector(&tree, "user-2");
+    let render = list_render(&mut s);
+    assert!(
+        render.contains("Report  Review checkout and stock \u{b7} done"),
+        "{render}"
+    );
+    press(&mut s, &filter_user_only());
+    assert!(!list_render(&mut s).contains("Review checkout"));
+    assert!(list_render(&mut s).contains("review the shop"));
+}
+
+#[test]
 fn types_an_uppercase_letter_into_the_search_instead_of_firing_a_verb() {
     // shift+letter verbs arrived as the bare uppercase letter on legacy
     // terminals, so searching for "TODO" toggled timestamps.

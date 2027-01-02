@@ -1,6 +1,6 @@
 # TUI
 
-Status (2026-11-19): built and consolidated. External tools (plugin and MCP) get an origin label and their own name colour, and renderers come from the plugin hint (built 2026-11-19, P4). The transcript has one view: one row per tool call, opened in place (built 2026-11-07). Full-screen is the default. Themes and keybindings are built. The task panel has tabs and its own hints. Colour rules have a machine-readable file (`crates/hoocode-code-tui-theme/color-semantics.json`). Screen anatomy, part by part, is in [docs/maps/ui.md](../maps/ui.md). Open work is in the Open table below and in [roadmap.md](roadmap.md). The session handover is [docs/backlog.md](../backlog.md). This page holds the rules as built.
+Status (2026-11-19): built and consolidated. External tools (plugin and MCP) get an origin label and their own name colour, and renderers come from the plugin hint (built 2026-11-19, P4). The transcript has one view: one row per tool call, opened in place (built 2026-11-07). Full-screen is the default. Themes and keybindings are built. One task pane lists everything that runs, at every depth (built 2027-01-02). Colour rules have a machine-readable file (`crates/hoocode-code-tui-theme/color-semantics.json`). Screen anatomy, part by part, is in [docs/maps/ui.md](../maps/ui.md). Open work is in the Open table below and in [roadmap.md](roadmap.md). The session handover is [docs/backlog.md](../backlog.md). This page holds the rules as built.
 
 ## Principles
 
@@ -24,10 +24,10 @@ Status (2026-11-19): built and consolidated. External tools (plugin and MCP) get
 ### Rows, top to bottom (full-screen)
 
 1. Start header (two lines, start screen) or one blank row.
-2. Attach header, only while attached to a subagent run.
+2. Path and state, only while inside a task.
 3. Body: the transcript. Live follows the tail. Pinned holds still. A short live transcript is bottom-anchored.
-4. Task panel: a pane above the prompt, rows only. See Task panel.
-5. Notice rows (max 3). When the task panel is drawn, they join its pane.
+4. Task pane, above the prompt. See Task pane.
+5. Notice rows (max 3). When the task pane is drawn, they join it.
 6. Completion menu (slash, `@file`, argument choices), above the prompt.
 7. Transient rows: leader hint, warnings, retry notice, extension status, startup progress.
 8. Queued messages: dim `○` rows directly above the prompt.
@@ -132,7 +132,7 @@ The rule: at the prompt a bare printable key always types. Transcript letters ac
 | Agent | `● Agent explore · <desc>  3 calls · 1 failed · 12s` | Calls, failed (if any) | One line per child call |
 | MCP and plugin tools with no renderer | `● mcp__docs__search mcp:docs "<args>"  12 lines` | Lines | The output, head first |
 | `!` user shell | `● ! git status  exit 0` | `exit N` | Output, tail first |
-| TodoWrite | `● TodoWrite  5 items · 2 done` | Counts | Not a toggle (the plan is in the task panel) |
+| TodoWrite | `● TodoWrite  5 items · 2 done` | Counts | Not a toggle (the plan is in the task pane) |
 | Background job launch | `● Shell sleep 60  background job-1` | `background <id>` | Output so far |
 
 - A collapsed row that hides output carries the hidden size as a fact (`1451 lines`, `~8.1k tokens`). That is how "there is more" reads on the row.
@@ -201,21 +201,22 @@ Accepted verification deviations from the mockup (2026-11-07):
 - M5: source is one cell wider.
 - M6: stale copy fixed.
 
-## Task panel
+## Task pane
 
-- **Tabs.** Plan (TodoWrite items, each linked run nested under its item), Agents (subagent runs, background runs too, and the Image tool's jobs, one row each, with a dim `image` tag, the model, the run clock, then `done`, the failure reason or `cancelled`), Schedule (scheduled jobs), Shell (background shell jobs), MCP (servers and calls). A tab shows only while it has rows.
-- **Shown or hidden.** Shown by default. `ctrl+x g` shows or hides it. With no rows it draws nothing, and `ctrl+x g` says `No tasks to show.`
-- **Cycling.** From the prompt, `ctrl+x l` next tab and `ctrl+x L` previous. With the panel focused, Left and Right change tab.
-- **Focus.** Up on the prompt's first line takes the keyboard, when the panel is shown with rows and the transcript is not pinned. Esc gives it back. Its keys are in Keybindings, Where a key acts.
-- **Strip and hints.** When more than one tab has rows, an unfocused strip sits at the top of the panel. It shows the tabs (`plan 1/3 · agents 1/1 · mcp 1`, the shown tab in normal text) and ends with `ctrl+x l next tab · ctrl+x g hide`. The hints come from the keymap. When the width is short, the hints drop before the tab labels.
-- **Notices join the pane.** When the panel is drawn, tips and longer notices under it paint on the `pane` background at indent 3, with no blank row. They read as the panel's last rows. With no panel they render as before: a blank row, indent 1, no fill. Monochrome: no fill.
-- **Colours.** Pane background. Running `◉` accent, never yellow. Done `●` dim. Failed `⊗` red.
-- **Tips.** One tip teaches the tabs ("Tasks have tabs").
-- **Code.** Locations are in [docs/maps/ui.md](../maps/ui.md#task-panel). This page does not repeat them.
+- **One list.** Everything that runs is in one list, at every depth: agents, shell jobs, pictures, clips, timers, servers, the plan. No tabs.
+- **At rest.** One line of facts and one numbered row for each thing the person started. Rows that ended leave with the reply. No rows, no pane.
+- **Opened.** Up on the prompt's first line. What has ended shows again. Right shows what is inside a row, left folds it, Enter goes in, `x` twice stops it, Esc goes back.
+- **Numbers.** A row keeps its number while it is listed. `ctrl+x` and the number goes there from anywhere, and `ctrl+x 0` goes to the main chat.
+- **Inside a task.** The path and the state stand above its transcript. Esc is always up one level. Esc inside a task never stops anything.
+- **Esc at the prompt** stops the reply, and agents in the background go on. `ctrl+x x` stops all agents.
+- **A job is named by what it does** (`npm test`), with its newest line, never by its whole command. The command is inside.
+- **Colours.** Pane background. Running `◉` accent, never yellow. Done `●` dim. Failed `⊗` red. Yellow only when the work waits for the person.
+- **Notices join the pane.** When the pane is drawn, tips and longer notices under it paint on the `pane` background at indent 3, with no blank row. Monochrome: no fill.
+- **Code.** Locations are in [docs/maps/ui.md](../maps/ui.md#task-pane). This page does not repeat them.
 
 ## Panes and dialogs
 
-- A dialog takes the prompt's row: permission, question, quit, models, settings, sessions, theme, tree, fork, log in, scoped models and keys. The task panel and the completion menus keep the prompt row.
+- A dialog takes the prompt's row: permission, question, quit, models, settings, sessions, theme, tree, fork, log in and keys. The task pane and the completion menus keep the prompt row.
 - A pane has no border and no fill step beyond its colour. Anatomy: a title chip (accent teal, dark text, bold; yellow for a blocking pane), then dim `/command` and facts on the same row. Rows indent 3. One column of inner padding. No blank padding rows.
 - Selected row: `paneSel` fill, accent `›`, normal text (not bold). Only the glyph is coloured. Secondary cells dim. In monochrome the selected row keeps ` › ` and bold, and reverse video is allowed.
 - Filterable panes get an input row at the bottom (`filter` placeholder, dim).
@@ -224,7 +225,7 @@ Accepted verification deviations from the mockup (2026-11-07):
 - Clicks: a click selects a row, and `enter` opens it (Decision 2026-11-07). A second click does not pick.
 - Models, sessions, settings, theme (live preview), tree and keys split this way. Below 100 columns they stack.
 - Plain titles: Models, Settings, Sessions, Theme, Tree, Fork, Log in, Scoped models, Keys.
-- Each row shows the facts that tell rows apart (models: provider, then price; scoped models: provider and `on` or `off`; sessions: age). The provider is the first dim fact after the id, so the same id from two providers reads as two rows. The id is cut last: the secondary facts drop first, and the id cuts (`…`) only when nothing else is left to drop, never below 12 cells. Full details only on the selected row.
+- Each row shows the facts that tell rows apart (models: provider, then price; sessions: age). The provider is the first dim fact after the id, so the same id from two providers reads as two rows. The id is cut last: the secondary facts drop first, and the id cuts (`…`) only when nothing else is left to drop, never below 12 cells. Full details only on the selected row.
 - Completion menus (slash, `@file`, argument) are pmenu style: a pane-colour block directly above the prompt, as wide as its longest row, left edge under the typed token, selected row in selection colour with ` › ` and bold.
 
 ### Blocking dialogs
@@ -233,7 +234,7 @@ Accepted verification deviations from the mockup (2026-11-07):
 |---|---|---|
 | Permission | yellow chip `Allow Shell?`. Row ` $ command` (`$` dim). Row `access: pipes 2 programs` only when it writes, uses the network or runs more than one program. Rows `1 yes`, `2 yes, always for <program> this session`, `3 no, tell it why`. | `y` yes and `n` no answer at once while the reply is empty. `a` highlights "always" and Enter confirms it. `e` edits the command first. `1`–`3` pick. Letters type a reply. Hint: `1–3 pick · e edit first · or type a reply`. |
 | Question | yellow chip with the question text. Numbered options, each with a dim description. | Digits answer. Letters type into the custom answer when the row allows it. `esc` skips, and the agent states the default it uses. Hint: `1–3 pick · tab next question · esc skip`. |
-| Quit with jobs | `Quit? 2 background jobs running`. Job rows; running jobs `◉` accent. | Hint: `k stop jobs and quit · l leave them running · esc stay`. |
+| Quit with work running | `Quit?` and one row for each agent and shell job that would stop, with its glyph. | Hint: `k stop all, quit · l quit, keep shell jobs · esc stay`; `l` only with a shell job. |
 
 Bare letters act only when no text field has text (see Keybindings).
 
@@ -243,7 +244,7 @@ Bare letters act only when no text field has text (see Keybindings).
 |---|---|---|
 | One-row info | Status line left slot | 3 s |
 | One-row warning | Status line left slot | 8 s |
-| Longer, or more than one row | Dim rows above the prompt, indent 1, no fill, max 3. The third row ends in `…`. A warning's first row is ink bold. When the task panel is drawn, the rows join its pane (see Task panel). | 3 s or 8 s |
+| Longer, or more than one row | Dim rows above the prompt, indent 1, no fill, max 3. The third row ends in `…`. A warning's first row is ink bold. When the task pane is drawn, the rows join it (see Task pane). | 3 s or 8 s |
 | Needs an action (for example not signed in) | Status line left slot, or rows above the prompt | Never. It stays until dismissed. |
 
 - No box, no toast, no title bar, no glyph for info.
@@ -264,7 +265,7 @@ Setting `theme` takes a name, `auto`, or `auto:<light>:<dark>`. Choosing one in 
 | Role | dark | light |
 |---|---|---|
 | Base (transcript, status line) | `#14141c` | `#f8f8fb` |
-| Pane (dialogs, pickers, completion, task panel) | `#303043` | `#dfdfea` |
+| Pane (dialogs, pickers, completion, task pane) | `#303043` | `#dfdfea` |
 | Detail column (split panes) | `#363854` | `#cdd2e6` |
 | Pane selection | `#2c3f47` | `#b6d5d5` |
 | Surface (prompt, user message, pane input row) | `#393949` | `#cfd1df` |
@@ -294,7 +295,7 @@ The machine-readable source is `crates/hoocode-code-tui-theme/color-semantics.js
 | Ink | `text`, `ink`, `toolTitle` | Built-in tool names and targets, keys in hints, row names |
 | External | `toolExternal` (new, decided 2026-11-19) | Names of tools from a plugin or MCP server. Nothing else |
 | Dim | `dim`, `muted`, `faint`, `toolOutput`, `thinkingText`, `halftone` | Facts, hint action words, block bodies, fold and thinking lines |
-| Backgrounds | `base`, `pane`, `paneSel`, `paneInput`, `paneDetail`, `surface` | Transcript and status line (`base`); dialogs, menus and task panel (`pane`); selected row (`paneSel`); filter row (`paneInput`); split detail (`paneDetail`); prompt and user message (`surface`) |
+| Backgrounds | `base`, `pane`, `paneSel`, `paneInput`, `paneDetail`, `surface` | Transcript and status line (`base`); dialogs, menus and task pane (`pane`); selected row (`paneSel`); filter row (`paneInput`); split detail (`paneDetail`); prompt and user message (`surface`) |
 
 Rule ids in the JSON: `yellow-blocking-only`, `red-failure-only`, `green-done-only`, `accent-marker-running`, `never-colour-alone`, `separation-by-background`, `background-sets-foreground`, `dim-for-facts`, `no-new-colours`. Widget code uses a theme token, never a literal colour.
 
@@ -335,7 +336,7 @@ Rule ids in the JSON: `yellow-blocking-only`, `red-failure-only`, `green-done-on
 | Enter | Submit. While a turn runs, Enter steers the agent. |
 | Shift+Enter | Newline. Leader Enter is the fallback. |
 | Esc | Interrupt the running turn, or close a popup. Esc Esc clears a non-empty prompt (kept in history). |
-| Up, Down | History. Up on an empty prompt with queued messages takes the last one back. Up on the first line goes to the task panel when it can take it. |
+| Up, Down | History. Up on an empty prompt with queued messages takes the last one back. Up on the first line goes to the task pane when it can take it. |
 | Shift+Tab | Cycle agent mode forward. |
 | Tab | Completion. |
 | PgUp, PgDn | Page the transcript (pins the view). |
@@ -351,8 +352,9 @@ Rule ids in the JSON: `yellow-blocking-only`, `red-failure-only`, `green-done-on
 
 | Key | Action | Key | Action |
 |---|---|---|---|
-| `e` | External editor | `g` | Show or hide the task panel |
-| `r` | Voice input | `l` / `L` | Task panel tab next / previous |
+| `e` | External editor | `g` | Show or hide the task pane |
+| `r` | Voice input | `1` to `9`, `0` | Go to that task, or to the main chat |
+| `x` | Stop all agents | | |
 | `c` | Copy the last reply | `n` | Attach to the subagent run |
 | `f` | Queue a follow-up (sent after the turn) | `h` | Resume a session |
 | `d` | Take back the last queued message | `w` | Change directory |
@@ -382,8 +384,9 @@ Leader rules: `ctrl+x` enters pending. The next key runs its action. Esc, a seco
 | MCP trust | `y` trust and start, `n` not now |
 | MCP elicitation | `y` accept or answer, `n` decline, Esc cancel |
 | Ask-user card | No `y` or `n` (letters are text). Enter confirm, Esc skip, digits answer. |
-| Quit with jobs | `k` stop jobs and quit, `l` leave them running, Esc stay |
-| Task panel (focused) | Up and Down move the pick. Left and Right, or Tab and Shift+Tab, change tab. Enter opens. `x` twice cancels. Esc gives the keyboard back. `ctrl+x g` hides the panel and gives the keyboard back. A typed character that is not one of these keys (`x` is one) returns the keyboard to the prompt and types there. |
+| Quit with work running | `k` stop everything and quit, `l` quit and keep the shell jobs running (only with a shell job), Esc stay. Enter does nothing |
+| Task pane (focused) | Up and Down move the pick. Right shows what is inside, Left folds it. Enter goes in. `x` twice stops. Esc gives the keyboard back. `ctrl+x g` hides the pane. Any other typed character returns the keyboard to the prompt and types there. |
+| Inside a task | Esc up one level. Tab the next one beside it. `x` twice stops it. `y` copies a shell job's output. `ctrl+x` and a number goes further in. |
 
 Reserved, cannot be rebound: ctrl+c, ctrl+d, ctrl+z, ctrl+m, ctrl+i, ctrl+[, ctrl+h. Warned, can be rebound: ctrl+s, ctrl+q, ctrl+b, ctrl+space.
 
@@ -395,7 +398,7 @@ Reserved, cannot be rebound: ctrl+c, ctrl+d, ctrl+z, ctrl+m, ctrl+i, ctrl+[, ctr
 | Block focused (pinned, prompt empty) | The transcript: `{ } enter y j k [ ] / q`. Any other typed character clears the focus and types. |
 | Picker or pane, empty filter | The list: `j` `k` move, `/` opens typing, `q` or Esc closes. |
 | Blocking dialog, empty reply | The dialog: `y` `n` `a` and digits. Once the reply has text, letters type into it. |
-| Task panel focused | The panel: arrows, Left and Right, Tab, Enter, `x`, `ctrl+x g`, Esc. Other typed characters go to the prompt. |
+| Task pane focused | The pane: arrows, Enter, `x`, `ctrl+x g`, Esc. Other typed characters go to the prompt. |
 
 ### Config: `~/.hoocode/keybindings.json`
 
@@ -464,7 +467,7 @@ Other rules: every state has a shape. Every key is reachable from the keyboard. 
 | Full-screen on the alternate screen, with app-owned history. Exit leaves the alternate screen and prints nothing. | `Tui::stop`, `tui-render/src/tui.rs` |
 | One frame string per paint, sent through `Terminal::write_frame` on `hoocode-term-out`. The full-screen mode is the custom `Tui`, not a ratatui `Terminal`. | `hoocode-tui-render`, `hoocode-tui-terminal` |
 | ratatui is used only through `hoocode-tui-ratatui`. Never the `ratatui` facade (crossterm version clash). | `docs/maps/packages.md` |
-| Body = screen minus fixed top and bottom rows. Top chrome comes before the body, bottom chrome after (`Tui::set_fullscreen_body`). No reserved-but-unpainted rows. The task panel's rows come out of the body. | `tui-render/src/fullscreen.rs` |
+| Body = screen minus fixed top and bottom rows. Top chrome comes before the body, bottom chrome after (`Tui::set_fullscreen_body`). No reserved-but-unpainted rows. The task pane's rows come out of the body. | `tui-render/src/fullscreen.rs` |
 | A live short transcript is bottom-anchored. A pinned view is held at the top. The scrollbar column is always reserved, and blank while live. | `tui.rs` |
 | Mouse: wheel scrolls. A click on a tool row header toggles it. Shift+drag selects (terminal behaviour). | `tui-terminal/src/mouse.rs`, `mode/transcript/focus.rs` |
 | SIGTERM and SIGHUP restore the terminal, then exit 128 plus the signal. A UI-thread panic restores once (panic hook), flushes the session with a bound, logs the backtrace and chains the previous hook. Other-thread panics do not touch the terminal. | `tui-terminal/src/interrupt.rs`, `crash_restore.rs` |
@@ -474,10 +477,10 @@ Other rules: every state has a shape. Every key is reachable from the keyboard. 
 | Stdin: test every split point of a UTF-8 or escape sequence. A lone ESC flushes after resubscribe (wake pipe). | `tui-terminal/src/stdin_hub.rs` |
 | Measure before optimising. Perf changes need a number. | `runtime.md` |
 
-### Attach (subagent view)
+### Inside a task (attach)
 
-- Attach is a read-only swap of the transcript, not an overlay. The prompt is disabled while attached. Esc returns with the scroll offset kept.
-- The header row sits above the chat: state and `esc back`.
+- A read-only swap of the transcript, not an overlay. The prompt is not there while inside. Esc goes up one level with the scroll offset kept.
+- Two rows sit above the chat: the path and the state.
 - Storage: the child transcript is `<session>/subagents/<task_id>.jsonl` with a child header `parent_session`. The parent gets a `custom` entry `subagent_run` (append-only, last wins). Success keeps the transcript.
 - Recovery: view and resume, no auto-resume. An interrupted run shows as interrupted unless its pid is alive.
 
@@ -603,6 +606,13 @@ Dialogs and notices are pinned by component goldens in dark, light and monochrom
 | 2026-12-20 | A background-run notice whose answer AgentOutput already showed draws nothing: no row, no spacer. Its turn still opens, so landing and the outline work. The head is indented one column, under a tool row's mark, and the opened body starts at column 4, as a tool body does. A notice that arrives while a turn runs (`turn_running`: the session streams or retries, or a prompt is pending) folds into that turn: no mission begins or lands, and the open chain closes so later calls open a new one below it. Replay is never running: `render_session_context` sets `replaying` for the whole rebuild (initial render, thinking toggle, settings change, compaction end, attach), and `turn_running` reads false then, so a replayed notice opens its own turn even while a run is live. The shell job wake prompt draws one dim row (` ● shell jobs finished`) under a headerless turn, not a `›` header. |
 | 2026-12-23 | Image jobs of the `Image` tool are rows in the Agents tab, not a tab of their own: one tab per kind would show a tab for a rare job. Enter does nothing on an image row (no transcript to open). `x` twice stops a running one through its Abort action, as a Shell job. A failed row says why in its facts. |
 | 2026-12-23 | The `Image` gate card has one row per field, wrapped by display width with later rows under the value, so the end of a long source path and a prompt without spaces are always shown. The card keeps to 16 rows: the prompt gives up rows first and a row says how many are hidden |
+| 2027-01-02 | One task pane, no tabs. Found live: 21 agents ran and the pane showed 3, because only the first level reported. Every level reports now. Supersedes the tabs (2026-11-11, 2026-12-23) and their strip hints. |
+| 2027-01-02 | `ctrl+x` and a number goes to a task, Esc goes up one level. `ctrl+x l`, `ctrl+x L` and `ctrl+x n` are gone. Inside a task nothing but `x` twice stops it. |
+| 2027-01-02 | Esc stops the reply only. Agents in the background go on, and `ctrl+x x` stops them all. Shell jobs are never stopped by either. A session switch or a quit stops its agents, and the quit question names them. |
+| 2027-01-02 | The approval card names what the call writes or reaches, in words, and the agent that asks with its path. "Always" is not offered for a command with several parts. Keys typed before the card shows do not answer it. |
+| 2027-01-02 | A call that starts work is one row, and that row says how the work ended. Background work that ends together is reported once. Answers of slash commands stay in the chat. |
+| 2027-01-02 | `/model` is one pane with one model for each kind of work. `/scoped-models` is its old name. Supersedes the on/off list with category, image and video keys. |
+| 2027-01-02 | A slash command typed in full runs, whatever the menu has picked. Settings search finds settings inside groups and changes them there. `/tree` names rows as the chat does. |
 
 ## Open
 

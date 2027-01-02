@@ -130,6 +130,50 @@ pub fn parse_background_result(text: &str) -> Option<BackgroundResult<'_>> {
     })
 }
 
+/// What an injected message reports, in one line for a list of messages: the
+/// work and how it ended (`Review cart and tax · done`). `None` for a message
+/// that a person typed.
+pub fn injected_summary(text: &str) -> Option<String> {
+    if !is_injected_message(text) {
+        return None;
+    }
+    if text.trim() == JOB_WAKE_MESSAGE {
+        return Some("a shell job ended".to_string());
+    }
+    if let Some(reason) = text.strip_prefix(FAILED_UNEXPECTEDLY) {
+        return Some(format!("background work failed: {reason}"));
+    }
+    if let Some((name, failed)) = parse_fallback_header(text) {
+        return Some(format!(
+            "{name} \u{b7} {}",
+            if failed { "failed" } else { "done" }
+        ));
+    }
+    let head = text.lines().next().unwrap_or_default();
+    if glance_header(text) {
+        // `› ● <label>  <description> · <done|failed|cancelled> · <model>`
+        let rest = head.splitn(3, ' ').nth(2).unwrap_or_default();
+        let (label, about) = rest.split_once("  ").unwrap_or((rest, ""));
+        let mut parts = about.split(" \u{b7} ").collect::<Vec<_>>();
+        let verdict = parts
+            .iter()
+            .rposition(|word| matches!(word.trim(), "done" | "failed" | "cancelled"));
+        parts.truncate(verdict.map_or(parts.len(), |at| at + 1));
+        let about = parts.join(" \u{b7} ");
+        return Some(match about.trim() {
+            "" => label.trim().to_string(),
+            about => about.to_string(),
+        });
+    }
+    let label = text.strip_prefix("Background agent ")?.split(' ').next()?;
+    let verdict = if head.contains(") failed:") {
+        "failed"
+    } else {
+        "done"
+    };
+    Some(format!("{label} \u{b7} {verdict}"))
+}
+
 fn fallback_header(text: &str) -> bool {
     parse_fallback_header(text).is_some()
 }
@@ -190,6 +234,31 @@ mod tests {
     use super::*;
 
     const GLANCE: &str = "› ● explore#4  Audit the db layer · done · haiku-5-5\n  toolu_01Hx7 · resume_task_id: explore#4 · full result below\nexplore#4 (\"Audit the db layer\") finished ● — Mapped it.";
+
+    #[test]
+    fn an_injected_message_says_what_it_reports() {
+        let glance = "\u{203a} \u{25cf} general-purpose#1  Review cart and tax \u{b7} done \u{b7} muse-ember-1.1\n  call_1|fc_1 \u{b7} resume_task_id: general-purpose#1 \u{b7} full result below\n\nbody";
+        let summary = |text: &str| injected_summary(text).unwrap_or_default();
+        assert_eq!(summary(glance), "Review cart and tax \u{b7} done");
+        assert_eq!(
+            summary(
+                &glance
+                    .replace("\u{25cf}", "\u{2297}")
+                    .replace("done", "cancelled")
+            ),
+            "Review cart and tax \u{b7} cancelled"
+        );
+        assert_eq!(
+            summary("Background agent explore#4 (id-1) failed: no model"),
+            "explore#4 \u{b7} failed"
+        );
+        assert_eq!(
+            summary("Background tool \"Image\" (id c1) finished:\nok"),
+            "Image \u{b7} done"
+        );
+        assert_eq!(summary(JOB_WAKE_MESSAGE), "a shell job ended");
+        assert_eq!(injected_summary("run the tests"), None);
+    }
 
     #[test]
     fn every_injected_shape_is_recognised() {
