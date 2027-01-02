@@ -17,7 +17,7 @@ pub use injected::{
 };
 pub mod tool_origin;
 pub use tool_origin::{
-    browser_call_subject, collision_notices, current_tool_name, shell_is_read_only,
+    browser_call_subject, collision_notices, current_tool_name, same_tool, shell_is_read_only,
     upgrade_allow_list, valid_plugin_tool_name, Collision, ToolOrigin, ToolSelector,
     ToolSelectorError, BROWSER_HELPER, READ_ONLY_SHELL,
 };

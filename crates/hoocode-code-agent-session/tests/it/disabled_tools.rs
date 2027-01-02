@@ -87,3 +87,15 @@ fn a_denied_name_matching_no_tool_is_reported() {
     assert_eq!(h.session.unmatched_denied_tool_names(), ["NoSuchTool"]);
     assert!(h.session.unmatched_tool_names().is_empty());
 }
+
+/// `--tools browser_open` is the tool `BrowserOpen`, so nothing says that it matches no tool.
+#[test]
+fn an_old_browser_name_matches_the_renamed_tool() {
+    let h = Harness::new(HarnessOptions {
+        custom_tools: vec![crate::common::tool("BrowserOpen", |_| unimplemented!())],
+        allowed_tool_names: Some(vec!["browser_open".to_string()]),
+        ..Default::default()
+    });
+    assert_eq!(h.session.get_active_tool_names(), ["BrowserOpen"]);
+    assert!(h.session.unmatched_tool_names().is_empty());
+}

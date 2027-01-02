@@ -37,7 +37,7 @@ pub fn current_tool_name(name: &str) -> Cow<'_, str> {
 }
 
 /// Whether two names are one tool: in any case, and under its old or its new name.
-fn same_tool(a: &str, b: &str) -> bool {
+pub fn same_tool(a: &str, b: &str) -> bool {
     current_tool_name(a).eq_ignore_ascii_case(&current_tool_name(b))
 }
 

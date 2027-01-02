@@ -100,6 +100,19 @@ pub fn error(tool: &str, args: &Value, message: &str) -> String {
     if message.starts_with("Unknown ref") {
         return format!("{message}. Refs change with the page: take a new BrowserSnapshot and use a ref from it.");
     }
+    if let Some(limit) = message.strip_prefix("Wait timed out after ") {
+        let arg = |name: &str| args.get(name).and_then(Value::as_str).unwrap_or_default();
+        let awaited = match (arg("text"), arg("ref")) {
+            ("", "") => "The page did not finish loading".to_owned(),
+            ("", reference) => format!("{reference} did not appear"),
+            (text, _) => format!("The page did not show {text:?} (upper and lower case count)"),
+        };
+        let seconds = limit
+            .strip_suffix("ms")
+            .and_then(|ms| ms.parse::<u64>().ok())
+            .map_or_else(|| limit.to_owned(), |ms| format!("{} s", ms.div_ceil(1000)));
+        return format!("{awaited} within {seconds}. BrowserSnapshot tells what is there now.");
+    }
     if browser_gone(message) {
         return format!(
             "The browser closed, and its tabs with it. {}",
@@ -252,6 +265,12 @@ mod tests {
             "CDP connection failed: refused"
         )
         .contains("with BrowserOpen"));
+        let waited = |args| error("BrowserWait", &args, "Wait timed out after 25000ms");
+        assert_eq!(
+            waited(json!({"text": "Saved"})),
+            "The page did not show \"Saved\" (upper and lower case count) within 25 s. BrowserSnapshot tells what is there now."
+        );
+        assert!(waited(json!({"load": "networkidle"})).starts_with("The page did not finish"));
     }
 
     #[test]

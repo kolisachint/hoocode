@@ -135,7 +135,7 @@ PAGES += [
         ],
         [
             {"name": "BrowserOpen", "arguments": {"url": PAGE}},
-            {"name": "BrowserWait", "arguments": {"text": PAGE_TEXT}},
+            {"name": "BrowserWait", "arguments": {"text": "documentation examples"}},
             {"name": "BrowserOpen", "arguments": {"url": "https://todomvc.com/", "tab": 2}},
             {"name": "BrowserTabs", "arguments": {"action": "list"}},
             {"name": "BrowserSnapshot", "arguments": {"interactive": True}},
@@ -145,20 +145,6 @@ PAGES += [
             {"name": "BrowserTabs", "arguments": {"action": "close", "tab": 2}},
         ],
         "Closed tab 2.",
-    ),
-    Case(
-        "browser_wait_why",
-        "go",
-        ["BrowserOpen", "BrowserWait"],
-        [
-            {"name": "BrowserOpen", "arguments": {"url": PAGE}},
-            {"name": "BrowserEval", "arguments": {"js": "throw new Error(JSON.stringify([document.readyState, location.href, document.body.innerText, document.body.outerHTML.slice(0, 700)]))"}},
-            {"name": "BrowserWait", "arguments": {"text": "Domain"}},
-            {"name": "BrowserWait", "arguments": {"text": PAGE_TEXT}},
-            {"name": "BrowserEval", "arguments": {"js": "throw new Error(JSON.stringify([document.readyState, location.href, document.body.innerText, [...document.body.innerText.slice(0, 20)].map(c => c.charCodeAt(0))]))"}},
-        ],
-        "",
-        advisory=True,
     ),
     # The names of 1.0.31 and 1.0.32, in a call and in a permission rule.
     Case(

@@ -1487,7 +1487,9 @@ impl AgentSession {
             .filter_map(|entry| match ToolSelector::parse(entry) {
                 Ok(ToolSelector::Name(name))
                     if !name.starts_with("mcp__")
-                        && !known.iter().any(|k| k.eq_ignore_ascii_case(&name)) =>
+                        && !known
+                            .iter()
+                            .any(|k| hoocode_agent_types::same_tool(k, &name)) =>
                 {
                     Some(name)
                 }
