@@ -280,7 +280,7 @@ A quit (Ctrl+D, Ctrl+C twice or `/quit`) with work running asks once and names w
 | What | Where |
 |---|---|
 | Main loop (input, app events, ticks, render). Up to 64 keys per pass, then app events, then one render (`accept_terminal_event`, `flush_scheduled_render`) | `mode/mod.rs` `run` |
-| Events from other threads | `enum AppEvent` (session events, prompt done, bash chunks, dialogs, login…; the attach ones: `AttachLoaded`, `AgentRunsListed`, `AttachPicked`) |
+| Events from other threads | `enum AppEvent` (session events, prompt done, bash chunks, dialogs, login…; the attach ones: `AttachLoaded`, `AgentRunsListed`) |
 | Agent session events → screen | `handle_session_event` |
 | Live events of subagent runs (`AppEvent::Subagent`) → the Agent blocks that dispatched them, and the attached view if it shows that run | `apply_subagent_event` in `mode/subagents.rs` (sink set in `mode/mod.rs`; forwarding in `hoocode-code-subagents` `instance.rs` `wire_live_events`); the attached view's part is `mode/attach.rs` `apply_attached_event` |
 | Key and UI actions | `enum Action`, `handle_action` |
