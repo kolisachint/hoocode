@@ -179,11 +179,11 @@ in those tables; the generator keeps each crate's Status by name.
 
 | Crate | Does | Used by | src / tests lines | Status |
 |---|---|---|---|---|
-| `code-tui-app` | The coding agent's interactive mode on the hoocode TUI | 1 | 32741 / 8712 | keep |
+| `code-tui-app` | The coding agent's interactive mode on the hoocode TUI | 1 | 32854 / 8730 | keep |
 | `code-tui-keybindings` | The coding agent's keyboard map: app keybindings, keybindings.json loading and hint text | 4 | 2134 / 2407 | keep |
 | `code-tui-selectors` | The coding agent's pickers and dialogs on the hoocode TUI | 1 | 9454 / 6415 | keep |
 | `code-tui-theme` | Color themes for the hoocode coding agent's interactive mode | 6 | 3042 / 3383 | keep |
-| `code-tui-widgets` | The coding agent's chat transcript widgets on the hoocode TUI | 2 | 15980 / 11262 | keep |
+| `code-tui-widgets` | The coding agent's chat transcript widgets on the hoocode TUI | 2 | 15981 / 11296 | keep |
 
 ### TUI library (`tui-*`)
 
@@ -198,7 +198,7 @@ in those tables; the generator keeps each crate's Status by name.
 | `tui-ratatui` | Generic ratatui adapter for the hoocode TUI: renders ratatui widgets into the line-based Component model (line helpers, palette, RatatuiComponent) | 3 | 1386 / 172 | keep |
 | `tui-render` | Differential rendering for the hoocode TUI | 7 | 5085 / 3101 | keep |
 | `tui-terminal` | Terminal abstraction for the hoocode TUI | 3 | 3340 / 343 | keep |
-| `tui-util` | Shared utilities for the hoocode TUI | 14 | 2495 / 682 | keep |
+| `tui-util` | Shared utilities for the hoocode TUI | 14 | 2499 / 685 | keep |
 
 ### Other
 

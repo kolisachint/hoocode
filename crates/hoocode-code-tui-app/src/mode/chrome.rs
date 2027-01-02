@@ -5,7 +5,7 @@ use hoocode_code_paths::APP_TITLE;
 use hoocode_code_tui_widgets::injected_row::InjectedRowComponent;
 use hoocode_code_tui_widgets::trajectory::MissionHeader;
 
-use crate::status_line::{InsideTask, StatusLineData, TurnOutcome};
+use crate::status_line::{InsideTask, StatusLineData};
 
 use super::*;
 
@@ -60,17 +60,12 @@ impl Mode {
                 .elapsed(Instant::now())
                 .unwrap_or_default()
         });
-        // Read only when it can show: a turn that waits, or one that was stopped.
         let waiting = working.is_some() && session.agent().is_waiting();
-        let stopped = !busy
-            && self
-                .last_turn
-                .as_ref()
-                .is_some_and(|turn| turn.outcome == TurnOutcome::Stopped);
         let counts = self.running_work();
         let inside = if asking { None } else { self.inside_line() };
+        // No reply waits for them any more: esc, or ctrl+c after the last words.
         let keeps_running =
-            (!asking && stopped && counts.stoppable() > 0).then(|| self.agents_keep_running());
+            (!asking && !busy && counts.stoppable() > 0).then(|| self.agents_keep_running());
         let effort = model
             .as_ref()
             .filter(|m| m.reasoning)

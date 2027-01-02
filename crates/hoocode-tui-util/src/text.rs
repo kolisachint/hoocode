@@ -429,10 +429,13 @@ fn finalize_truncated(
 ) -> String {
     const RESET: &str = "\x1b[0m";
     let visible_width = prefix_width + ellipsis_width;
-    let mut result = if ellipsis.is_empty() {
-        format!("{prefix}{RESET}")
-    } else {
-        format!("{prefix}{RESET}{ellipsis}{RESET}")
+    // Plain text stays plain: a caller may put the result into a styled span,
+    // where an escape would be drawn as text.
+    let styled = prefix.contains('\x1b') || ellipsis.contains('\x1b');
+    let mut result = match (styled, ellipsis.is_empty()) {
+        (false, _) => format!("{prefix}{ellipsis}"),
+        (true, true) => format!("{prefix}{RESET}"),
+        (true, false) => format!("{prefix}{RESET}{ellipsis}{RESET}"),
     };
     if pad {
         result.push_str(&" ".repeat(max_width.saturating_sub(visible_width)));
@@ -442,7 +445,8 @@ fn finalize_truncated(
 
 /// Truncate `text` (which may contain ANSI codes) to at most `max_width`
 /// visible columns, appending `ellipsis` when truncated. If `pad` is set,
-/// the result is padded with spaces to exactly `max_width`.
+/// the result is padded with spaces to exactly `max_width`. Styled text closes
+/// its style at the cut; plain text gets no escape.
 pub fn truncate_to_width(text: &str, max_width: usize, ellipsis: &str, pad: bool) -> String {
     if max_width == 0 {
         return String::new();
@@ -798,7 +802,7 @@ mod tests {
     fn test_truncate_to_width_basic() {
         assert_eq!(
             truncate_to_width("hello world", 8, "...", false),
-            "hello\x1b[0m...\x1b[0m"
+            "hello..."
         );
     }
 
@@ -811,7 +815,7 @@ mod tests {
     #[test]
     fn test_truncate_to_width_pad_when_truncated() {
         let out = truncate_to_width("hello world", 8, "", true);
-        assert_eq!(out, "hello wo\x1b[0m");
+        assert_eq!(out, "hello wo");
     }
 
     #[test]

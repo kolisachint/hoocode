@@ -263,3 +263,37 @@ fn a_picture_says_its_model_then_its_file() {
     );
     task_store().clear();
 }
+
+#[test]
+fn a_long_reason_under_a_failed_row_ends_in_dots_and_not_in_a_style_code() {
+    let _g = lock();
+    let why = "No login for magic-hour, which the video model magic-hour/ltx-2.5 needs. \
+               Use /login for magic-hour, or pick another video model in /model.";
+    for width in 40..=90 {
+        let mut block = ToolExecutionComponent::new(
+            "Video",
+            "call-clip",
+            json!({"prompt": "A paper bag"}),
+            ToolExecutionOptions::default(),
+            Some(registered_tool_definition("Video")),
+            "/repo",
+        );
+        block.mark_execution_started();
+        block.set_args_complete();
+        block.update_result(
+            ToolResult {
+                content: vec![Content::text(why)],
+                details: Value::Null,
+                is_error: true,
+            },
+            false,
+        );
+        let shown = rows(&Rc::new(RefCell::new(block)), width);
+        let last = shown.last().expect("a reason row");
+        assert!(!last.contains('['), "{width}: {shown:?}");
+        assert!(
+            last.ends_with('…') || last.ends_with("/model."),
+            "{width}: {shown:?}"
+        );
+    }
+}

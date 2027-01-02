@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: four things on screen (2027-01-02)
+- **The approval card names a deep agent by its task** (`from Level one › Level two › Level three`), also when the question comes up before the agent's own report. `o` opens that agent.
+- **After ctrl+c the bottom line says which agents and pictures keep running,** and that `ctrl+x x` stops them. Before, it named the shell jobs only.
+- **A long reason under a failed row ends in `…`.** On a narrow screen it could end in `[`, half of a colour code.
+- **`/session` keeps a long file path in its own column.**
+
 ## [1.0.32] - 2027-01-02
 
 ### Changed: one list for everything that runs (2027-01-02)

@@ -101,9 +101,20 @@ impl ClearanceCard {
 
     /// Names the task that asks by its path, and lets `o` show that agent.
     pub fn asked_by(mut self, path: Vec<String>, on_open: Box<dyn Fn()>) -> Self {
+        self.set_asker(path, on_open);
+        self
+    }
+
+    /// [`Self::asked_by`] for a card that is already up.
+    pub fn set_asker(&mut self, path: Vec<String>, on_open: Box<dyn Fn()>) {
         self.path = path;
         self.on_open = Some(on_open);
-        self
+    }
+
+    /// The run that asks, while the card can name only its kind of agent.
+    pub fn unnamed_run(&self) -> Option<&str> {
+        let run = self.info.run.as_deref()?;
+        (!self.parked && self.path.is_empty()).then_some(run)
     }
 
     fn done(&mut self, choice: ClearanceChoice) {

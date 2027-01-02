@@ -50,7 +50,13 @@ fn keeps_output_within_width_for_very_large_unicode_input() {
     let text = "🙂界".repeat(100_000);
     let t = truncate_to_width(&text, 40, "…", false);
     assert!(visible_width(&t) <= 40);
-    assert!(t.ends_with("…\x1b[0m"));
+    assert!(t.ends_with('…'));
+}
+
+#[test]
+fn plain_text_gets_no_escape_when_it_is_cut() {
+    let t = truncate_to_width("Use /login for magic-hour, or pick another", 28, "…", false);
+    assert_eq!(t, "Use /login for magic-hour, …");
 }
 
 #[test]
@@ -69,12 +75,9 @@ fn handles_malformed_ansi_escape_prefixes_without_hanging() {
 }
 
 #[test]
-fn clips_wide_ellipsis_safely_and_brackets_it_with_resets() {
+fn clips_wide_ellipsis_safely() {
     assert_eq!(truncate_to_width("abcdef", 1, "🙂", false), "");
-    assert_eq!(
-        truncate_to_width("abcdef", 2, "🙂", false),
-        "\x1b[0m🙂\x1b[0m"
-    );
+    assert_eq!(truncate_to_width("abcdef", 2, "🙂", false), "🙂");
     assert!(visible_width(&truncate_to_width("abcdef", 2, "🙂", false)) <= 2);
 }
 
@@ -102,7 +105,7 @@ fn adds_trailing_reset_when_truncating_without_ellipsis() {
 #[test]
 fn keeps_contiguous_prefix_instead_of_skipping_wide_grapheme() {
     let t = truncate_to_width("🙂\t界 \x1b_abc\x07", 7, "…", true);
-    assert_eq!(t, "🙂\t\x1b[0m…\x1b[0m ");
+    assert_eq!(t, "🙂\t… ");
 }
 
 #[test]

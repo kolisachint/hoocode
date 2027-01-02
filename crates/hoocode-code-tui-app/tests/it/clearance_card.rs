@@ -93,6 +93,24 @@ fn a_call_from_deep_down_names_the_tasks_it_is_under_and_opens_that_agent() {
 }
 
 #[test]
+fn a_card_that_came_before_the_agents_name_takes_it_while_it_is_up() {
+    let _g = lock(Some("dark"));
+    let mut info = shell_info("$ npm publish");
+    info.from = Some("general-purpose › general-purpose".to_string());
+    info.run = Some("run-2".to_string());
+    let (mut card, _) = card(info);
+    assert_eq!(card.unnamed_run(), Some("run-2"));
+    card.set_asker(
+        vec!["Level one".to_string(), "Level two".to_string()],
+        Box::new(|| {}),
+    );
+    let shown = rows(&mut card, 100);
+    assert!(shown[0].contains("from Level one › Level two"), "{shown:?}");
+    assert!(!shown[0].contains("general-purpose"), "{shown:?}");
+    assert_eq!(card.unnamed_run(), None, "named once");
+}
+
+#[test]
 fn a_chained_command_is_shown_whole_one_part_to_a_row() {
     let _g = lock(Some("dark"));
     let command = "rm -rf coverage && mkdir -p coverage && npm test > coverage/out.txt 2>&1; git status --short";

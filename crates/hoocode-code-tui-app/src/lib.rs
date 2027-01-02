@@ -12,6 +12,7 @@ pub mod end_shift;
 pub mod expandable_text;
 pub mod extension_editor;
 pub mod extension_selector;
+pub mod fact_rows;
 pub mod footer_data;
 pub mod herdr;
 pub use hoocode_code_tui_widgets::input_frame;

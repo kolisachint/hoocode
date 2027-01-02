@@ -42,8 +42,7 @@ struct SessionFacts<'a> {
 
 /// The facts of a session, a line for each: a name, then the numbers with
 /// what they count.
-fn session_facts(facts: &SessionFacts<'_>) -> String {
-    let t = theme();
+fn session_facts(facts: &SessionFacts<'_>) -> crate::fact_rows::FactRows {
     let count = |n: usize, one: &str, many: &str| {
         let what = if n == 1 { one } else { many };
         format!("{} {what}", group_digits(n as u64))
@@ -78,14 +77,7 @@ fn session_facts(facts: &SessionFacts<'_>) -> String {
         lines.push(("Agents", format!("{runs}, {} finished", facts.agents_ended)));
     }
     lines.push(("Id", stats.session_id.clone()));
-    let mut out = format!("{} {}", t.bold("Session"), facts.name);
-    for (name, value) in lines {
-        out.push_str(&format!(
-            "\n  {} {value}",
-            t.fg("dim", &format!("{name:<9}"))
-        ));
-    }
-    out
+    crate::fact_rows::FactRows::new("Session", &facts.name, lines)
 }
 
 impl Mode {
@@ -522,7 +514,7 @@ impl Mode {
             agents_ended: agents.iter().filter(|run| run.ended_at.is_some()).count(),
         });
         self.add_to_chat(as_component(&handle(Spacer::new(1))));
-        self.add_to_chat(as_component(&handle(Text::new(info, 1, 0))));
+        self.add_to_chat(as_component(&handle(info)));
     }
 
     /// `handleClear` (`/new`): a fresh session in the same directory.

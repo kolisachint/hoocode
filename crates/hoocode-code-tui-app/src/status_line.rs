@@ -171,7 +171,7 @@ pub struct StatusLineData {
     pub waiting: Option<String>,
     /// The view is inside this task.
     pub inside: Option<InsideTask>,
-    /// What goes on after the reply was stopped, and how to stop it.
+    /// What goes on with no reply that waits for it, and how to stop it.
     pub keeps_running: Option<String>,
     /// Shell jobs that still run after the turn; zero is hidden.
     pub jobs_running: usize,
