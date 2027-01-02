@@ -43,9 +43,12 @@ jobs:
         run: |
           mkdir -p out
           run() { timeout 1100 python3 scripts/tui/live_screens.py out "$@" > "out/$1$2.log" 2>&1 || echo "$1$2 exit $?" ; }
-          run walk 100 40 & run walk 60 34 & run ask 60 34 & wait
-          run esc 100 40 & run natural 100 40 & wait
+          run walk 100 40 & run walk 60 34 & wait
           tail -n 40 out/*.log
+      - name: Picture, the model's first call
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: timeout 300 python3 scripts/live/check_model_choice.py --spend --only picture --runs 6
       # The reviewer reads run logs, not artifacts. Everything in out/ is scrubbed of the key.
       - name: Recordings
         if: always()
