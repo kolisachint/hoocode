@@ -1459,7 +1459,7 @@ pub fn evaluate(
             return Verdict::Park;
         }
         return Verdict::Block(format!(
-            "Tool \"{tool_name}\" needs approval, but no client can answer in this session (rpc mode denies it). Add it to auto_allow for mode \"{mode}\" in hoo-config.json to allow it."
+            "Tool \"{tool_name}\" needs approval, but no client can answer in this session, so nothing was done: say so in your answer. Add it to auto_allow for mode \"{mode}\" in hoo-config.json to allow it."
         ));
     }
     Verdict::Prompt

@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The "Semantic search" switch is gone from `/settings`. It did nothing.
 
 ### Fixed: subagents ran on a provider you did not choose (2027-01-02)
-- **Without scoped models, a subagent stays on your session's provider** and never costs more than the model you picked. One OpenCode key serves both Go and Zen, so a Go session's subagents could be sent to a Zen model that bills per use. An agent's `fast`, `standard` or `capable` is now read against your session's model, at every depth.
+- **Without scoped models, a subagent stays on your session's provider.** It runs on the model you picked, or on one that costs at most half as much. One OpenCode key serves both Go and Zen, so a Go session's subagents could be sent to a Zen model that bills per use. An agent's `fast`, `standard` or `capable` is now read against your session's model, at every depth.
 - **A model your account has switched off** no longer fails the subagent: it runs once more on your session's model.
 
 ## [1.0.30] - 2026-12-25

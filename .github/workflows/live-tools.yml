@@ -17,6 +17,9 @@ on:
       only:
         description: "Model cases to run, comma-separated (all when empty)"
         default: ""
+      repeat:
+        description: "Times to run each model case"
+        default: "3"
 
 concurrency:
   group: live-tools-${{ github.ref }}
@@ -95,12 +98,13 @@ jobs:
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           ONLY: ${{ inputs.only }}
+          REPEAT: ${{ inputs.repeat || '3' }}
         run: |
           if [ -z "$OPENCODE_API_KEY" ]; then
             echo "::notice::OPENCODE_API_KEY is not set, so the model part was skipped."
             exit 0
           fi
-          scripts/eval/live_tools.py model --bin "$(command -v hoocode)" ${ONLY:+--only "$ONLY"}
+          scripts/eval/live_tools.py model --bin "$(command -v hoocode)" --repeat "$REPEAT" ${ONLY:+--only "$ONLY"}
       - name: The switches on screen, with the same model
         if: always()
         env:

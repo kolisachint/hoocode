@@ -143,7 +143,7 @@ Settings key `scopedModels` in `~/.hoocode/settings.json` (or the project file).
 |---|---|
 | Name match | Alias (exact), then exact id, then a unique substring of the id. Several matches is an error that lists the candidates. |
 | Hard limit | Subagents use only scoped models. An empty scope falls back to all logged-in models. |
-| Categories without a scope | Picked from the models of the session's own provider that cost no more than its model, and with a price when it has one. `capable` is the session's model; at one price the session's model wins. A nested dispatch reads them against the root's model (`HOOCODE_SUBAGENT_TIER_BASE`). A model id can still name any logged-in model. |
+| Categories without a scope | Picked from the session's model and the models of its own provider that cost at most half as much (one with no price does not count). `capable` is the session's model. A nested dispatch reads them against the root's model (`HOOCODE_SUBAGENT_TIER_BASE`). A model id can still name any logged-in model. |
 | Categories | One per entry, zero or one. Several entries may share one. Tie-break: list order. |
 | Untagged entries | Usable by name or alias only. Never picked for a category. |
 | Empty category | Nearest tier within scope. Order `cheap`, `fast`, `standard`, `capable`. If the lowest tier is empty, step up. The result names the model used. |
@@ -416,7 +416,7 @@ rpc (`--mode rpc`):
 | 2026-12-25 | The `Image` tool's text asks the chat model for one rich prompt: exact wording in quotes, counts stated, what should be there, and `Read` when the content matters. Decided with the user. |
 | 2026-12-25 | The chat model looks at each finished image once with `Read`, says what is wrong, and does not make another unless asked. Replaces "`Read` when the content matters": pictures were reported unseen. It costs the tokens of one image. Decided with the user. |
 | 2026-12-23 | `Image` is a row of the Tools list in `/settings`, with its schema cost, and its value is `enableImage`. `/scoped-models` (the `i` tag) is the one home for its model. The Image row shows the tagged model. Decided with the user. |
-| 2027-01-02 | Without `scopedModels`, a category stays on the session's provider and at or below the price of its model (Models and scoped models). Found live: one OpenCode key serves Go and Zen, and the subagents of a Muse Ember session on Go were sent to `gpt-5.4-mini` and `gpt-5.4-pro` on Zen, which bills per use and had them switched off. A model whose access is switched off also retries on the session's model |
+| 2027-01-02 | Without `scopedModels`, a category stays on the session's provider, and leaves the session's model only for one at half its price or less (Models and scoped models). Found live: one OpenCode key serves Go and Zen, and the subagents of a Muse Ember session on Go were sent to `gpt-5.4-mini` and `gpt-5.4-pro` on Zen, which bills per use and had them switched off; then `explore` ran on a model 16% cheaper that called tools which do not exist. A model whose access is switched off also retries on the session's model |
 
 ## Open
 

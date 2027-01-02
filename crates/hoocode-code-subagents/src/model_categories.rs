@@ -108,7 +108,7 @@ fn cmp_f64(a: f64, b: f64) -> Ordering {
 /// `capable` is the configured default model when available, else the
 /// priciest (ties: larger context window, then id); `fast` and `standard` are
 /// the cheapest and the upper median of the models priced at or below
-/// `capable` (ties: `capable` itself, then smaller context window, then id).
+/// `capable` (ties: smaller context window, then id).
 pub fn derive_default_model_categories(
     available: &[Model],
     settings: Option<&CategorySettings>,
@@ -138,7 +138,6 @@ pub fn derive_default_model_categories(
         .collect();
     candidates.sort_by(|a, b| {
         cmp_f64(combined_price(a), combined_price(b))
-            .then_with(|| std::ptr::eq(*b, capable).cmp(&std::ptr::eq(*a, capable)))
             .then(a.context_window.cmp(&b.context_window))
             .then(a.id.cmp(&b.id))
     });
@@ -405,11 +404,12 @@ fn pick_default<'a>(
     scoped_pick(scoped, note)
 }
 
-/// What a tier may pick without a scope: the models of the session's own provider, with its
-/// model (`base`) as `capable`. So a subagent never runs on another account, or on a model that
-/// costs more than the one the user chose (2027-01-02: a Go session's subagents went to a Zen
-/// model the account had switched off). Models with no price (free trials, media models) count
-/// only when the session's own model has none either. `None` when the session's model is not
+/// What a tier may pick without a scope: the session's model (`base`), which is `capable`, and the
+/// models of its provider that cost at most half as much. So a subagent never runs on another
+/// account or a dearer model (2027-01-02: a Go session's subagents went to a Zen model the
+/// account had switched off), and never on a weaker one to save next to nothing (the same day:
+/// explore ran on a model 16% cheaper, which called tools that do not exist). A model with no
+/// price is a free trial or makes media, so it is no step down. `None` when the session's model is not
 /// known: the tiers then come from every available model.
 fn session_tiers(
     base: Option<&str>,
@@ -417,10 +417,14 @@ fn session_tiers(
 ) -> Option<(Vec<Model>, CategorySettings)> {
     let base = base?;
     let own = available.iter().find(|m| model_ref(m) == base)?;
-    let free = combined_price(own) <= 0.0;
+    let half = combined_price(own) / 2.0;
+    let steps_down = |m: &Model| {
+        let price = combined_price(m);
+        m.provider == own.provider && price > 0.0 && price <= half
+    };
     let models = available
         .iter()
-        .filter(|m| m.provider == own.provider && (free || combined_price(m) > 0.0))
+        .filter(|m| model_ref(m) == base || steps_down(m))
         .cloned()
         .collect();
     let settings = CategorySettings {

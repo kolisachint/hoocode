@@ -329,13 +329,14 @@ fn an_unscoped_tier_stays_on_the_sessions_provider_and_price() {
         assert_eq!(tier(ask, "other/solo"), "other/solo");
         assert_eq!(tier(ask, "acme/trial-free"), "acme/trial-free");
     }
-    // At one price, the model the user chose wins.
-    models.push(model("other", "aaa", false, 1.0));
-    let request = req(None, Some("standard"), Some("other/solo"));
-    let s = select_model(&request, None, &models, &[]);
-    assert!(s.model.as_deref() != Some("acme/mid"), "{:?}", s.model);
-    let request = req(None, Some("fast"), Some("other/solo"));
-    let s = select_model(&request, None, &models, &[]);
+    // A model that saves less than half is no reason to leave the one the user chose.
+    models.push(model("other", "almost", false, 0.8));
+    let s = select_model(
+        &req(None, Some("fast"), Some("other/solo")),
+        None,
+        &models,
+        &[],
+    );
     assert_eq!(s.model.as_deref(), Some("other/solo"));
 }
 

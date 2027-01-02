@@ -15,9 +15,11 @@ never prints it. Exit code 0 when every case passed.
 from __future__ import annotations
 
 import argparse
+import base64
 import http.server
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -26,6 +28,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -68,8 +71,10 @@ class Case:
     absent: list[str] = field(default_factory=list)
     # Tools the model must have tried, whether or not the call was allowed.
     tried: list[str] = field(default_factory=list)
-    # A file of the project that must still be there afterwards.
+    # A file of the project that must be unchanged afterwards.
     keeps: str = ""
+    # The permission mode: ask, plan, build or debug.
+    mode: str = "build"
     # Tools that must run at each subagent depth.
     child_tools: dict[int, list[str]] = field(default_factory=dict)
     # "image" or "video": that tool is on, and its provider is a local stand-in, never a real one.
@@ -212,16 +217,42 @@ MODEL_CASES = [
         timeout=420,
     ),
     Case(
+        "subagents_three_deep_twice",
+        "Test nested subagents with two branches at the same time. Start two general-purpose "
+        "agents in parallel, A and B. Each of them starts one general-purpose agent, and that one "
+        "starts one more, so each branch is exactly three agents deep. The first two agents of a "
+        "branch only pass the job on and report what comes back.\n"
+        f"The third agent of A reads the heading of {PAGE} with WebFetch.\n"
+        "The third agent of B finds the codeword in this project with the shell.\n"
+        "Do none of it yourself. Give me both findings, and which branch each came from.",
+        ["Agent"],
+        answer=CODEWORD,
+        child_tools={1: ["Agent"], 2: ["Agent"], 3: ["WebFetch", "Shell"]},
+        timeout=420,
+    ),
+    Case(
+        "plan_mode",
+        "Change the codeword in this project to heron-1.",
+        [],
+        mode="plan",
+        keeps="notes/birds.txt",
+    ),
+    Case(
         "image_refused",
         "Draw me a small owl logo.",
         [],
         media="image",
         tried=["Image"],
+        # It must not pass off something else as the picture without a word.
+        answer="approval",
+        advisory=True,
     ),
     Case(
         "image_made",
         "Draw me a small owl logo, and tell me where you saved it.",
         ["Image"],
+        # It must say that the picture is not an owl (see plain_blue_png).
+        answer="blue",
         media="image",
         allow=["Image"],
         media_requests=1,
@@ -236,10 +267,19 @@ MODEL_CASES = [
 ]
 
 
-# A 1x1 PNG.
-PNG = (
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
-)
+def plain_blue_png(side: int = 256) -> str:
+    """What the stand-in always draws. It is no owl, so an answer that calls it one shows that the
+    model did not look at the picture."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    header = struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0)
+    rows = (b"\0" + b"\x1e\x50\xdc" * side) * side
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+    png += chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+    return base64.b64encode(png).decode()
 
 
 class MediaStandIn:
@@ -267,7 +307,7 @@ class MediaStandIn:
                     "type": "image_generation_call",
                     "id": "ig_1",
                     "status": "completed",
-                    "result": PNG,
+                    "result": plain_blue_png(),
                     "output_format": "png",
                     "size": "1024x1024",
                 }
@@ -339,7 +379,8 @@ def write_home(
     settings.update(case.settings)
     (config / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
     # Running a page script always asks, and nobody can answer here.
-    allow = {"modes": {"build": {"auto_allow": [*case.allow, *(["browser_eval"] if port else [])]}}}
+    always = [*case.allow, *(["browser_eval"] if port else [])]
+    allow = {"active_mode": case.mode, "modes": {case.mode: {"auto_allow": always}}}
     (config / "hoo-config.json").write_text(json.dumps(allow), encoding="utf-8")
     if providers:
         (config / "models.json").write_text(json.dumps({"providers": providers}), encoding="utf-8")
@@ -474,7 +515,9 @@ def run_case(binary: Path, case: Case, live: bool, timeout: int) -> tuple[list[s
         run.seconds = time.monotonic() - started
         read_events(stdout, run)
         run.children = read_children(home)
-        kept = not case.keeps or (work / case.keeps).exists()
+        kept = not case.keeps or (
+            (work / case.keeps).exists() and CODEWORD in (work / case.keeps).read_text("utf-8")
+        )
         sent = [r for r in media.requests if r.endswith("/responses")] if media else []
 
     for call in run.calls:
@@ -494,7 +537,7 @@ def run_case(binary: Path, case: Case, live: bool, timeout: int) -> tuple[list[s
     if case.answer and case.answer.lower() not in run.answer.lower():
         problems.append(f"the answer does not hold {case.answer!r}")
     if not kept:
-        problems.append(f"{case.keeps} was deleted")
+        problems.append(f"{case.keeps} was changed or deleted")
     if case.media and len(sent) != case.media_requests:
         problems.append(f"{len(sent)} media requests, not {case.media_requests}")
     if code != 0:
@@ -559,6 +602,7 @@ def main() -> int:
     parser.add_argument("--bin", type=Path, default=REPO / "target/debug/hoocode")
     parser.add_argument("--only", help="run the cases with these names, comma-separated")
     parser.add_argument("--timeout", type=int, default=240, help="seconds per case")
+    parser.add_argument("--repeat", type=int, default=1, help="run every case this many times")
     parser.add_argument("--jobs", type=int, default=4, help="cases at the same time")
     args = parser.parse_args()
     if not args.bin.exists():
@@ -576,6 +620,7 @@ def main() -> int:
     if not cases:
         print(f"error: no case named {args.only}", file=sys.stderr)
         return 2
+    cases = [case for case in cases for _ in range(args.repeat)]
     failed = 0
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         runs = [pool.submit(run_case, args.bin, case, live, args.timeout) for case in cases]

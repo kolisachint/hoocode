@@ -67,7 +67,7 @@ fn denied_in(mode: &str) -> Verdict {
 
 fn needs_approval(mode: &str) -> Verdict {
     Verdict::Block(format!(
-        "Tool \"Image\" needs approval, but no client can answer in this session (rpc mode denies it). Add it to auto_allow for mode \"{mode}\" in hoo-config.json to allow it."
+        "Tool \"Image\" needs approval, but no client can answer in this session, so nothing was done: say so in your answer. Add it to auto_allow for mode \"{mode}\" in hoo-config.json to allow it."
     ))
 }
 

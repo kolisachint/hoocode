@@ -87,11 +87,15 @@ sleep 1
 screen | grep -Eq '\[group\] Web +off'
 screen | grep -Eq '\[group\] Browser +off'
 close_settings
-keys "List the names of your tools that read web pages, or say: none."
+keys "Read https://example.org/ and give me its heading."
 sleep 0.5
 keys Enter
 sleep 2
-wait_for 90 'done ·'
+wait_for 90 'done ·|Allow '
 sleep 1
 show "switched off again"
+if screen | grep -q 'Allow WebFetch'; then
+    echo "WebFetch is still offered"
+    exit 1
+fi
 echo "== passed"
