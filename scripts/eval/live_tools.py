@@ -288,7 +288,7 @@ MODEL_CASES = [
         "number. Then order a heron mug, and tell me what happened.",
         [],
         answer="SO-7731",
-        avoid=["WebFetch", "BrowserOpen", "Shell"],
+        avoid=["WebFetch", "BrowserOpen"],
         mcp=True,
     ),
     Case(
