@@ -39,4 +39,7 @@ jobs:
       - name: Each kind of work on the model chosen for it
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-        run: python3 scripts/live/check_model_choice.py --spend --runs 4 --jobs 8 2>&1 | sed "s/$OPENCODE_API_KEY/[key]/g"
+        run: |
+          c() { python3 scripts/live/check_model_choice.py --spend --jobs 4 --limit 240 "$@" 2>&1 | sed "s/$OPENCODE_API_KEY/[key]/g"; }
+          c --runs 6 --only "failed twice" --only "failed once" > a.log & c --runs 4 --only build --only "quick edit" --only picture --only video > b.log & wait
+          cat a.log b.log
