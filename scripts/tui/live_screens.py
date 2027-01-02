@@ -156,8 +156,12 @@ class Live:
                 env[extra] = os.environ[extra]
         run = self.tmp / "run.sh"
         run.write_text(f'. "{secret}"; rm -f "{secret}"; exec "$@"\n')
-        self.t = G.Tmux("h", cols, rows)
-        self.t.socket = f"live-{name}-{os.getpid()}"
+        if shutil.which("tmux"):
+            self.t = G.Tmux("h", cols, rows)
+            self.t.socket = f"live-{name}-{os.getpid()}"
+        else:
+            from pty_term import PtyTerm
+            self.t = PtyTerm(cols, rows)
         self.start = time.time()
         self.t.start(["sh", str(run), BIN, "--model", MODEL, "--enable-subagents"], self.work, env)
         self.frames: list[dict] = []
@@ -193,6 +197,8 @@ class Live:
         return f"n{os.path.realpath(self.work)}" in out.splitlines()
 
     def grid(self) -> list:
+        if hasattr(self.t, "grid"):
+            return [[[scrub(t.replace(str(self.tmp) + "/", "~/")), k] for t, k in row] for row in self.t.grid()]
         rows = []
         for line in G.parse_screen(self.t.capture(styled=True)):
             runs: list[list[str]] = []

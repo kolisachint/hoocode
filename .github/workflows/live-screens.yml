@@ -8,7 +8,7 @@ on:
     branches: [agent/tui-live-check]
 
 concurrency:
-  group: live-screens
+  group: live-screens-mac
   cancel-in-progress: false
 
 permissions:
@@ -20,14 +20,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-latest, set: full}
-          - {os: macos-latest, set: short}
+          - {os: macos-15, set: short}
           - {os: macos-15-intel, set: short}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - run: command -v tmux || { [ "$(uname)" = Darwin ] && brew install tmux || sudo apt-get install -y tmux; }
+      - run: python3 -m venv /tmp/v && /tmp/v/bin/pip install -q pyte && echo /tmp/v/bin >> "$GITHUB_PATH"
       - name: Install the released version
         run: |
           npm install -g hoocode@1.0.32
