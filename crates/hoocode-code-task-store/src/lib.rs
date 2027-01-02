@@ -5,6 +5,10 @@
 //! inside [`TaskStore::batch`] notify once, when the outermost batch ends.
 //! Listeners run outside the store's lock, so they may read the store.
 
+mod job_name;
+
+pub use job_name::job_name;
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -113,6 +117,8 @@ pub struct TaskAgent {
     pub state: Option<TaskAgentState>,
     /// Live activity of a running subagent; `""` clears it.
     pub activity: Option<String>,
+    /// When `activity` last changed (epoch ms).
+    pub activity_at: Option<u64>,
     pub stats: Option<AgentStats>,
     /// Which attempt this is (1 for the first try, 2 for a fallback retry).
     pub attempt: Option<u32>,
@@ -173,6 +179,12 @@ pub struct Task {
     /// can read it without asking the producer. A detached session row keeps its
     /// session file here, which its detail names.
     pub log_path: Option<PathBuf>,
+    /// The run that reports this row and the row's id there, for work a
+    /// subagent started itself (`None`: this process started it).
+    pub reported_by: Option<(String, u64)>,
+    /// The tool call that started it, so its row in the chat can say how it
+    /// stands.
+    pub call: Option<String>,
 }
 
 /// `CreateTaskOptions`.
@@ -187,6 +199,15 @@ pub struct CreateTaskOptions {
     pub key: Option<String>,
     /// The row's output file (see [`Task::log_path`]).
     pub log_path: Option<PathBuf>,
+    /// See [`Task::reported_by`].
+    pub reported_by: Option<(String, u64)>,
+    /// When the work began (epoch ms), when that was before this row was made.
+    pub started_at: Option<u64>,
+    /// How and when (epoch ms) the work ended, for work that was over before
+    /// this row was made.
+    pub ended: Option<(TaskStatus, u64)>,
+    /// See [`Task::call`].
+    pub call: Option<String>,
 }
 
 /// `TaskPatch`: `None` leaves a field alone, except `note`, where
@@ -217,6 +238,8 @@ pub struct TaskAgentPatch {
     pub kind: Option<TaskAgentKind>,
     pub state: Option<TaskAgentState>,
     pub activity: Option<String>,
+    /// When the activity began; the time of the patch when unset.
+    pub activity_at: Option<u64>,
     pub stats: Option<AgentStats>,
     pub attempt: Option<u32>,
     pub model: Option<String>,
@@ -369,8 +392,9 @@ fn apply_agent_patch(agent: &mut TaskAgent, patch: TaskAgentPatch) {
     if patch.state.is_some() {
         agent.state = patch.state;
     }
-    if patch.activity.is_some() {
+    if patch.activity.is_some() && patch.activity != agent.activity {
         agent.activity = patch.activity;
+        agent.activity_at = Some(patch.activity_at.unwrap_or_else(now_ms));
     }
     if patch.stats.is_some() {
         agent.stats = patch.stats;
@@ -451,6 +475,7 @@ impl TaskStore {
         let mut state = self.lock();
         let now = now_ms();
         let title = title.trim();
+        let (status, updated_at) = options.ended.unwrap_or((TaskStatus::Pending, now));
         let task = Task {
             id: state.next_id,
             title: if title.is_empty() {
@@ -458,7 +483,7 @@ impl TaskStore {
             } else {
                 title.to_owned()
             },
-            status: TaskStatus::Pending,
+            status,
             source: options.source,
             subagent_mode: options.subagent_mode,
             agent: options.agent,
@@ -466,13 +491,15 @@ impl TaskStore {
             linked_task_id: options.linked_task_id,
             note: None,
             todo_content: None,
-            created_at: now,
-            updated_at: now,
+            created_at: options.started_at.unwrap_or(now),
+            updated_at,
             usage: None,
             key: options.key,
             next_at: None,
             action: None,
             log_path: options.log_path,
+            reported_by: options.reported_by,
+            call: options.call,
         };
         state.next_id += 1;
         state.tasks.push(task.clone());
@@ -565,6 +592,8 @@ impl TaskStore {
                     next_at: None,
                     action: None,
                     log_path: options.log_path,
+                    reported_by: options.reported_by,
+                    call: options.call,
                 });
                 state.tasks.len() - 1
             }
@@ -614,7 +643,17 @@ impl TaskStore {
         removed
     }
 
-    /// The row with `key`, if there is one.
+    /// The newest row that the tool call `call` started.
+    pub fn find_call(&self, call: &str) -> Option<Task> {
+        self.find_last(|task| task.call.as_deref() == Some(call))
+    }
+
+    /// The newest row that `is` holds for.
+    pub fn find_last(&self, is: impl Fn(&Task) -> bool) -> Option<Task> {
+        self.lock().tasks.iter().rev().find(|t| is(t)).cloned()
+    }
+
+    /// The row with `key`.
     pub fn find_keyed(&self, key: &str) -> Option<Task> {
         self.lock()
             .tasks
@@ -696,6 +735,10 @@ impl TaskStore {
                     role: patch.role,
                     kind,
                     state: patch.state,
+                    activity_at: patch
+                        .activity
+                        .is_some()
+                        .then(|| patch.activity_at.unwrap_or_else(now_ms)),
                     activity: patch.activity,
                     stats: patch.stats,
                     attempt: patch.attempt,
@@ -803,6 +846,21 @@ impl TaskStore {
         };
         let plan_live = open_plan && state.plan_idle_resets < PLAN_IDLE_MESSAGES;
         let expired = open_plan && !plan_live;
+        // What ended inside an agent that still runs is part of its `2 of 6 done`.
+        let inside_running = |task: &Task| {
+            let (mut up, mut steps) = (task.parent_task_id, 0);
+            while let Some(parent) = up.and_then(|id| state.tasks.iter().find(|t| t.id == id)) {
+                if parent.status.is_active() && !parent.is_plan_item() {
+                    return true;
+                }
+                steps += 1;
+                if steps > state.tasks.len() {
+                    return false;
+                }
+                up = parent.parent_task_id;
+            }
+            false
+        };
         let active: Vec<Task> = state
             .tasks
             .iter()
@@ -810,7 +868,10 @@ impl TaskStore {
                 if expired && t.is_plan_item() {
                     return false;
                 }
-                t.status.is_active() || t.key.is_some() || (plan_live && t.is_plan_item())
+                t.status.is_active()
+                    || t.key.is_some()
+                    || (plan_live && t.is_plan_item())
+                    || inside_running(t)
             })
             .cloned()
             .collect();
@@ -1006,6 +1067,33 @@ mod tests {
             status: Some(status),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn what_ended_inside_a_running_agent_stays_until_that_agent_ends() {
+        let store = TaskStore::new();
+        let agent = |title: &str, parent: Option<u64>| {
+            let options = CreateTaskOptions {
+                source: Some(TaskSource::Subagent),
+                parent_task_id: parent,
+                ..Default::default()
+            };
+            store.create(title, options).id
+        };
+        let top = agent("review", None);
+        let middle = agent("one file", Some(top));
+        let deep = agent("find uses", Some(middle));
+        let over = agent("an earlier agent", None);
+        store.update(top, status_patch(TaskStatus::InProgress));
+        for id in [middle, deep, over] {
+            store.update(id, status_patch(TaskStatus::Done));
+        }
+        let ids = || store.list().iter().map(|t| t.id).collect::<Vec<_>>();
+        store.reset();
+        assert_eq!(ids(), [top, middle, deep], "the count `2 of 2 done` stays");
+        store.update(top, status_patch(TaskStatus::Done));
+        store.reset();
+        assert!(ids().is_empty());
     }
 
     #[test]

@@ -195,7 +195,7 @@ fn tagged(options: &VideoToolOptions) -> Result<(Model, &'static VideoModel), St
     let model = (options.resolve_model)()?;
     let entry = video_model(&model.provider, &model.id).ok_or_else(|| {
         format!(
-            "{}/{} is not verified for video. Ask the user to tag another video model in /scoped-models.",
+            "{}/{} is not verified for video. Ask the user to pick another video model in /model.",
             model.provider, model.id
         )
     })?;

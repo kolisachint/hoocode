@@ -46,7 +46,7 @@
       ]
     },
     {
-      "wait_for": "Tool Results",
+      "wait_for": "tool calls",
       "timeout": 20
     },
     {
@@ -56,21 +56,21 @@
     {
       "snapshot": "session-info",
       "contains": [
-        "Name (auto)",
-        "Tool Calls",
-        "Input"
+        "Session",
+        "tool calls",
+        "Tokens"
       ]
     }
   ],
   "normalize": [
     {
       "_why": "session ids are random",
-      "pattern": "ID: [0-9a-f-]{36}",
-      "replace": "ID: <ID>"
+      "pattern": "Id        [0-9a-f-]{36}",
+      "replace": "Id        <ID>"
     },
     {
       "_why": "the auto session name and its chip colour derive from the random session id",
-      "pattern": "(?<=Name \\(auto\\): ) *[a-z]+-[a-z]+ *",
+      "pattern": "(?<=Session ) *[a-z]+-[a-z]+ *",
       "replace": " <slug> ",
       "style": "<masked: session chip>"
     }

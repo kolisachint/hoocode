@@ -44,6 +44,9 @@ pub struct PromptAgent {
     pub name: String,
     pub description: String,
     pub tools: Vec<String>,
+    /// The kind of work it does (`look-up`, `build`, `hard`): its model is the
+    /// one the person chose for that.
+    pub work: Option<String>,
     pub model: Option<String>,
 }
 
@@ -233,6 +236,9 @@ pub fn format_agents_for_prompt(agents: &[PromptAgent]) -> String {
                 "    <tools>{}</tools>",
                 escape_xml(&agent.tools.join(", "))
             ));
+        }
+        if let Some(work) = &agent.work {
+            lines.push(format!("    <work>{}</work>", escape_xml(work)));
         }
         if let Some(model) = &agent.model {
             lines.push(format!("    <model>{}</model>", escape_xml(model)));
@@ -645,7 +651,8 @@ Current date: 2026-01-02\nCurrent working directory: C:/w/p"
                 "Use this subagent ONLY when:\n- Reading code\n- Scouting\nDO NOT use when editing"
                     .into(),
             tools: vec!["Read".into()],
-            model: Some("fast".into()),
+            work: Some("look-up".into()),
+            model: None,
         }];
         o.self_docs = vec![
             SelfDoc {
@@ -670,7 +677,7 @@ Current date: 2026-01-02\nCurrent working directory: C:/w/p"
         ));
         assert!(!prompt.contains("hidden"));
         assert!(prompt.contains(
-            "  <agent>\n    <name>explore</name>\n    <description>Reading code; Scouting</description>\n    <tools>Read</tools>\n    <model>fast</model>\n  </agent>\n</available_agents>"
+            "  <agent>\n    <name>explore</name>\n    <description>Reading code; Scouting</description>\n    <tools>Read</tools>\n    <work>look-up</work>\n  </agent>\n</available_agents>"
         ));
         assert!(prompt.contains("\n\n# About hoocode itself\n\nYou are running inside hoocode."));
         assert!(prompt.contains(

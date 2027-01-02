@@ -24,6 +24,7 @@ fn request(
         step: None,
         reach: reach_for("Shell", &input),
         from: from.map(str::to_string),
+        run: None,
     };
     (PendingClearance { id, info, reply }, answer)
 }

@@ -1,92 +1,121 @@
-//! T3.3: the attached view's header row and the prompt's stand-in. The header
-//! names the run, its state and how to go back; the hint says the view is
-//! read-only and takes Esc.
+//! The view inside a task: the path and the state above it, and the keys where
+//! the prompt was.
 
-use hoocode_code_tui_widgets::attach_view::{AttachHeader, AttachPrompt};
+use hoocode_code_tui_widgets::attach_view::{AttachHeader, AttachPrompt, InsideKey};
+use hoocode_code_tui_widgets::task_list::ItemState;
 use hoocode_tui_render::golden::render_golden;
 use hoocode_tui_render::{assert_golden, Component};
 
 use crate::support::{lock, strip_all};
 
+fn header(path: &[&str]) -> AttachHeader {
+    let mut header = AttachHeader::new(path.iter().map(|s| s.to_string()).collect());
+    header.set_state(ItemState::Working, "1 of 2 done · 36s");
+    header
+}
+
 #[test]
-fn the_header_names_the_run_its_state_and_how_to_go_back() {
+fn the_header_says_where_the_view_is_and_how_the_task_stands() {
     let _g = lock();
-    let mut header = AttachHeader::new("explore", "Find the footer code", "running");
-    let shown = strip_all(&header.render(80));
+    let mut header = header(&["Review cart and tax", "Review src/cart.js"]);
+    let shown = strip_all(&header.render(100));
+    let rows: Vec<&str> = shown.lines().map(str::trim_end).collect();
     assert_eq!(
-        shown.trim_end(),
-        "› explore · Find the footer code · running · esc back"
+        rows[0], " main › Review cart and tax › Review src/cart.js",
+        "{rows:?}"
     );
-    assert_golden!("attach_header_80", render_golden(&mut header, 80));
+    assert_eq!(rows[1], " ◉ 1 of 2 done · 36s", "{rows:?}");
+    assert_golden!("attach_header_100", render_golden(&mut header, 100));
 }
 
 #[test]
-fn a_long_description_gives_way_before_the_state_or_the_way_back() {
+fn a_long_path_loses_its_middle_and_keeps_its_end() {
     let _g = lock();
-    let mut header = AttachHeader::new(
-        "general-purpose",
-        "Read every file under crates/hoocode-code-tui-widgets and summarise each one",
-        "complete",
-    );
+    let mut header = header(&[
+        "Review cart and tax",
+        "Review src/cart.js",
+        "Run check.sh on cart.js",
+    ]);
     let shown = strip_all(&header.render(60));
-    assert!(shown.contains("complete · esc back"), "{shown}");
-    assert!(shown.contains('…'), "{shown}");
-    assert!(shown.trim_end().chars().count() <= 60, "{shown}");
-    assert_golden!("attach_header_60_long", render_golden(&mut header, 60));
-}
-
-#[test]
-fn a_header_narrower_than_its_fixed_parts_still_fits_the_row() {
-    let _g = lock();
-    let mut header = AttachHeader::new("general-purpose", "Compute a product", "complete");
+    let first = shown.lines().next().unwrap_or_default().trim_end();
+    assert_eq!(
+        first,
+        " main › … › Review src/cart.js › Run check.sh on cart.js"
+    );
     for width in [4_u16, 12, 30] {
-        let shown = strip_all(&header.render(width));
-        assert!(
-            shown.trim_end().chars().count() <= width as usize,
-            "width {width}: {shown:?}"
-        );
+        for row in header.render(width) {
+            let row = strip_all(&[row]);
+            assert!(
+                row.trim_end().chars().count() <= usize::from(width),
+                "width {width}: {row:?}"
+            );
+        }
     }
 }
 
 #[test]
-fn a_state_change_shows_in_the_header() {
+fn a_shell_job_shows_its_whole_command() {
     let _g = lock();
-    let mut header = AttachHeader::new("explore", "Find the footer code", "running");
-    header.set_state("interrupted");
-    let shown = strip_all(&header.render(80));
-    assert!(shown.contains("· interrupted · esc back"), "{shown}");
+    let mut header = header(&["slow-suite.sh"]);
+    header.set_command("cd app && sh scripts/slow-suite.sh");
+    let shown = strip_all(&header.render(60));
+    assert!(
+        shown.contains("   $ cd app && sh scripts/slow-suite.sh"),
+        "{shown}"
+    );
 }
 
 #[test]
-fn the_prompt_hint_says_the_view_is_read_only_and_names_the_way_back() {
+fn the_keys_name_only_what_works_now() {
     let _g = lock();
     let mut prompt = AttachPrompt::new();
-    let shown = strip_all(&prompt.render(80));
-    assert!(shown.contains("READ-ONLY"), "{shown}");
-    assert!(shown.contains("this agent's own log"), "{shown}");
-    assert!(shown.contains("back to the session"), "{shown}");
-    assert_golden!("attach_prompt_80", render_golden(&mut prompt, 80));
+    assert_eq!(strip_all(&prompt.render(100)).trim(), "esc up");
+    prompt.set_choices(true, true, 2);
+    assert_eq!(
+        strip_all(&prompt.render(100)).trim(),
+        "esc up · tab next one · ctrl+x 1-2 go in · x stop this one"
+    );
+    assert_golden!("attach_prompt_100", render_golden(&mut prompt, 100));
+    let mut output = AttachPrompt::for_output();
+    output.set_choices(true, false, 0);
+    assert_eq!(
+        strip_all(&output.render(100)).trim(),
+        "esc up · y copy output · x stop it"
+    );
 }
 
 #[test]
-fn escape_takes_the_view_back_once_and_typing_does_not() {
+fn stopping_takes_two_presses() {
     let _g = lock();
     let mut prompt = AttachPrompt::new();
-    prompt.handle_input("a");
-    assert!(!prompt.take_detach(), "typed text is not a way back");
+    prompt.handle_input("x");
+    assert!(prompt.take_asked().is_empty(), "nothing runs to be stopped");
+    prompt.set_choices(true, false, 0);
+    prompt.handle_input("x");
+    assert!(prompt.take_asked().is_empty());
+    assert!(strip_all(&prompt.render(60)).contains("x again to stop it"));
+    // Esc takes the question back, and only that.
     prompt.handle_input("\x1b");
-    assert!(prompt.take_detach());
-    assert!(!prompt.take_detach(), "one press, one answer");
+    assert!(prompt.take_asked().is_empty());
+    prompt.handle_input("x");
+    prompt.handle_input("x");
+    assert_eq!(prompt.take_asked(), [InsideKey::Stop]);
 }
 
 #[test]
-fn ctrl_c_and_ctrl_d_go_back_too_instead_of_doing_nothing() {
+fn escape_goes_up_and_the_clear_and_exit_keys_go_to_the_main_chat() {
     let _g = lock();
-    // Ctrl+C is the session's clear key and Ctrl+D its exit key. This view takes
-    // the keyboard, so each one goes back to the session.
-    for key in ["\x03", "\x04"] {
+    for (key, asked) in [
+        ("\x1b", InsideKey::Up),
+        ("\t", InsideKey::Next),
+        ("\x03", InsideKey::Main),
+        ("\x04", InsideKey::Main),
+    ] {
         let mut prompt = AttachPrompt::new();
+        prompt.handle_input("a");
+        assert!(prompt.take_asked().is_empty(), "typing does nothing here");
         prompt.handle_input(key);
-        assert!(prompt.take_detach(), "{key:?} takes the view back");
+        assert_eq!(prompt.take_asked(), [asked], "{key:?}");
+        assert!(prompt.take_asked().is_empty(), "one press, one answer");
     }
 }

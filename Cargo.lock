@@ -2449,6 +2449,7 @@ name = "hoocode-code-tui-selectors"
 version = "1.0.31"
 dependencies = [
  "chrono",
+ "hoocode-agent-types",
  "hoocode-ai-models",
  "hoocode-ai-types",
  "hoocode-code-agent-session",
@@ -2493,6 +2494,7 @@ dependencies = [
 name = "hoocode-code-tui-widgets"
 version = "1.0.31"
 dependencies = [
+ "base64 0.23.1",
  "hoocode-agent-types",
  "hoocode-ai-types",
  "hoocode-code-agent-session",

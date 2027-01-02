@@ -1,7 +1,16 @@
-  Keys  ?   plain   ctrl   leader   alt  139 bindings · 26 shown
+  Keys  ?   plain   ctrl   leader   alt  145 bindings · 34 shown
  Prompt
+   ctrl+x 0      Go to the main chat
+   ctrl+x 1      Go to task 1
+   ctrl+x 2      Go to task 2
+   ctrl+x 3      Go to task 3
+   ctrl+x 4      Go to task 4
+   ctrl+x 5      Go to task 5
+   ctrl+x 6      Go to task 6
+   ctrl+x 7      Go to task 7
+   ctrl+x 8      Go to task 8
+   ctrl+x 9      Go to task 9
    ctrl+x ?      Show keyboard shortcuts
-   ctrl+x L      Cycle task panel view backward
    ctrl+x M      Cycle to previous model
    ctrl+x T      Cycle thinking level backward
    ctrl+x a      Cycle agent mode backward
@@ -13,13 +22,12 @@
    ctrl+x f      Queue follow-up message
    ctrl+x h      Resume a session from history
    ctrl+x k      Show keyboard shortcuts
-   ctrl+x l      Cycle task panel tab (Plan → Agents → Shell → Schedule → MCP
    ctrl+x m      Cycle to next model
-   ctrl+x n      Attach to the subagent run of the last Agent block (read-onl
    ctrl+x r      Record voice and transcribe into the editor
    ctrl+x s      Open settings
    ctrl+x t      Cycle thinking level (off → … → high)
    ctrl+x w      Change working directory (move to another repo without quitt
+   ctrl+x x      Stop all agents (shell jobs go on)
    ctrl+x y      Yank pop
    ctrl+x z      Redo
  Block focused (pinned, prompt empty)
@@ -28,8 +36,9 @@
    ctrl+x u  Focus the newest tool block and pin the view
  Picker or pane, empty filter
  Blocking dialog, empty reply
- Task panel focused
-   ctrl+x g  Show or hide the task panel
+ Task pane open
+   ctrl+x g  Show or hide the task pane
+ Inside an agent or a shell job
  ▏ filter
  tab layer · esc close
 --- styles ---
@@ -50,92 +59,117 @@ r0 c41-63 fg=#a7a7a7 bg=#303043
 r0 c64-79 fg=#e5e5e7 bg=#303043
 r1 c0-79 fg=#e5e5e7 bg=#303043
 r2 c0-14 fg=#e5e5e7 bg=#303043
-r2 c15-39 fg=#a7a7a7 bg=#303043
-r2 c40-79 fg=#e5e5e7 bg=#303043
+r2 c15-35 fg=#a7a7a7 bg=#303043
+r2 c36-79 fg=#e5e5e7 bg=#303043
 r3 c0-14 fg=#e5e5e7 bg=#303043
-r3 c15-46 fg=#a7a7a7 bg=#303043
-r3 c47-79 fg=#e5e5e7 bg=#303043
+r3 c15-28 fg=#a7a7a7 bg=#303043
+r3 c29-79 fg=#e5e5e7 bg=#303043
 r4 c0-14 fg=#e5e5e7 bg=#303043
-r4 c15-39 fg=#a7a7a7 bg=#303043
-r4 c40-79 fg=#e5e5e7 bg=#303043
+r4 c15-28 fg=#a7a7a7 bg=#303043
+r4 c29-79 fg=#e5e5e7 bg=#303043
 r5 c0-14 fg=#e5e5e7 bg=#303043
-r5 c15-45 fg=#a7a7a7 bg=#303043
-r5 c46-79 fg=#e5e5e7 bg=#303043
+r5 c15-28 fg=#a7a7a7 bg=#303043
+r5 c29-79 fg=#e5e5e7 bg=#303043
 r6 c0-14 fg=#e5e5e7 bg=#303043
-r6 c15-41 fg=#a7a7a7 bg=#303043
-r6 c42-79 fg=#e5e5e7 bg=#303043
+r6 c15-28 fg=#a7a7a7 bg=#303043
+r6 c29-79 fg=#e5e5e7 bg=#303043
 r7 c0-14 fg=#e5e5e7 bg=#303043
-r7 c15-38 fg=#a7a7a7 bg=#303043
-r7 c39-79 fg=#e5e5e7 bg=#303043
+r7 c15-28 fg=#a7a7a7 bg=#303043
+r7 c29-79 fg=#e5e5e7 bg=#303043
 r8 c0-14 fg=#e5e5e7 bg=#303043
-r8 c15-62 fg=#a7a7a7 bg=#303043
-r8 c63-79 fg=#e5e5e7 bg=#303043
+r8 c15-28 fg=#a7a7a7 bg=#303043
+r8 c29-79 fg=#e5e5e7 bg=#303043
 r9 c0-14 fg=#e5e5e7 bg=#303043
-r9 c15-49 fg=#a7a7a7 bg=#303043
-r9 c50-79 fg=#e5e5e7 bg=#303043
+r9 c15-28 fg=#a7a7a7 bg=#303043
+r9 c29-79 fg=#e5e5e7 bg=#303043
 r10 c0-14 fg=#e5e5e7 bg=#303043
-r10 c15-36 fg=#a7a7a7 bg=#303043
-r10 c37-79 fg=#e5e5e7 bg=#303043
+r10 c15-28 fg=#a7a7a7 bg=#303043
+r10 c29-79 fg=#e5e5e7 bg=#303043
 r11 c0-14 fg=#e5e5e7 bg=#303043
-r11 c15-30 fg=#a7a7a7 bg=#303043
-r11 c31-79 fg=#e5e5e7 bg=#303043
+r11 c15-28 fg=#a7a7a7 bg=#303043
+r11 c29-79 fg=#e5e5e7 bg=#303043
 r12 c0-14 fg=#e5e5e7 bg=#303043
 r12 c15-39 fg=#a7a7a7 bg=#303043
 r12 c40-79 fg=#e5e5e7 bg=#303043
 r13 c0-14 fg=#e5e5e7 bg=#303043
-r13 c15-45 fg=#a7a7a7 bg=#303043
-r13 c46-79 fg=#e5e5e7 bg=#303043
+r13 c15-39 fg=#a7a7a7 bg=#303043
+r13 c40-79 fg=#e5e5e7 bg=#303043
 r14 c0-14 fg=#e5e5e7 bg=#303043
-r14 c15-39 fg=#a7a7a7 bg=#303043
-r14 c40-79 fg=#e5e5e7 bg=#303043
+r14 c15-45 fg=#a7a7a7 bg=#303043
+r14 c46-79 fg=#e5e5e7 bg=#303043
 r15 c0-14 fg=#e5e5e7 bg=#303043
-r15 c15-76 fg=#a7a7a7 bg=#303043
-r15 c77-79 fg=#e5e5e7 bg=#303043
+r15 c15-41 fg=#a7a7a7 bg=#303043
+r15 c42-79 fg=#e5e5e7 bg=#303043
 r16 c0-14 fg=#e5e5e7 bg=#303043
-r16 c15-35 fg=#a7a7a7 bg=#303043
-r16 c36-79 fg=#e5e5e7 bg=#303043
+r16 c15-38 fg=#a7a7a7 bg=#303043
+r16 c39-79 fg=#e5e5e7 bg=#303043
 r17 c0-14 fg=#e5e5e7 bg=#303043
-r17 c15-76 fg=#a7a7a7 bg=#303043
-r17 c77-79 fg=#e5e5e7 bg=#303043
+r17 c15-62 fg=#a7a7a7 bg=#303043
+r17 c63-79 fg=#e5e5e7 bg=#303043
 r18 c0-14 fg=#e5e5e7 bg=#303043
-r18 c15-59 fg=#a7a7a7 bg=#303043
-r18 c60-79 fg=#e5e5e7 bg=#303043
+r18 c15-49 fg=#a7a7a7 bg=#303043
+r18 c50-79 fg=#e5e5e7 bg=#303043
 r19 c0-14 fg=#e5e5e7 bg=#303043
-r19 c15-29 fg=#a7a7a7 bg=#303043
-r19 c30-79 fg=#e5e5e7 bg=#303043
+r19 c15-36 fg=#a7a7a7 bg=#303043
+r19 c37-79 fg=#e5e5e7 bg=#303043
 r20 c0-14 fg=#e5e5e7 bg=#303043
-r20 c15-53 fg=#a7a7a7 bg=#303043
-r20 c54-79 fg=#e5e5e7 bg=#303043
+r20 c15-30 fg=#a7a7a7 bg=#303043
+r20 c31-79 fg=#e5e5e7 bg=#303043
 r21 c0-14 fg=#e5e5e7 bg=#303043
-r21 c15-76 fg=#a7a7a7 bg=#303043
-r21 c77-79 fg=#e5e5e7 bg=#303043
+r21 c15-39 fg=#a7a7a7 bg=#303043
+r21 c40-79 fg=#e5e5e7 bg=#303043
 r22 c0-14 fg=#e5e5e7 bg=#303043
-r22 c15-24 fg=#a7a7a7 bg=#303043
-r22 c25-79 fg=#e5e5e7 bg=#303043
+r22 c15-45 fg=#a7a7a7 bg=#303043
+r22 c46-79 fg=#e5e5e7 bg=#303043
 r23 c0-14 fg=#e5e5e7 bg=#303043
-r23 c15-20 fg=#a7a7a7 bg=#303043
-r23 c21-79 fg=#e5e5e7 bg=#303043
-r24 c0-79 fg=#e5e5e7 bg=#303043
-r25 c0-10 fg=#e5e5e7 bg=#303043
-r25 c11-33 fg=#a7a7a7 bg=#303043
-r25 c34-79 fg=#e5e5e7 bg=#303043
-r26 c0-10 fg=#e5e5e7 bg=#303043
-r26 c11-68 fg=#a7a7a7 bg=#303043
-r26 c69-79 fg=#e5e5e7 bg=#303043
-r27 c0-10 fg=#e5e5e7 bg=#303043
-r27 c11-56 fg=#a7a7a7 bg=#303043
-r27 c57-79 fg=#e5e5e7 bg=#303043
-r28 c0-79 fg=#e5e5e7 bg=#303043
-r29 c0-79 fg=#e5e5e7 bg=#303043
-r30 c0-79 fg=#e5e5e7 bg=#303043
-r31 c0-10 fg=#e5e5e7 bg=#303043
-r31 c11-39 fg=#a7a7a7 bg=#303043
-r31 c40-79 fg=#e5e5e7 bg=#303043
-r32 c0-1 fg=#e5e5e7 bg=#393949
-r32 c2-8 fg=#a7a7a7 bg=#393949
-r32 c9-79 fg=#e5e5e7 bg=#393949
-r33 c0-3 fg=#e5e5e7 bg=#303043
-r33 c4-12 fg=#a7a7a7 bg=#303043
-r33 c13-15 fg=#e5e5e7 bg=#303043
-r33 c16-21 fg=#a7a7a7 bg=#303043
-r33 c22-79 fg=#e5e5e7 bg=#303043
+r23 c15-39 fg=#a7a7a7 bg=#303043
+r23 c40-79 fg=#e5e5e7 bg=#303043
+r24 c0-14 fg=#e5e5e7 bg=#303043
+r24 c15-35 fg=#a7a7a7 bg=#303043
+r24 c36-79 fg=#e5e5e7 bg=#303043
+r25 c0-14 fg=#e5e5e7 bg=#303043
+r25 c15-59 fg=#a7a7a7 bg=#303043
+r25 c60-79 fg=#e5e5e7 bg=#303043
+r26 c0-14 fg=#e5e5e7 bg=#303043
+r26 c15-29 fg=#a7a7a7 bg=#303043
+r26 c30-79 fg=#e5e5e7 bg=#303043
+r27 c0-14 fg=#e5e5e7 bg=#303043
+r27 c15-53 fg=#a7a7a7 bg=#303043
+r27 c54-79 fg=#e5e5e7 bg=#303043
+r28 c0-14 fg=#e5e5e7 bg=#303043
+r28 c15-76 fg=#a7a7a7 bg=#303043
+r28 c77-79 fg=#e5e5e7 bg=#303043
+r29 c0-14 fg=#e5e5e7 bg=#303043
+r29 c15-50 fg=#a7a7a7 bg=#303043
+r29 c51-79 fg=#e5e5e7 bg=#303043
+r30 c0-14 fg=#e5e5e7 bg=#303043
+r30 c15-24 fg=#a7a7a7 bg=#303043
+r30 c25-79 fg=#e5e5e7 bg=#303043
+r31 c0-14 fg=#e5e5e7 bg=#303043
+r31 c15-20 fg=#a7a7a7 bg=#303043
+r31 c21-79 fg=#e5e5e7 bg=#303043
+r32 c0-79 fg=#e5e5e7 bg=#303043
+r33 c0-10 fg=#e5e5e7 bg=#303043
+r33 c11-33 fg=#a7a7a7 bg=#303043
+r33 c34-79 fg=#e5e5e7 bg=#303043
+r34 c0-10 fg=#e5e5e7 bg=#303043
+r34 c11-68 fg=#a7a7a7 bg=#303043
+r34 c69-79 fg=#e5e5e7 bg=#303043
+r35 c0-10 fg=#e5e5e7 bg=#303043
+r35 c11-56 fg=#a7a7a7 bg=#303043
+r35 c57-79 fg=#e5e5e7 bg=#303043
+r36 c0-79 fg=#e5e5e7 bg=#303043
+r37 c0-79 fg=#e5e5e7 bg=#303043
+r38 c0-79 fg=#e5e5e7 bg=#303043
+r39 c0-10 fg=#e5e5e7 bg=#303043
+r39 c11-38 fg=#a7a7a7 bg=#303043
+r39 c39-79 fg=#e5e5e7 bg=#303043
+r40 c0-79 fg=#e5e5e7 bg=#303043
+r41 c0-1 fg=#e5e5e7 bg=#393949
+r41 c2-8 fg=#a7a7a7 bg=#393949
+r41 c9-79 fg=#e5e5e7 bg=#393949
+r42 c0-3 fg=#e5e5e7 bg=#303043
+r42 c4-12 fg=#a7a7a7 bg=#303043
+r42 c13-15 fg=#e5e5e7 bg=#303043
+r42 c16-21 fg=#a7a7a7 bg=#303043
+r42 c22-79 fg=#e5e5e7 bg=#303043

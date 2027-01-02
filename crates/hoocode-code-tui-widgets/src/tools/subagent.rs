@@ -468,6 +468,8 @@ struct LiveTail {
     expanded: bool,
     /// The settled report, as the open row draws it.
     report: Rc<RefCell<ReportRows>>,
+    /// What ran it, which the closed row leaves out: `explore#4 · haiku-5-5`.
+    ran_as: Option<String>,
 }
 
 impl LiveTail {
@@ -480,9 +482,15 @@ impl Component for LiveTail {
     fn render(&mut self, width: u16) -> Vec<String> {
         if !self.is_live() {
             return if self.expanded {
-                self.report
+                let ran_as = self.ran_as.as_ref().map(|ran_as| {
+                    let room = (width as usize).max(1);
+                    theme().fg("dim", &truncate_to_width(ran_as, room, ELLIPSIS, false))
+                });
+                let report = self
+                    .report
                     .borrow_mut()
-                    .render(&self.fallback, width as usize)
+                    .render(&self.fallback, width as usize);
+                ran_as.into_iter().chain(report).collect()
             } else {
                 summary_rows(&self.fallback, width as usize)
             };
@@ -529,6 +537,11 @@ fn agent_result(
         partial: options.is_partial,
         expanded: options.expanded,
         report: report_rows(ctx.objects),
+        ran_as: result
+            .details
+            .get("ranAs")
+            .and_then(Value::as_str)
+            .map(str::to_string),
     };
     if view.is_live() {
         ctx.state.insert(LIVE_KEY.into(), Value::Bool(true));

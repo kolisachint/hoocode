@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use hoocode_ai_types::{ImageContent, StopReason};
+use hoocode_ai_types::{ImageContent, Model, StopReason};
 use hoocode_code_agent_session::stats::AssistantUsageTotals;
 use hoocode_code_agent_session::{
     AgentSession, AgentSessionEvent, AgentSessionRuntime, NavigateTreeResult, StreamingBehavior,
@@ -26,8 +26,8 @@ use hoocode_code_task_store::task_store;
 use hoocode_code_tool_bash::BashResult;
 use hoocode_code_tui_keybindings::AppKeybindingsManager;
 use hoocode_code_tui_selectors::model_selector::ModelSelectorComponent;
+use hoocode_code_tui_selectors::models_pane::{ModelsPane, Work};
 use hoocode_code_tui_selectors::oauth_selector::LoginMode;
-use hoocode_code_tui_selectors::scoped_models_selector::ScopedModelsSelectorComponent;
 use hoocode_code_tui_selectors::session_selector::SessionSelectorComponent;
 use hoocode_code_tui_selectors::settings_selector::{SettingsChange, SettingsSelectorComponent};
 use hoocode_code_tui_selectors::tree_selector::TreeSelectorComponent;
@@ -100,6 +100,7 @@ mod leader;
 mod leader_tests;
 mod loop_command;
 mod mcp;
+mod model_list;
 mod models;
 mod parked;
 #[cfg(test)]
@@ -291,9 +292,7 @@ enum AppEvent {
     /// The attached run's transcript was read (or failed), with its run id.
     AttachLoaded(String, Result<attach::LoadedRun, String>),
     /// `/agents`'s runs were listed (or failed).
-    AgentRunsListed(Result<Vec<attach::RunRow>, String>),
-    /// The `/agents` picker answered: the run to attach to, if one was chosen.
-    AttachPicked(Option<attach::RunRow>),
+    AgentRunsListed(Result<Vec<attach::EarlierRun>, String>),
     /// A session operation run off the UI thread ended (`session_op.rs`).
     SessionOp(Box<session_op::SessionOpDone>),
     /// A parked call of a detached run was answered (`parked.rs`).
@@ -333,6 +332,8 @@ enum AppEvent {
         entry_id: String,
         outcome: Box<Result<NavigateTreeResult, String>>,
     },
+    /// The last output line of each running shell job, by its task's id.
+    JobLines(HashMap<u64, String>),
     /// A read of the attached shell job's output (T5.3): its row key, the byte
     /// offset the read started from (`None`: the tail), and the result.
     ShellTail(
@@ -533,6 +534,8 @@ struct Mode {
     subscription: Option<hoocode_code_agent_session::SessionSubscription>,
     auth_storage: Arc<AuthStorage>,
     login: Option<LoginStep>,
+    /// The `/model` row and the model that wait for a login to finish.
+    model_after_login: Option<(Work, Model)>,
     ask_options: Option<OpenAskOptions>,
     clearance: Option<OpenClearance>,
     /// The clearance requests waiting behind the card that is up.
@@ -563,6 +566,12 @@ struct Mode {
     compaction_loader: Option<Rc<RefCell<Loader>>>,
     compaction_queue: Vec<(String, StreamingBehavior)>,
     task_panel: Rc<RefCell<TaskPanelComponent>>,
+    /// The shell jobs' last lines are being read.
+    job_lines_reading: bool,
+    /// The task store's version the chat's work rows were last read at.
+    work_rows_seen: u64,
+    /// The next user message drawn is an agent's brief: one row that opens.
+    fold_next_user_message: bool,
     /// Whether Up on the prompt's first line may hand the keyboard to the task
     /// panel (shown, with rows, not pinned). Kept current by
     /// `refresh_panel_takes_up`, read by `CustomEditor`.
@@ -1027,6 +1036,7 @@ impl Mode {
             subscription: None,
             auth_storage: options.auth_storage,
             login: None,
+            model_after_login: None,
             picker: None,
             ask_options: None,
             clearance: None,
@@ -1049,6 +1059,9 @@ impl Mode {
             compaction_loader: None,
             compaction_queue: Vec::new(),
             task_panel,
+            job_lines_reading: false,
+            work_rows_seen: 0,
+            fold_next_user_message: false,
             panel_takes_up,
             history_search: None,
             keybinding_problems,
@@ -1343,14 +1356,14 @@ impl Mode {
         }
     }
 
-    /// Ctrl+C aborts the turn from the input thread, without waiting for this
-    /// loop; an exit by signal answers the open tool calls first. Set again
+    /// Ctrl+C stops the reply from the input thread, without waiting for this
+    /// loop (what the reply started goes on); an exit by signal answers the open tool calls first. Set again
     /// on a session switch, so they reach the current session.
     fn install_interrupt_hook(&self) {
         let session = self.session.clone();
         hoocode_tui_terminal::interrupt::set_hook(Some(Arc::new(move || {
             session.abort_retry();
-            session.agent().abort();
+            session.agent().abort_reply();
         })));
         let session = self.session.clone();
         hoocode_tui_terminal::interrupt::set_exit_hook(Some(Arc::new(move || {
@@ -1617,7 +1630,7 @@ impl Mode {
                     }
                     AppEvent::Dialog(DialogRequest::HideAskOptions) => self.hide_ask_options(None),
                     AppEvent::Dialog(DialogRequest::Clearance { id, info, reply }) => {
-                        self.show_clearance_card(id, info, reply)
+                        self.show_clearance_card(id, *info, reply)
                     }
                     AppEvent::Dialog(DialogRequest::HideClearance(id)) => self.hide_clearance(id),
                     AppEvent::Login(update) => self.handle_login_update(update),
@@ -1648,11 +1661,7 @@ impl Mode {
                         png,
                     } => self.kitty_conversion_done(generation, key, png),
                     AppEvent::AgentRunsListed(result) => self.agent_runs_listed(result),
-                    AppEvent::AttachPicked(row) => {
-                        if let Some(row) = row {
-                            self.attach_run(row.run_id, Some((row.agent_type, row.description)));
-                        }
-                    }
+                    AppEvent::JobLines(lines) => self.job_lines_read(lines),
                     AppEvent::SessionOp(done) => self.finish_session_op(*done),
                     AppEvent::CompactionQueueFailed(queued, error) => {
                         self.session.clear_queue();
@@ -1720,6 +1729,7 @@ impl Mode {
                 }
                 // The attached job's output is followed once a second, off the UI thread.
                 self.poll_shell_tail();
+                self.poll_job_lines();
                 self.tick_detached();
                 for block in self.transcript.pending_tools.values() {
                     if block.borrow().is_ticking() {
@@ -1770,10 +1780,16 @@ impl Mode {
             // off the UI thread); finished jobs arrive as events above.
             self.pump_kitty_images();
             // Input and resizes this pass, and anything else that changed, render once here.
-            self.task_panel
-                .borrow_mut()
-                .set_screen_rows(self.size.get().1);
+            self.sync_task_panel();
+            let work = task_store().version();
+            let work_changed = std::mem::replace(&mut self.work_rows_seen, work) != work;
+            if work_changed {
+                self.sync_work_rows();
+            }
             self.show_attached();
+            if work_changed && self.attached.is_some() {
+                self.sync_work_rows();
+            }
             self.refresh_status_line();
             // The band joins the task pane's colour while the pane is drawn above it.
             let joined = self.task_panel.borrow_mut().is_drawn();

@@ -388,6 +388,8 @@ fn focused_hints() -> Vec<KeyHint> {
 #[derive(Debug, Default)]
 pub struct TranscriptFocus {
     focused_call: Option<String>,
+    /// The focused row has a file that the `openFile` key opens.
+    has_file: bool,
 }
 
 impl TranscriptFocus {
@@ -409,6 +411,16 @@ impl TranscriptFocus {
     /// Focus the block with this tool call id.
     pub fn focus(&mut self, call_id: &str) {
         self.focused_call = Some(call_id.to_string());
+        self.has_file = false;
+    }
+
+    /// Whether the focused row has a picture or clip to open.
+    pub fn set_has_file(&mut self, has_file: bool) {
+        self.has_file = has_file;
+    }
+
+    pub fn has_file(&self) -> bool {
+        self.focused_call.is_some() && self.has_file
     }
 
     /// Drop the focus.
@@ -475,25 +487,39 @@ pub enum FocusIntent {
     Toggle,
     /// `y`: copy the focused block's raw output.
     Copy,
+    /// `o`: open the focused row's picture or clip in the desktop's viewer.
+    OpenFile,
 }
 
 /// The status line's left slot for a pinned view: `search  query  1 match`
 /// while searching, else `scrolled 43–61 of 78 · ↓ 3 new`. The keys come
-/// from the bindings: `enter next · esc close` for a search (`enter find`
+/// from the bindings: `n p move · esc close` for a search (`enter find`
 /// while the query is typed), `ctrl+x u focus · esc live` for the scrolled
 /// view, and with a block focused `enter open · y copy · { } move · esc
 /// clear`. With a picker focused the arrows and escape are its keys, so none
 /// are named.
 pub fn scroll_slot(status: &ScrollStatus, focus: bool) -> (Option<ScrollInfo>, Option<SearchInfo>) {
     if let Some(search) = &status.search {
-        let enter = if search.typing { "find" } else { "next" };
+        let mut keys = hints(&[("app.scroll.exit", "close")]);
+        if search.typing {
+            keys.splice(0..0, hints(&[("tui.select.confirm", "find")]));
+        } else if search.count > 1 {
+            let (next, previous) = ("app.scroll.searchNext", "app.scroll.searchPrevious");
+            keys.insert(
+                0,
+                KeyHint {
+                    key: format!("{} {}", key_hint_text(next), key_hint_text(previous)),
+                    action: "move".into(),
+                },
+            );
+        }
         return (
             None,
             Some(SearchInfo {
                 query: search.query.clone(),
                 count: search.count,
                 index: if search.typing { 0 } else { search.index },
-                keys: hints(&[("tui.select.confirm", enter), ("app.scroll.exit", "close")]),
+                keys,
             }),
         );
     }
@@ -766,7 +792,7 @@ impl ScrollView {
             return true;
         }
         if searching {
-            // Locked: enter steps to the next contact (M8e3).
+            // Locked: enter steps to the next match.
             if matches(data, "tui.select.confirm") || matches(data, "app.scroll.searchNext") {
                 ui.scroll_search_step(-1);
                 return true;
@@ -812,6 +838,11 @@ impl ScrollView {
             }
             if matches(data, "app.scroll.copyFocused") {
                 self.queue_focus(FocusIntent::Copy);
+                return true;
+            }
+            let has_file = self.focus.as_ref().is_some_and(|f| f.borrow().has_file());
+            if has_file && matches(data, "app.scroll.openFile") {
+                self.queue_focus(FocusIntent::OpenFile);
                 return true;
             }
             // Esc clears the focus only and stays pinned: it never stops the

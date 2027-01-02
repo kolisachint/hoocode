@@ -1,9 +1,11 @@
 //! The status line (declutter spec v2.1 to v2.9): ONE row under the prompt.
 //!
-//! Left slot, only while something happens: `◉ working · 4s · esc stop`, the
-//! last turn's result, a notice, `scrolled 43–61 of 78 · ↓ 3 new`, or
-//! `search  query  1 match`. Right slot, always, dim: session, model,
-//! context, cost (`amber-harbor · claude-haiku-5-5 · 42% context · $1.23`).
+//! Left slot: `◉ working · 4s · esc stop` while the model replies, `◉ waiting
+//! for 21 agents · 44s` while the reply only waits, `◉ this agent is working ·
+//! 31s` inside a task, a notice, `scrolled 43–61 of 78 · ↓ 3 new`, `search
+//! query  1 match`, else how the last turn ended, until the next prompt.
+//! Right slot, always, dim: session, model, context, cost, and `no asking`
+//! while permissions are off.
 //!
 //! The component is a pure function of [`StatusLineData`]: no session reads,
 //! no clock. The caller owns the state (and the notice's age): the mode
@@ -14,6 +16,7 @@
 //! `warn`). With colour off (NO_COLOR) only shapes, bold and dim are used.
 
 use hoocode_code_tui_keybindings::key_hint_text;
+use hoocode_code_tui_widgets::task_list::{state_spans, ItemState};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -150,11 +153,28 @@ pub struct SearchInfo {
     pub keys: Vec<KeyHint>,
 }
 
+/// The task the view is inside, in one line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InsideTask {
+    pub state: ItemState,
+    /// `this agent waits for 1 · 36s`.
+    pub words: String,
+}
+
 /// Everything the status line shows. Owned, plain data.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct StatusLineData {
     /// Elapsed time of the running turn; `Some` while a turn runs.
     pub working: Option<Duration>,
+    /// What a running turn waits for (`21 agents`) once the model has said its
+    /// part: there is no reply to stop then.
+    pub waiting: Option<String>,
+    /// The view is inside this task.
+    pub inside: Option<InsideTask>,
+    /// What goes on after the reply was stopped, and how to stop it.
+    pub keeps_running: Option<String>,
+    /// Shell jobs that still run after the turn; zero is hidden.
+    pub jobs_running: usize,
     pub notice: Option<StatusNotice>,
     pub scroll: Option<ScrollInfo>,
     pub search: Option<SearchInfo>,
@@ -166,8 +186,7 @@ pub struct StatusLineData {
     /// `extra usage  /settings`, until the setting turns it off. Persistent:
     /// it stays until the trigger goes away, never times out.
     pub extra_usage: bool,
-    /// `--skip-permissions`: dim `skip perms · mode rules apply`.
-    /// Persistent like `extra_usage`.
+    /// `--skip-permissions`: dim `no asking` on the right.
     pub skip_permissions: bool,
     pub plan_mode: bool,
     pub session: Option<String>,
@@ -187,26 +206,32 @@ pub struct StatusLineData {
 pub enum LeftSlot {
     Empty,
     Working(Duration),
+    /// What the turn waits for, and for how long it has run.
+    Waiting(String, Duration),
+    Inside(InsideTask),
+    KeepsRunning(String),
     Search(SearchInfo),
     Scroll(ScrollInfo),
     Notice(StatusNotice),
     /// The follow view: the process that holds the session (0 when unnamed).
     Following(u32),
     ExtraUsage,
-    SkipPermissions,
     NotSignedIn,
-    Turn(TurnResult),
+    /// The last turn's result, and how many shell jobs still run.
+    Turn(TurnResult, usize),
 }
 
 impl StatusLineData {
-    /// The left slot by priority: the running timer, scrolled or search
-    /// position, a live one-row notice, the persistent extra-usage and
-    /// skip-permissions rows, not signed in, the last turn's result. (Not
-    /// signed in outranks the result and yields to working; a notice waits
-    /// behind working, which keeps the slot.)
+    /// The left slot by priority: the running turn, search or scroll
+    /// position, a live one-row notice, the task the view is inside, what goes
+    /// on after a stop, not signed in, the last turn's result, and extra usage
+    /// while there is no result to show.
     pub fn left_slot(&self) -> LeftSlot {
-        if let Some(elapsed) = self.working {
-            return LeftSlot::Working(elapsed);
+        if let Some(elapsed) = self.working.filter(|_| self.inside.is_none()) {
+            return match &self.waiting {
+                Some(what) => LeftSlot::Waiting(what.clone(), elapsed),
+                None => LeftSlot::Working(elapsed),
+            };
         }
         if let Some(search) = &self.search {
             return LeftSlot::Search(search.clone());
@@ -217,20 +242,21 @@ impl StatusLineData {
         if let Some(notice) = self.notice.as_ref().filter(|n| !n.expired()) {
             return LeftSlot::Notice(notice.clone());
         }
+        if let Some(inside) = &self.inside {
+            return LeftSlot::Inside(inside.clone());
+        }
         if let Some(pid) = self.following {
             return LeftSlot::Following(pid);
         }
-        if self.extra_usage {
-            return LeftSlot::ExtraUsage;
-        }
-        if self.skip_permissions {
-            return LeftSlot::SkipPermissions;
+        if let Some(words) = &self.keeps_running {
+            return LeftSlot::KeepsRunning(words.clone());
         }
         if self.signed_out {
             return LeftSlot::NotSignedIn;
         }
         match &self.last_turn {
-            Some(turn) => LeftSlot::Turn(turn.clone()),
+            Some(turn) => LeftSlot::Turn(turn.clone(), self.jobs_running),
+            None if self.extra_usage => LeftSlot::ExtraUsage,
             None => LeftSlot::Empty,
         }
     }
@@ -313,9 +339,19 @@ fn span(text: impl Into<String>, style: Style) -> Span<'static> {
     Span::styled(text.into(), style)
 }
 
+/// The keys after a text they stand apart from.
 fn keys_spans(keys: &[KeyHint], st: &Styles, out: &mut Vec<Span<'static>>) {
+    push_keys("  ", keys, st, out);
+}
+
+/// The keys as the next parts of the text before them.
+fn joined_keys(keys: &[KeyHint], st: &Styles, out: &mut Vec<Span<'static>>) {
+    push_keys(" · ", keys, st, out);
+}
+
+fn push_keys(first: &str, keys: &[KeyHint], st: &Styles, out: &mut Vec<Span<'static>>) {
     for (i, hint) in keys.iter().enumerate() {
-        out.push(span(if i == 0 { "  " } else { " · " }, st.dim));
+        out.push(span(if i == 0 { first } else { " · " }, st.dim));
         out.push(span(hint.key.clone(), st.ink));
         if !hint.action.is_empty() {
             out.push(span(format!(" {}", hint.action), st.dim));
@@ -338,6 +374,21 @@ fn left_spans(slot: &LeftSlot, st: &Styles) -> Vec<Span<'static>> {
                 st.dim,
             ));
         }
+        LeftSlot::Waiting(what, elapsed) => {
+            out.push(span("◉", st.acc));
+            out.push(span(
+                format!(" waiting for {what} · {}", format_clock(*elapsed)),
+                st.dim,
+            ));
+        }
+        LeftSlot::Inside(inside) => {
+            out.extend(state_spans(inside.state));
+            out.push(span(inside.words.clone(), st.dim));
+        }
+        LeftSlot::KeepsRunning(words) => {
+            out.push(span("◉", st.acc));
+            out.push(span(format!(" {words}"), st.dim));
+        }
         LeftSlot::Following(pid) => {
             out.push(span("◉", st.acc));
             let who = if *pid == 0 {
@@ -347,7 +398,7 @@ fn left_spans(slot: &LeftSlot, st: &Styles) -> Vec<Span<'static>> {
             };
             out.push(span(format!(" following {who}"), st.dim));
         }
-        LeftSlot::Turn(turn) => {
+        LeftSlot::Turn(turn, jobs) => {
             let (glyph, glyph_style, word) = match turn.outcome {
                 TurnOutcome::Done => ("●", st.ok, "done"),
                 TurnOutcome::Failed => ("⊗", st.err, "failed"),
@@ -369,6 +420,14 @@ fn left_spans(slot: &LeftSlot, st: &Styles) -> Vec<Span<'static>> {
                 };
                 out.push(span(format!("{} failed {noun}", turn.failed_calls), st.dim));
             }
+            if *jobs > 0 {
+                let words = if *jobs == 1 {
+                    " · 1 job still runs".to_string()
+                } else {
+                    format!(" · {jobs} jobs still run")
+                };
+                out.push(span(words, st.dim));
+            }
         }
         LeftSlot::NotSignedIn => {
             out.push(span("⊗", st.err));
@@ -379,9 +438,6 @@ fn left_spans(slot: &LeftSlot, st: &Styles) -> Vec<Span<'static>> {
             out.push(span("extra usage", st.dim));
             out.push(span("  ", st.dim));
             out.push(span("/settings", st.ink));
-        }
-        LeftSlot::SkipPermissions => {
-            out.push(span("skip perms · mode rules apply", st.dim));
         }
         LeftSlot::Notice(notice) => match notice.level {
             NoticeLevel::Info => {
@@ -416,17 +472,17 @@ fn left_spans(slot: &LeftSlot, st: &Styles) -> Vec<Span<'static>> {
         LeftSlot::Search(search) => {
             out.push(span("search", st.dim));
             if !search.query.is_empty() {
-                out.push(span("  ", st.dim));
+                out.push(span(" ", st.dim));
                 out.push(span(search.query.clone(), st.ink));
                 let found = match (search.count, search.index) {
                     (0, _) => "no matches".to_string(),
                     (1, _) => "1 match".to_string(),
                     (n, 0) => format!("{n} matches"),
-                    (n, i) => format!("{i}/{n} matches"),
+                    (n, i) => format!("{i} of {n}"),
                 };
-                out.push(span(format!("  {found}"), st.dim));
+                out.push(span(format!(" {found}"), st.dim));
             }
-            keys_spans(&search.keys, st, &mut out);
+            joined_keys(&search.keys, st, &mut out);
         }
     }
     out
@@ -436,10 +492,12 @@ fn left_spans(slot: &LeftSlot, st: &Styles) -> Vec<Span<'static>> {
 /// drops one more part, in the spec's order: cost (1), session name (2), the
 /// word `context` with the percent kept (3), model effort (4); then, beyond
 /// the spec so the row always fits, the model (5) and the context percent
-/// (6). The plan word never drops.
+/// (6). `plan` and `no asking` never drop: both change what a call may do.
 const LAST_STAGE: usize = 6;
 /// The last stage the spec names (model effort dropped).
 const LAST_BASIC_STAGE: usize = 4;
+/// The narrowest line that also names the shell jobs that still run.
+const JOBS_MIN_WIDTH: usize = 80;
 /// Columns the left slot keeps when the right slot has to drop past the spec.
 const MIN_LEFT: usize = 10;
 
@@ -481,6 +539,12 @@ fn right_spans(data: &StatusLineData, stage: usize, st: &Styles) -> Vec<Span<'st
             }
         }
     }
+    if data.extra_usage && data.last_turn.is_some() && stage < 2 {
+        parts.push("extra usage".to_string());
+    }
+    if data.skip_permissions {
+        parts.push("no asking".to_string());
+    }
     out.push(span(parts.join(" · "), st.dim));
     out
 }
@@ -490,6 +554,12 @@ fn right_spans(data: &StatusLineData, stage: usize, st: &Styles) -> Vec<Span<'st
 /// slot drops parts in the narrow order; at the last stage the left slot is
 /// cut with `…`.
 pub fn status_line_spans(data: &StatusLineData, width: usize, pal: &Palette) -> Vec<Span<'static>> {
+    // The jobs that still run are in the task pane too, so they give way first.
+    if data.jobs_running > 0 && width < JOBS_MIN_WIDTH {
+        let mut data = data.clone();
+        data.jobs_running = 0;
+        return status_line_spans(&data, width, pal);
+    }
     let st = Styles::new(pal);
     let left = left_spans(&data.left_slot(), &st);
     let left_width = spans_width(&left);

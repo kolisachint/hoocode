@@ -9,7 +9,6 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use hoocode_ai_types::ImageContent;
-use hoocode_ai_types::Model;
 use hoocode_code_agent_session::{AgentSession, PromptOptions, StreamingBehavior};
 use hoocode_code_paths::APP_NAME;
 use hoocode_code_resources::BUILTIN_SLASH_COMMANDS;
@@ -67,6 +66,8 @@ pub(super) enum Action {
     /// The options pane closed: the answers, or `None` when skipped.
     AskOptionsDone(Option<Vec<String>>),
     ClearanceDone(ClearanceChoice),
+    /// `o` on a permission an agent asks for: shows that agent, or goes back.
+    ShowAsker(u64),
     /// The parked-call card answered (`parked.rs`).
     ParkedDone(super::parked::ParkedChoice),
     EndShiftDone(EndShiftChoice),
@@ -96,16 +97,17 @@ pub(super) enum Action {
     HistorySearchOpen,
     /// A key while the history search is open (`history_search.rs`).
     HistorySearchKey(String),
-    /// `app.tasks.cycleForward` / `cycleBackward`: step the task panel tab.
-    TasksForward,
-    TasksBackward,
-    /// `app.panel.focus` (Ctrl+G): show or hide the task panel.
+    /// `app.tasks.go1` to `go9`: into the task with this number.
+    GoToTask(usize),
+    /// `app.tasks.main`: back to the main chat.
+    GoToMain,
+    /// `app.tasks.stopAll`: every agent, picture and clip stops.
+    StopAllAgents,
+    /// `app.panel.focus` (ctrl+x g): show or hide the task panel.
     PanelToggle,
     /// Up on the prompt's first line, with this raw input: the task panel takes
     /// the keyboard when it is shown and has rows; else the prompt keeps the key.
     PanelUp(String),
-    /// `app.subagent.attach`: attach to the newest Agent block's run.
-    SubagentAttach,
     /// `app.scroll.focusNewest` (Ctrl+X u): focus the newest tool block and
     /// pin the view.
     FocusNewest,
@@ -115,11 +117,19 @@ pub(super) enum Action {
 }
 
 /// Bindings the prompt answers to, and their action (`CustomEditor.onAction`).
-const EDITOR_ACTIONS: [(&str, Action); 27] = [
-    ("app.tasks.cycleForward", Action::TasksForward),
-    ("app.tasks.cycleBackward", Action::TasksBackward),
+const EDITOR_ACTIONS: [(&str, Action); 35] = [
+    ("app.tasks.go1", Action::GoToTask(1)),
+    ("app.tasks.go2", Action::GoToTask(2)),
+    ("app.tasks.go3", Action::GoToTask(3)),
+    ("app.tasks.go4", Action::GoToTask(4)),
+    ("app.tasks.go5", Action::GoToTask(5)),
+    ("app.tasks.go6", Action::GoToTask(6)),
+    ("app.tasks.go7", Action::GoToTask(7)),
+    ("app.tasks.go8", Action::GoToTask(8)),
+    ("app.tasks.go9", Action::GoToTask(9)),
+    ("app.tasks.main", Action::GoToMain),
+    ("app.tasks.stopAll", Action::StopAllAgents),
     ("app.panel.focus", Action::PanelToggle),
-    ("app.subagent.attach", Action::SubagentAttach),
     ("app.message.followUp", Action::FollowUp),
     ("app.message.dequeue", Action::Dequeue),
     ("app.history.search", Action::HistorySearchOpen),
@@ -279,18 +289,20 @@ impl Component for CustomEditor {
     }
 }
 
-/// `/model <prefix>` completions: the scoped models, else the available
-/// ones, fuzzy-matched on id and provider (so "opus anthropic" matches).
+/// Commands that work and that the menu does not offer: it lists one only once
+/// its whole name is typed, so enter runs what was typed.
+const TYPED_ONLY_COMMANDS: &[(&str, &str)] = &[
+    ("exit", "Quit hoocode"),
+    ("debug", "Write the screen and the messages to a debug log"),
+    ("scoped-models", "The old name of /model"),
+];
+
+/// `/model <prefix>` completions: the models with a login, fuzzy-matched on id and provider (so "opus anthropic" matches).
 fn model_argument_completions(
     session: &AgentSession,
     prefix: &str,
 ) -> Option<Vec<AutocompleteItem>> {
-    let scoped = session.scoped_models();
-    let models: Vec<Model> = if scoped.is_empty() {
-        session.get_available_models()
-    } else {
-        scoped.into_iter().map(|s| s.model).collect()
-    };
+    let models = session.get_available_models();
     if models.is_empty() {
         return None;
     }
@@ -796,6 +808,7 @@ impl Mode {
             .iter()
             .map(|c| {
                 CommandEntry::Slash(SlashCommand {
+                    typed_only: false,
                     name: c.name.to_string(),
                     description: Some(c.description.to_string()),
                     argument_hint: (c.name == "cd").then(|| "<path>".to_string()),
@@ -822,6 +835,14 @@ impl Mode {
                 })
             })
             .collect();
+        commands.extend(TYPED_ONLY_COMMANDS.iter().map(|(name, description)| {
+            CommandEntry::Slash(SlashCommand {
+                name: name.to_string(),
+                description: Some(description.to_string()),
+                typed_only: true,
+                ..Default::default()
+            })
+        }));
         let skill_commands = self.session.settings().enable_skill_commands();
         let (templates, skills): (Vec<_>, Vec<_>) = self
             .session
@@ -831,6 +852,7 @@ impl Mode {
             .partition(|info| info.source != "skill");
         for info in templates {
             commands.push(CommandEntry::Slash(SlashCommand {
+                typed_only: false,
                 description: prefix_autocomplete_description(info.description, &info.source_info),
                 name: info.name,
                 argument_hint: None,
@@ -860,6 +882,7 @@ impl Mode {
             commands.insert(
                 at,
                 CommandEntry::Slash(SlashCommand {
+                    typed_only: false,
                     description: prefix_autocomplete_description(
                         info.description,
                         &info.source_info,
@@ -887,6 +910,7 @@ impl Mode {
                 continue;
             }
             commands.push(CommandEntry::Slash(SlashCommand {
+                typed_only: false,
                 description: prefix_autocomplete_description(info.description, &info.source_info),
                 name: info.name,
                 argument_hint: None,
@@ -964,8 +988,13 @@ impl Mode {
                     self.session.abort_branch_summary();
                 } else if self.compaction_loader.is_some() {
                     self.session.abort_compaction();
+                } else if self.session.agent().is_waiting() {
+                    // The reply has said its part and only waits for agents:
+                    // esc has nothing to stop, and stopping agents has its own key.
+                    self.show_status(&self.agents_keep_running());
                 } else if self.session.is_streaming() {
-                    // Queued messages come back to the prompt, then the run stops.
+                    // Queued messages come back to the prompt, then the reply
+                    // stops. What it started goes on.
                     self.restore_queued_messages_to_editor(true);
                 } else if self.session.is_retrying() {
                     // Backing off before the next attempt: cancel the retry.
@@ -1042,25 +1071,16 @@ impl Mode {
             Action::RecallQueued(data) => self.recall_queued_or_history(&data),
             Action::HistorySearchOpen => self.open_history_search(),
             Action::HistorySearchKey(data) => self.history_search_key(&data),
-            Action::TasksForward | Action::TasksBackward => {
-                let forward = action == Action::TasksForward;
-                let view = self.task_panel.borrow_mut().cycle_view(forward);
-                self.show_dial_step(
-                    if forward {
-                        "app.tasks.cycleBackward"
-                    } else {
-                        "app.tasks.cycleForward"
-                    },
-                    &format!("Task panel: {}", view.label()),
-                );
-            }
+            Action::GoToTask(number) => self.go_to_task(number),
+            Action::GoToMain => self.detach(),
+            Action::StopAllAgents => self.stop_all_agents(),
             Action::PanelToggle => self.toggle_task_panel(),
             Action::PanelUp(data) => self.enter_task_panel_from_prompt(&data),
             Action::FocusNewest => self.focus_newest_and_pin(),
             Action::ToggleAllTools => self.toggle_all_tool_rows(),
-            Action::SubagentAttach => self.attach_newest_agent_block(),
             Action::AskOptionsDone(answers) => self.hide_ask_options(answers),
             Action::ClearanceDone(choice) => self.close_clearance(choice),
+            Action::ShowAsker(task_id) => self.show_asker(task_id),
             Action::ParkedDone(choice) => self.answer_parked(choice),
             Action::EndShiftDone(choice) => self.close_end_shift(choice),
             Action::EndShiftJobsDone(choice) => self.close_end_shift_jobs(choice),

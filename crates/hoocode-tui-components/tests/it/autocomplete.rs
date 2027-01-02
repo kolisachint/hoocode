@@ -63,6 +63,7 @@ fn values(r: &Option<AutocompleteSuggestions>) -> Vec<String> {
 fn slash_provider() -> CombinedAutocompleteProvider {
     let command = |name: &str, description: &str| {
         CommandEntry::Slash(SlashCommand {
+            typed_only: false,
             name: name.into(),
             description: Some(description.into()),
             argument_hint: None,
@@ -81,6 +82,40 @@ fn slash_provider() -> CombinedAutocompleteProvider {
         std::env::temp_dir(),
         None,
     )
+}
+
+/// What was typed wins: a whole command name comes first, and only the ones
+/// that go on from it follow. A command the menu keeps quiet about is listed
+/// once its whole name is typed.
+#[test]
+fn a_whole_command_name_wins_over_close_ones() {
+    let named = |name: &str, typed_only| {
+        CommandEntry::Slash(SlashCommand {
+            name: name.into(),
+            typed_only,
+            ..Default::default()
+        })
+    };
+    let p = CombinedAutocompleteProvider::new(
+        vec![
+            named("model", false),
+            named("mode", false),
+            named("compact", false),
+            named("mcp", false),
+            named("debug", true),
+        ],
+        PathBuf::from("/"),
+        None,
+    );
+    let typed = |text: &str| {
+        let lines = [text.to_string()];
+        values(&p.get_suggestions(&lines, 0, text.chars().count(), false))
+    };
+    assert_eq!(typed("/mode"), ["mode", "model"]);
+    assert_eq!(typed("/mcp"), ["mcp"]);
+    assert_eq!(typed("/debug"), ["debug"]);
+    assert!(!typed("/de").contains(&"debug".to_string()));
+    assert!(!typed("/").contains(&"debug".to_string()));
 }
 
 #[test]

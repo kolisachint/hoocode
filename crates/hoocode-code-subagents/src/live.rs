@@ -106,6 +106,10 @@ impl LiveForwarder {
             let Some(inner) = event.data.get("event") else {
                 return Vec::new();
             };
+            // An event of a run further down goes out under that run's id.
+            if let Some((run, event)) = crate::run_request::read_event(inner) {
+                return vec![(run, event)];
+            }
             if inner.get("type").and_then(Value::as_str) == Some("message_update") {
                 let delta = inner
                     .get("assistantMessageEvent")
@@ -677,7 +681,7 @@ pub fn subject_of(args: &Value) -> String {
 }
 
 /// The argument a tool line names: its path, command or pattern.
-fn tool_subject(args: Option<&Value>) -> String {
+pub(crate) fn tool_subject(args: Option<&Value>) -> String {
     let Some(args) = args else {
         return String::new();
     };

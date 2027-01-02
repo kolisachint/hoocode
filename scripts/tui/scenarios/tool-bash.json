@@ -47,7 +47,7 @@
       ]
     },
     {
-      "wait_for": "\\$ echo boom",
+      "wait_for": "\\$  echo boom",
       "timeout": 30
     },
     {
@@ -58,7 +58,7 @@
       "snapshot": "allow-prompt",
       "contains": [
         "Allow Shell?",
-        "yes, always for echo this session"
+        "2  no, tell it why"
       ]
     },
     {

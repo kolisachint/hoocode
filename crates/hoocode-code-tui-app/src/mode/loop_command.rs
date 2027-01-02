@@ -134,13 +134,8 @@ impl Mode {
                     &task,
                     &chrono::Local::now(),
                 );
-                self.show_status(&format!(
-                    "Scheduled {} ({}, {}): {}",
-                    task.id,
-                    kind(schedule.recurring),
-                    schedule.cron,
-                    preview(prompt)
-                ));
+                let when = hoocode_code_scheduler::cron_words(&schedule.cron, schedule.recurring);
+                self.show_answer(&format!("Timer set: {}", preview(prompt)), &when);
                 self.loop_tasks.push((store, task.id));
             }
             Err(error) => self.show_error(&format!("Could not save the schedule: {error}")),
@@ -150,7 +145,7 @@ impl Mode {
     fn show_scheduled_prompts(&mut self) {
         let tasks = self.scheduled_prompts().list();
         if tasks.is_empty() {
-            self.show_status("No scheduled prompts.");
+            self.show_answer("No timers are set", "");
             return;
         }
         let lines: Vec<String> = tasks
@@ -177,7 +172,7 @@ impl Mode {
                     &self.scheduled_runs,
                 );
                 self.loop_tasks.retain(|(_, known)| known != id);
-                self.show_status(&format!("Deleted {id}."));
+                self.show_answer(&format!("Timer {id} is gone"), "");
             }
             Ok(false) => {
                 self.show_warning(&format!("No scheduled prompt {id}. /loop list shows them."))
@@ -201,9 +196,8 @@ impl Mode {
         }
         let removed = delete_loop_tasks(std::mem::take(&mut self.loop_tasks));
         if removed > 0 {
-            self.show_status(&format!(
-                "Removed {removed} scheduled prompt(s) created by /loop in this session."
-            ));
+            let timers = if removed == 1 { "timer" } else { "timers" };
+            self.show_answer(&format!("Stopped {removed} {timers} of this session"), "");
         } else if !was_auto {
             self.show_status("Nothing to stop.");
         }

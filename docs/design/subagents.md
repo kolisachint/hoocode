@@ -2,7 +2,7 @@
 
 Status (2026-11-19): built. Each subagent is a child process. Runs are background by default. Writers work in git worktrees and commit but never push. Tool lists take selectors (2026-11-19, plugins.md PL-17). Built in P2 for `--tools` and agent lists. Built in P2b: a malformed agent entry rejects the definition, and clearance requests carry the tool's origin. Open items are SA-1 to SA-11. Detached sessions (SA-12) phase 1 built 2026-11-25.
 
-Doc map: [README.md](README.md) · [roadmap.md](roadmap.md) · [runtime.md](runtime.md) (caps, lanes, reliability) · [agent.md](agent.md) (loop, tools, models) · [tui.md](tui.md) (task panel, `/agents`).
+Doc map: [README.md](README.md) · [roadmap.md](roadmap.md) · [runtime.md](runtime.md) (caps, lanes, reliability) · [agent.md](agent.md) (loop, tools, models) · [tui.md](tui.md) (task pane).
 
 ## Principles
 
@@ -295,6 +295,7 @@ Decided 2026-11-25 (Decisions): the parked-call entry format, the follow view, `
 | 2026-11-25 | SA-12 eval scope: the mock checks mechanics (the brief, Dead ends and facts reach the child; it does the next step and offers no `SessionSpawn`). It cannot show that a real model honours the brief (as SA-2). A headless (json or print) parent spawns without an approval, per its gate's default. |
 | 2026-12-17 | Token limit: always warn; grace turn for the summary instead of a mid-turn abort |
 | 2026-12-20 | A background resume is notified as a fresh background run is: the notice opens `label ("…") finished ●` and carries the glance line, keyed by the run's own id, so the report is delivered once (or found already read by AgentOutput). A foreground resume keeps the foreground shape. |
+| 2027-01-02 | Every run reports the work that it starts to the session above it, so a parent knows its whole tree while it runs (`live_tree.rs`). Before, a parent saw its own calls only. |
 
 Dispatch dirs are pruned (newest 50, older than 24 h dropped), so they are not kept for the whole session. Recover is view or resume on request, never automatic (TUI rule, 2026-10-09).
 

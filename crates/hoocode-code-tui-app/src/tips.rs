@@ -113,13 +113,15 @@ pub fn tips() -> Vec<Tip> {
                 )]
             })
             .note("/settings"),
-        Tip::new("task-tabs", "Tasks have tabs")
+        Tip::new("tasks", "Go into any task, and back out")
             .dynamic(|| {
                 vec![format!(
-                    "Plan, agents, background jobs get tabs. {} cycles; Up enters the list.",
-                    key_text("app.tasks.cycleForward")
+                    "{} goes into task 1, {} comes back. Up on an empty prompt opens the list.",
+                    key_text("app.tasks.go1"),
+                    key_text("app.tasks.main")
                 )]
-            }),
+            })
+            .note("/agents"),
         Tip::new("hotkeys", "Every shortcut, on one screen")
             .dynamic(|| {
                 vec![format!(
@@ -191,7 +193,7 @@ pub fn tips() -> Vec<Tip> {
             .rows(&["/copy gives you real markdown — /copy all, or /copy <turns>."])
             .note("/copy"),
         Tip::new("models", "Swap models mid-session")
-            .rows(&["/model picks one. /scoped-models chooses which ones the cycle key walks."])
+            .rows(&["/model sets one for the chat, and one for each kind of work agents do."])
             .note("/model"),
         Tip::new("cd", "Move without leaving")
             .rows(&["/cd <path> starts a session there. Bare /cd goes home, /cd - goes back."])

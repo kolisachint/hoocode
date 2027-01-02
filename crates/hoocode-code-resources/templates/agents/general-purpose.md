@@ -13,7 +13,7 @@ description: |
   Cost: Variable (read + write + run)
   Isolation: Should not run concurrently with other write tasks on the same files
 tools: Read, Shell, Edit, Write, WebFetch, WebSearch, Image, Video, plugin:*
-model: standard
+model: build
 background: true
 delegate: true
 ---

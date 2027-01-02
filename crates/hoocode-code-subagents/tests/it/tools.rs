@@ -215,7 +215,7 @@ async fn progress_events_drive_roster_activity() {
     };
     let cwd = std::env::current_dir().unwrap();
 
-    // tool start sets the activity, tool end clears it
+    // a call says what the agent does, and that stays until it does something else
     store.clear();
     upsert("run-1", "explore#1");
     let pool = get_subagent_pool(&cwd, &[]);
@@ -224,13 +224,13 @@ async fn progress_events_drive_roster_activity() {
         "run-1",
         json!({"type": "tool_execution_start", "toolName": "Read"}),
     );
-    assert_eq!(activity_of("run-1").as_deref(), Some("Read"));
+    assert_eq!(activity_of("run-1").as_deref(), Some("reading"));
     progress(
         &pool,
         "run-1",
         json!({"type": "tool_execution_end", "toolName": "Read"}),
     );
-    assert_eq!(activity_of("run-1").as_deref(), Some(""));
+    assert_eq!(activity_of("run-1").as_deref(), Some("reading"));
 
     // thinking between turns; terminal events clear
     progress(
@@ -238,7 +238,7 @@ async fn progress_events_drive_roster_activity() {
         "run-1",
         json!({"type": "tool_execution_start", "toolName": "Shell"}),
     );
-    assert_eq!(activity_of("run-1").as_deref(), Some("Shell"));
+    assert_eq!(activity_of("run-1").as_deref(), Some("running"));
     progress(&pool, "run-1", json!({"type": "turn_end"}));
     assert_eq!(activity_of("run-1").as_deref(), Some("thinking"));
     pool.emit_for_testing(
@@ -263,7 +263,7 @@ async fn progress_events_drive_roster_activity() {
         "task_done",
         json!({"agent_type": "explore", "task_id": "run-2"}),
     );
-    assert_eq!(activity_of("run-1").as_deref(), Some("Read"));
+    assert_eq!(activity_of("run-1").as_deref(), Some("reading"));
     assert_eq!(activity_of("run-2").as_deref(), Some(""));
 
     // a run with no roster row is a no-op
@@ -876,15 +876,15 @@ async fn every_pool_lookup_refreshes_the_scope() {
     };
     set_scoped_models_override(Some(vec![override_entry("acme/mid", None)]));
     let pool = get_subagent_pool(&cwd, &available);
-    assert!(pool.select_model("explore", &request).error.is_none());
+    assert!(pool.select_model("explore", &request).note.is_none());
     // The scope changes (a picker save or a new run scope): the next lookup
     // must carry it, with no dispatch in between.
     set_scoped_models_override(Some(vec![override_entry("acme/big", None)]));
     let pool = get_subagent_pool(&cwd, &available);
     let selection = pool.select_model("explore", &request);
     assert!(
-        selection.error.is_some(),
-        "acme/mid is no longer scoped, so the ask must be refused: {selection:?}"
+        selection.note.is_some() && selection.model.is_none(),
+        "acme/mid is no longer chosen, so it is not used: {selection:?}"
     );
     set_scoped_models_override(None);
 }
@@ -1265,16 +1265,20 @@ async fn a_scoped_category_runs_on_its_model_and_the_result_names_it() {
         text(&result)
     );
 
-    let refused = execute(
+    // A model that was not chosen does not run, and does not stop the work.
+    let other = execute(
         tool.clone(),
-        json!({"description": "x", "prompt": "x", "subagent_type": "general-purpose", "model": "other/unscoped"}),
+        json!({"description": "x", "prompt": "x", "subagent_type": "code-review", "model": "other/unscoped", "background": false}),
         with_models(),
     )
     .await
-    .unwrap_err();
+    .unwrap();
     assert!(
-        refused.to_string().contains("no scoped model matches"),
-        "{refused}"
+        text(&other).starts_with(
+            "[model: prov/big-model; other/unscoped is not a model the user chose in /model, so it was not used]"
+        ),
+        "{}",
+        text(&other)
     );
     pool.dispose();
     set_subagent_pool_for_testing(None);

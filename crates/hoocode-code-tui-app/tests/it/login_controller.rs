@@ -207,7 +207,7 @@ fn a_login_with_image_models_only_says_where_to_tag_one() {
     let mut picture = model("agnes", "agnes-image-2.5-flash");
     picture.api = "agnes-images".into();
     match post_login_model(false, "agnes", "Saved API key for Agnes AI", &[picture]) {
-        PostLoginModel::Error(e) => assert!(e.contains("/scoped-models"), "{e}"),
+        PostLoginModel::Error(e) => assert!(e.contains("/model, "), "{e}"),
         _ => panic!("expected a hint"),
     }
 }

@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use hoocode_code_tui_keybindings::{
-    leader_label, AppKeybindingsManager, Context, LeaderEntry, WHICH_KEY_DELAY,
+    format_key_text, leader_label, AppKeybindingsManager, Context, LeaderEntry, WHICH_KEY_DELAY,
 };
 use hoocode_tui_keys::{is_key_release, matches_key, CancelReason, LeaderMachine, LeaderOutcome};
 
@@ -52,14 +52,24 @@ impl LeaderState {
     /// lists the entries once the leader has waited [`WHICH_KEY_DELAY`].
     fn line(&self, now: Instant) -> Option<LeaderLine> {
         if let Some(since) = self.machine.pending_since() {
-            let which_key = if now >= since + WHICH_KEY_DELAY {
-                self.entries.clone()
-            } else {
-                Vec::new()
-            };
+            if now < since + WHICH_KEY_DELAY {
+                return Some(LeaderLine {
+                    text: format!("{} …", self.label),
+                    which_key: Vec::new(),
+                });
+            }
+            let all = self
+                .entries
+                .iter()
+                .find(|entry| entry.action == "app.hotkeys.open")
+                .map(|entry| format!(" · {} all keys", format_key_text(&entry.key, false)));
             return Some(LeaderLine {
-                text: format!("{} …", self.label),
-                which_key,
+                text: format!(
+                    "{}  then one key{}",
+                    self.label.to_lowercase(),
+                    all.unwrap_or_default()
+                ),
+                which_key: self.entries.clone(),
             });
         }
         let (note, until) = self.note?;
@@ -92,12 +102,13 @@ impl LeaderState {
 }
 
 impl Mode {
-    /// Whether the prompt has the keyboard: no picker, pane or task panel is above it.
+    /// Whether the prompt has the keyboard, or the task pane above it, whose
+    /// numbers go with the leader too. No picker or card is open then.
     fn prompt_has_focus(&self) -> bool {
         let prompt = self.prompt_component();
-        self.tui
-            .focused()
-            .is_some_and(|focused| Rc::ptr_eq(&focused, &prompt))
+        self.tui.focused().is_some_and(|focused| {
+            Rc::ptr_eq(&focused, &prompt) || Rc::ptr_eq(&focused, &as_component(&self.task_panel))
+        })
     }
 
     /// Runs one key press through the leader. `true` when the leader took the

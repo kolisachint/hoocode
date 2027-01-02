@@ -7,6 +7,7 @@ use std::rc::Rc;
 use hoocode_code_tools::light::{
     create_light_tools, measure_prompt_surface, measure_tool_schema_tokens, PromptSurface,
 };
+use hoocode_code_tui_selectors::models_pane::Work;
 use hoocode_code_tui_selectors::settings_selector::{
     submenu_list, DoneSlot, SettingsChange, SettingsConfig, SettingsSelectorComponent,
     ToolToggleInfo,
@@ -304,7 +305,7 @@ fn opens_something_from_every_top_level_row() {
     let pane = SettingsSelectorComponent::new(pane_config(), ignore);
     for item in pane.settings_list().borrow().items() {
         // The Models row is an action: Enter asks the host for the picker.
-        if item.id == "models" {
+        if item.id == "models" || item.found_only {
             continue;
         }
         assert!(
@@ -333,7 +334,10 @@ fn the_models_row_asks_the_host_to_open_the_scoped_models_picker() {
         pane.handle_input("\x1b[B");
     }
     pane.handle_input("\r");
-    assert_eq!(*changes.borrow(), vec![SettingsChange::OpenScopedModels]);
+    assert_eq!(
+        *changes.borrow(),
+        vec![SettingsChange::OpenModels(Work::Main)]
+    );
 }
 
 #[test]
@@ -349,4 +353,53 @@ fn routes_the_light_preset_to_its_setting() {
     let context = open(&pane.settings_list(), "cat-context");
     context.borrow_mut().emit_change("light", "true");
     assert_eq!(*changes.borrow(), [true]);
+}
+
+/// The last core tool stays on, from a search as from the Tools pane.
+#[test]
+fn a_search_cannot_turn_the_last_core_tool_off() {
+    let _g = lock();
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let sink = changes.clone();
+    let config = SettingsConfig {
+        tools: vec![ToolToggleInfo {
+            name: "Read".into(),
+            enabled: true,
+            tokens: None,
+        }],
+        ..SettingsConfig::default()
+    };
+    let mut pane =
+        SettingsSelectorComponent::new(config, move |change| sink.borrow_mut().push(change));
+    let list = pane.settings_list();
+    list.borrow_mut().apply_filter("read");
+    let at = list
+        .borrow()
+        .filtered_items()
+        .iter()
+        .position(|i| i.id == "Read")
+        .expect("the tool");
+    for _ in 0..at {
+        pane.handle_input("\x1b[B");
+    }
+    pane.handle_input(" ");
+    pane.render(100);
+    assert!(changes.borrow().is_empty());
+    let list = list.borrow();
+    let row = list.items().iter().find(|i| i.id == "Read").unwrap();
+    assert_eq!(row.current_value, "on", "the row shows what holds");
+}
+
+/// `/theme` opens the Theme pane alone, and leaving it is the end of it.
+#[test]
+fn one_setting_alone_is_done_when_its_pane_closes() {
+    let _g = lock();
+    let mut pane = SettingsSelectorComponent::new(pane_config(), ignore);
+    assert!(!pane.is_done(), "the whole pane is never done by itself");
+    pane.open_only("theme");
+    assert!(!pane.is_done());
+    let shown = strip(&pane.render(100));
+    assert!(shown.contains("Theme  /theme"), "{shown}");
+    pane.handle_input("\x1b");
+    assert!(pane.is_done());
 }

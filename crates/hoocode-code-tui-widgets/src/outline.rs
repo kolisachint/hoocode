@@ -143,7 +143,7 @@ impl FlightStats {
                             rev.hash(&mut hasher);
                             continue;
                         }
-                        if !body.is_settled() || body.background_job_id().is_some() {
+                        if !body.is_settled() {
                             return None;
                         }
                         body.render_stamp()?.hash(&mut hasher);

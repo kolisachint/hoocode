@@ -104,7 +104,7 @@ fn the_card_names_the_length_the_cost_and_the_upload() {
     let text = describe_tool("Video", &create());
     assert_eq!(
         text,
-        "Video create\nPrompt  a red fox\nModel   magic-hour/ltx-2.5\nLength  5 s, 480p, no sound\nShape   16:9\nCost    unknown (the provider gave no estimate)"
+        "Video create\nPrompt  a red fox\nModel   magic-hour/ltx-2.5\nMade    5 s, 480p, 16:9, no sound\nCost    unknown (the provider gave no estimate)"
     );
     let mut input = create();
     input["source_image"] = json!("/s/images/img-1.png");
@@ -115,7 +115,10 @@ fn the_card_names_the_length_the_cost_and_the_upload() {
         text.contains("Source  /s/images/img-1.png  (uploaded to magic-hour)"),
         "{text}"
     );
-    assert!(text.contains("Shape   follows the source"), "{text}");
+    assert!(
+        text.contains("480p, the source's shape, no sound"),
+        "{text}"
+    );
     assert!(
         text.contains("Cost    about 120 credits (the provider's estimate)"),
         "{text}"

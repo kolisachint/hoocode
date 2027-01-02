@@ -11,14 +11,14 @@ use std::time::Instant;
 use hoocode_ai_types::Model;
 use hoocode_code_models::{resolve_scoped_models, ResolvedScoped};
 use hoocode_code_permissions::ClearanceRelay;
-use hoocode_code_settings::{deep_merge_settings, ScopedModel, SettingsManager};
+use hoocode_code_settings::{ScopedModel, SettingsManager};
 use hoocode_code_task_store::{task_store, TaskAgentPatch};
 use serde_json::Value;
 
 use crate::depth::{pool_concurrency_for_depth, ProcessEnv};
 use crate::limits::SubagentLimitSettings;
 use crate::live::{LiveForwarder, LiveSink};
-use crate::model_categories::CategorySettings;
+use crate::live_tree;
 use crate::pool::{SubagentPool, SubagentPoolOptions};
 
 #[derive(Default)]
@@ -180,8 +180,6 @@ fn create_pool(
     scope: Vec<ResolvedScoped>,
 ) -> SubagentPool {
     let manager = SettingsManager::create(cwd, hoocode_code_paths::agent_dir());
-    // One-level deep merge, the same rule the rest of the codebase uses.
-    let settings = deep_merge_settings(&manager.global_settings(), &manager.project_settings());
     let pool = SubagentPool::new(SubagentPoolOptions {
         limits: SubagentLimitSettings::from_manager(&manager),
         executable: spawn_command(),
@@ -193,7 +191,6 @@ fn create_pool(
             Some(manager.nested_subagent_concurrency() as f64),
             &ProcessEnv,
         ) as usize),
-        settings: Some(CategorySettings::from_settings(&settings)),
         available_models: available_models.to_vec(),
         scope,
         clearance: clearance_relay(),
@@ -238,6 +235,11 @@ fn wire_progress_to_task_store(pool: &SubagentPool) {
         let Some(task_id) = event.data.get("task_id").and_then(Value::as_str) else {
             return;
         };
+        let inner = &event.data["event"];
+        if inner.get("type").and_then(Value::as_str) == Some(live_tree::EVENT) {
+            live_tree::place(task_id, inner.get("tree"));
+            return;
+        }
         let patch = match event.name {
             "task_started" => TaskAgentPatch {
                 activity: Some("starting".into()),
@@ -257,14 +259,14 @@ fn wire_progress_to_task_store(pool: &SubagentPool) {
                 ..Default::default()
             },
             "task_progress" => {
-                let activity = match event.data["event"].get("type").and_then(Value::as_str) {
-                    Some("tool_execution_start") => event.data["event"]
-                        .get("toolName")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string(),
+                // What the agent does stays until it does something else, so its
+                // row does not blink between two calls.
+                let activity = match inner.get("type").and_then(Value::as_str) {
+                    Some("tool_execution_start") => live_tree::activity_words(
+                        inner.get("toolName").and_then(Value::as_str).unwrap_or(""),
+                        &crate::live::tool_subject(inner.get("args")),
+                    ),
                     Some("turn_end") => "thinking".to_string(),
-                    Some("tool_execution_end") => String::new(),
                     _ => return,
                 };
                 TaskAgentPatch {
@@ -276,9 +278,11 @@ fn wire_progress_to_task_store(pool: &SubagentPool) {
             "task_clearance" => TaskAgentPatch {
                 activity: Some(
                     if event.data.get("held").and_then(Value::as_bool) == Some(true) {
-                        "waiting for permission".to_string()
+                        live_tree::ask_words(
+                            event.data.get("tool").and_then(Value::as_str).unwrap_or(""),
+                        )
                     } else {
-                        String::new()
+                        "working".to_string()
                     },
                 ),
                 ..Default::default()

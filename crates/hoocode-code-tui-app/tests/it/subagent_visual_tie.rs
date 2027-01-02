@@ -20,18 +20,15 @@ use hoocode_code_subagents::tools::{
     create_task_output_tool_definition, create_task_tool_definition,
 };
 use hoocode_code_task_store::{
-    advance_clock_for_tests, task_store, CreateTaskOptions, TaskAgentKind, TaskAgentPatch,
-    TaskAgentState, TaskPatch, TaskSource, TaskStatus, TaskUsage,
+    advance_clock_for_tests, task_store, CreateTaskOptions, TaskPatch, TaskSource, TaskStatus,
 };
 use hoocode_code_tool_api::{ToolContext, ToolDefinition};
 use hoocode_code_tools_optin::todo::{create_todo_write_tool_definition, StoreRef};
 use hoocode_code_tui_theme::{agent_color_for, init_theme, theme, AGENT_COLOR_TOKENS};
-use hoocode_code_tui_widgets::task_panel::{TaskPanelComponent, TaskPanelView};
 use hoocode_code_tui_widgets::tool_execution::ToolResultView;
 use hoocode_code_tui_widgets::tools::subagent::{
     format_task_call, format_task_output_call, format_task_output_result,
 };
-use hoocode_tui_render::Component;
 use serde_json::{json, Value};
 
 /// One test at a time: the store, inbox, pool, clock and theme are
@@ -60,44 +57,11 @@ fn fg_ansi(token: &str) -> String {
     theme().get_fg_ansi(token).to_string()
 }
 
-fn render(panel: &mut TaskPanelComponent) -> Vec<String> {
-    panel.render(120)
-}
-
-fn find<'a>(lines: &'a [String], needle: &str) -> &'a String {
-    lines
-        .iter()
-        .find(|l| strip(l).contains(needle))
-        .unwrap_or_else(|| panic!("{needle} not in {lines:?}"))
-}
-
-fn sub(mode: &str, agent: Option<&str>) -> CreateTaskOptions {
-    CreateTaskOptions {
-        source: Some(TaskSource::Subagent),
-        subagent_mode: Some(mode.into()),
-        agent: agent.map(str::to_string),
-        ..Default::default()
-    }
-}
-
 fn set_status(id: u64, status: TaskStatus) {
     task_store().update(
         id,
         TaskPatch {
             status: Some(status),
-            ..Default::default()
-        },
-    );
-}
-
-fn running_agent(id: &str, name: &str, activity: Option<&str>) {
-    task_store().upsert_agent(
-        id,
-        name,
-        TaskAgentKind::Subagent,
-        TaskAgentPatch {
-            state: Some(TaskAgentState::Running),
-            activity: activity.map(str::to_string),
             ..Default::default()
         },
     );
@@ -213,31 +177,6 @@ fn the_task_call_line_is_plain_text_without_a_per_type_hue() {
 }
 
 #[test]
-fn colors_panel_rows_and_roster_names_with_the_same_per_type_hue() {
-    let _g = lock();
-    let mut panel = TaskPanelComponent::new();
-    panel.set_view(TaskPanelView::Subagents);
-    let run = task_store().create("scan the repo", sub("explore", Some("run-1")));
-    running_agent("run-1", "explore#1", None);
-    set_status(run.id, TaskStatus::InProgress);
-    let lines = render(&mut panel);
-    let row = find(&lines, "scan the repo");
-    // The `explore` tag carries the per-type hue (on the pane's
-    // background): the SGR right before the tag sets that foreground.
-    let hue = hoocode_tui_ratatui::Palette::current()
-        .style(agent_color_for("explore"))
-        .fg;
-    let Some(hoocode_tui_ratatui::core::style::Color::Rgb(r, g, b)) = hue else {
-        panic!("explore has an rgb hue: {hue:?}");
-    };
-    let at = row.find("explore").expect("the tag renders");
-    let sgr_start = row[..at].rfind('\x1b').expect("the tag is styled");
-    let sgr = &row[sgr_start..at];
-    assert!(sgr.contains(&format!("38;2;{r};{g};{b}")), "{row:?}");
-    panel.dispose();
-}
-
-#[test]
 fn colors_task_output_call_target_and_roster_lines_by_agent_type() {
     let _g = lock();
     let explore = fg_ansi(agent_color_for("explore"));
@@ -269,50 +208,6 @@ fn colors_task_output_call_target_and_roster_lines_by_agent_type() {
 }
 
 // --- elapsed time --------------------------------------------------------------
-
-#[test]
-fn the_header_shows_the_wall_clock_span_not_the_sum_of_concurrent_runs() {
-    let _g = lock();
-    let mut panel = TaskPanelComponent::new();
-    panel.set_view(TaskPanelView::Subagents);
-    for name in ["run a", "run b"] {
-        let t = task_store().create(name, sub("explore", None));
-        task_store().update(
-            t.id,
-            TaskPatch {
-                status: Some(TaskStatus::InProgress),
-                usage: Some(TaskUsage {
-                    input: 1000.0,
-                    output: 100.0,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-        );
-    }
-    advance_clock_for_tests(30_000);
-    let header = strip(&render(&mut panel).join("\n"));
-    // Two runs over 30s of wall time is 30s, not 1m00s.
-    assert!(header.contains("30s"), "{header}");
-    assert!(!header.contains("1m00s"), "{header}");
-    panel.dispose();
-}
-
-#[test]
-fn each_running_row_carries_its_own_live_timer_next_to_the_activity() {
-    let _g = lock();
-    let mut panel = TaskPanelComponent::new();
-    panel.set_view(TaskPanelView::Subagents);
-    let run = task_store().create("scan the repo", sub("explore", Some("run-1")));
-    running_agent("run-1", "explore#1", Some("Read"));
-    set_status(run.id, TaskStatus::InProgress);
-    advance_clock_for_tests(34_000);
-    let lines = render(&mut panel);
-    let row = strip(find(&lines, "scan the repo"));
-    assert!(!row.contains('⋯'), "{row}");
-    assert!(row.contains("explore  scan the repo  34s"), "{row}");
-    panel.dispose();
-}
 
 #[test]
 fn task_output_reports_elapsed_in_the_panels_format() {
@@ -376,82 +271,6 @@ fn records_no_link_when_no_plan_item_is_in_progress() {
     assert_eq!(run.linked_task_id, None);
 }
 
-#[test]
-fn nests_a_linked_run_under_its_plan_item_in_the_flat_lens_and_counts_it() {
-    let _g = lock();
-    let mut panel = TaskPanelComponent::new();
-    let todo = task_store().create("Wire the parser", CreateTaskOptions::default());
-    set_status(todo.id, TaskStatus::InProgress);
-    let other = task_store().create("Write docs", CreateTaskOptions::default());
-    set_status(other.id, TaskStatus::Pending);
-    let run = task_store().create(
-        "scan the repo",
-        CreateTaskOptions {
-            linked_task_id: Some(todo.id),
-            ..sub("explore", Some("run-1"))
-        },
-    );
-    running_agent("run-1", "explore#1", Some("Read"));
-    set_status(run.id, TaskStatus::InProgress);
-    // An unlinked run stays out of the flat lens entirely.
-    let unlinked = task_store().create("free-floating run", sub("plan", None));
-    set_status(unlinked.id, TaskStatus::InProgress);
-
-    panel.set_view(TaskPanelView::Plan);
-    let lines: Vec<String> = render(&mut panel).iter().map(|l| strip(l)).collect();
-    let todo_idx = lines
-        .iter()
-        .position(|l| l.contains("Wire the parser"))
-        .unwrap();
-    let run_idx = lines
-        .iter()
-        .position(|l| l.contains("scan the repo"))
-        .unwrap();
-    assert!(todo_idx > 0);
-    assert_eq!(run_idx, todo_idx + 1, "{lines:#?}");
-    assert!(lines[run_idx].contains("└─"));
-    assert!(lines[run_idx].contains("explore"));
-    assert!(!lines[run_idx].contains('⋯'), "{lines:#?}");
-    assert!(!lines.iter().any(|l| l.contains("free-floating run")));
-    // The tab strip (top edge) counts the plan items only: the todo and the pending one, not the nested run.
-    assert!(lines[0].contains("plan 0/2"), "{}", lines[0]);
-
-    // The run still appears in the subagents lens.
-    panel.set_view(TaskPanelView::Subagents);
-    let sa: Vec<String> = render(&mut panel).iter().map(|l| strip(l)).collect();
-    assert!(sa.iter().any(|l| l.contains("scan the repo")));
-    assert!(sa.iter().any(|l| l.contains("free-floating run")));
-    panel.dispose();
-}
-
-#[test]
-fn drops_a_dangling_link_from_the_flat_lens_without_losing_the_run() {
-    let _g = lock();
-    let mut panel = TaskPanelComponent::new();
-    let todo = task_store().create("Old plan item", CreateTaskOptions::default());
-    set_status(todo.id, TaskStatus::InProgress);
-    let survivor = task_store().create("Still on the plan", CreateTaskOptions::default());
-    set_status(survivor.id, TaskStatus::InProgress);
-    let run = task_store().create(
-        "scan the repo",
-        CreateTaskOptions {
-            linked_task_id: Some(todo.id),
-            ..sub("explore", None)
-        },
-    );
-    set_status(run.id, TaskStatus::InProgress);
-    task_store().remove(todo.id);
-
-    panel.set_view(TaskPanelView::Plan);
-    let flat: Vec<String> = render(&mut panel).iter().map(|l| strip(l)).collect();
-    assert!(flat.iter().any(|l| l.contains("Still on the plan")));
-    assert!(!flat.iter().any(|l| l.contains("scan the repo")));
-    panel.set_view(TaskPanelView::Subagents);
-    let sa: Vec<String> = render(&mut panel).iter().map(|l| strip(l)).collect();
-    assert!(sa.iter().any(|l| l.contains("scan the repo")));
-    panel.dispose();
-}
-
 // --- TodoWrite reconcile by identity ----------------------------------------------
 
 fn write_todos(todos: Value) {
@@ -499,19 +318,6 @@ fn keeps_a_linked_run_on_its_plan_item_when_the_completed_head_is_dropped() {
         .find(|t| t.id == wire_id)
         .unwrap();
     assert_eq!(wire.title, "Wire the parser");
-
-    let mut panel = TaskPanelComponent::new();
-    panel.set_view(TaskPanelView::Plan);
-    let lines: Vec<String> = render(&mut panel).iter().map(|l| strip(l)).collect();
-    let todo_idx = lines
-        .iter()
-        .position(|l| l.contains("Wire the parser"))
-        .unwrap();
-    // The run row carries the dispatch description as its title.
-    let run_idx = lines.iter().position(|l| l.contains("scan repo")).unwrap();
-    assert!(todo_idx > 0);
-    assert_eq!(run_idx, todo_idx + 1, "{lines:#?}");
-    panel.dispose();
 }
 
 #[test]

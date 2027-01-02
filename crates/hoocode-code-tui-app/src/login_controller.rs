@@ -18,8 +18,8 @@ use hoocode_ai_types::{AbortSignal, Model};
 use hoocode_code_auth::provider_display_names::provider_display_name;
 use hoocode_code_auth::{AuthCredential, AuthStorage};
 use hoocode_code_models::{ModelRegistry, DEFAULT_MODEL_PER_PROVIDER};
-use hoocode_code_tui_keybindings::key_text;
 use hoocode_code_tui_selectors::config_selector::locale_compare;
+use hoocode_code_tui_selectors::models_pane::Work;
 use hoocode_code_tui_selectors::oauth_selector::{
     is_api_key_login_provider, AuthSelectorProvider, AuthType,
 };
@@ -150,16 +150,16 @@ pub fn post_login_model(
         .filter(|m| m.provider == provider_id)
         .peekable();
     if own.peek().is_some() && own.all(Model::is_media_only) {
-        let (kind, key) = if available
+        let (kind, row) = if available
             .iter()
             .any(|m| m.provider == provider_id && m.is_video_only())
         {
-            ("video", key_text("app.models.video"))
+            ("video", Work::Video.label())
         } else {
-            ("image", key_text("app.models.image"))
+            ("picture", Work::Picture.label())
         };
         return PostLoginModel::Error(format!(
-            "{action_label}. It has {kind} models only: tag one in /scoped-models ({key}), and use /model for chat."
+            "{action_label}. It has {kind} models only: /model, {row} uses them. Pick a chat model there too."
         ));
     }
     let Some((_, default_id)) = DEFAULT_MODEL_PER_PROVIDER
@@ -330,9 +330,30 @@ pub fn is_openable_url(url: &str) -> bool {
 /// `openUrl`: the desktop's default handler, no shell, detached; failures
 /// are silent (the URL is on screen either way).
 pub fn open_url(url: &str) {
-    if !is_openable_url(url) {
-        return;
+    if is_openable_url(url) {
+        hand_to_desktop(url);
     }
+}
+
+/// Opens a picture or clip that hoocode saved. Returns false when the file is
+/// gone or is no picture or clip.
+pub fn open_media_file(path: &str) -> bool {
+    let media = std::path::Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            ["png", "jpg", "jpeg", "webp", "gif", "mp4"]
+                .contains(&ext.to_ascii_lowercase().as_str())
+        });
+    let there =
+        media && std::path::Path::new(path).is_absolute() && std::path::Path::new(path).is_file();
+    if there {
+        hand_to_desktop(path);
+    }
+    there
+}
+
+fn hand_to_desktop(url: &str) {
     #[cfg(target_os = "macos")]
     let (command, args) = ("open", vec![url]);
     #[cfg(target_os = "windows")]

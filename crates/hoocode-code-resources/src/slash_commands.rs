@@ -34,11 +34,15 @@ pub const BUILTIN_SLASH_COMMANDS: &[BuiltinSlashCommand] = &[
     },
     BuiltinSlashCommand {
         name: "model",
-        description: "Select model (opens selector UI)",
+        description: "Models: one for the chat, one for each kind of work",
     },
     BuiltinSlashCommand {
-        name: "scoped-models",
-        description: "Enable/disable models for model cycling",
+        name: "mcp",
+        description: "MCP servers: state, tools, sign-in",
+    },
+    BuiltinSlashCommand {
+        name: "theme",
+        description: "Pick the colours, with a live preview",
     },
     BuiltinSlashCommand {
         name: "export",

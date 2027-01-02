@@ -26,7 +26,7 @@ use hoocode_code_mcp::PluginServers;
 use hoocode_code_models::{clamp_effort, AuthLookup, ModelRegistry, ResolvedScoped};
 use hoocode_code_prompts::BuildSystemPromptOptions;
 use hoocode_code_session::{SessionManager, SESSION_FLUSH_DEADLINE};
-use hoocode_code_settings::{QueueMode, SettingsManager, ThinkingLevelSetting};
+use hoocode_code_settings::{Job, QueueMode, SettingsManager, ThinkingLevelSetting};
 use hoocode_code_tool_api::{
     wrap_tool_definitions, SessionBranch, ToolContext, ToolContextFactory, ToolDefinition,
 };
@@ -76,32 +76,84 @@ pub const DEFAULT_ACTIVE_TOOL_NAMES: [&str; 8] = [
     "CronDelete",
 ];
 
-/// The "Scoped models" section of the system prompt: one line per scoped model
-/// with its alias or `provider/id`, effort and category. `None` when the scope
-/// is empty.
-fn scoped_models_section(scoped: &[ResolvedScoped]) -> Option<String> {
-    if scoped.is_empty() {
+/// The kind of work an agent file's `model:` names, when it names no model.
+fn agent_job(model: Option<&str>) -> Option<String> {
+    Job::parse(model?).map(|job| job.as_str().to_string())
+}
+
+/// The "Models" section of the system prompt: the models the person chose, by
+/// kind of work, and the tools that make pictures and clips. `None` when there
+/// is nothing to choose between. `agents`: the session can start agents.
+fn models_section(scoped: &[ResolvedScoped], agents: bool, tools: &[String]) -> Option<String> {
+    let mut rows: Vec<(&str, String, &str)> = Vec::new();
+    let mut jobs: Vec<Job> = Vec::new();
+    for job in Job::ALL.into_iter().filter(|_| agents) {
+        let Some(entry) = scoped
+            .iter()
+            .find(|entry| entry.category.map(Job::of) == Some(job))
+        else {
+            continue;
+        };
+        let mut name = entry.model.id.clone();
+        if let Some(effort) = &entry.effort {
+            name.push_str(&format!(", {}", effort.as_str()));
+        }
+        let work = match job {
+            Job::LookUp => "Reading and searching. No edits.",
+            Job::Build => "Edits, tests, commands.",
+            Job::Hard => "Design, review, and anything that failed twice.",
+        };
+        jobs.push(job);
+        rows.push((job.as_str(), name, work));
+    }
+    for (tool, kind, work) in [
+        (
+            "Image",
+            "picture",
+            "When the user wants a picture. Do not draw one with code instead.",
+        ),
+        (
+            "Video",
+            "clip",
+            "When the user wants a clip. It costs money, so one for each request.",
+        ),
+    ] {
+        if tools.iter().any(|name| name == tool) {
+            rows.push((kind, format!("{tool} tool"), work));
+        }
+    }
+    if rows.is_empty() {
         return None;
     }
-    let mut section = String::from(
-        "## Scoped models\n\
-         The user scoped these models. For subagent work, pass one of these names, or a \
-         category, as the Agent tool's `model` parameter.\n",
-    );
-    for entry in scoped {
-        let reference = format!("{}/{}", entry.model.provider, entry.model.id);
-        let name = match &entry.alias {
-            Some(alias) => format!("{alias} ({reference})"),
-            None => reference,
-        };
-        section.push_str(&format!("- {name}"));
-        if let Some(effort) = &entry.effort {
-            section.push_str(&format!(", effort: {}", effort.as_str()));
+    let wide = rows
+        .iter()
+        .map(|(_, name, _)| name.chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut section =
+        String::from("## Models\n\nThe user chose these. Pick by the work, not by the name.\n\n");
+    for (kind, name, work) in &rows {
+        section.push_str(&format!("{kind:<8}  {name:<wide$}  {work}\n"));
+    }
+    if !jobs.is_empty() {
+        section.push_str(
+            "\nEach agent already runs on the model for its usual work. Set the Agent tool's \
+             `model` only to change that:\n",
+        );
+        if jobs.contains(&Job::Hard) {
+            section.push_str(
+                "- The same task has failed twice, by you or by an agent: `model: \"hard\"`, with \
+                 whichever agent fits.\n",
+            );
         }
-        if let Some(category) = entry.category {
-            section.push_str(&format!(", category: {category}"));
-        }
-        section.push('\n');
+        let names: Vec<String> = jobs
+            .iter()
+            .map(|job| format!("`{}`", job.as_str()))
+            .collect();
+        section.push_str(&format!(
+            "- The task is another kind of work than the agent's usual one: that kind ({}).\n",
+            names.join(", ")
+        ));
     }
     Some(section.trim_end().to_string())
 }
@@ -1065,6 +1117,8 @@ impl AgentSession {
     /// Shutdown step: drop listeners, disconnect from the agent and release the
     /// session's provider resources.
     pub fn release(&self) {
+        // Nobody would read what this session's agents report after it is gone.
+        self.inner.agent.abort_background();
         self.disconnect_from_agent();
         lock(&self.inner.listeners).clear();
         let _ = hoocode_ai_registry::session_resources::cleanup_session_resources(Some(
@@ -1326,8 +1380,8 @@ impl AgentSession {
             .collect()
     }
 
-    /// The scope as resolved entries, for the session naming call.
-    pub(crate) fn resolved_scoped_models(&self) -> Vec<ResolvedScoped> {
+    /// The scope as resolved entries: each model with its kind of work and effort.
+    pub fn resolved_scoped_models(&self) -> Vec<ResolvedScoped> {
         lock(&self.inner.state).scoped_models.clone()
     }
 
@@ -2036,7 +2090,11 @@ impl AgentSession {
                 name: a.name.clone(),
                 description: a.description.clone(),
                 tools: a.tools.clone().unwrap_or_default(),
-                model: a.model.clone(),
+                work: agent_job(a.model.as_deref()),
+                model: a
+                    .model
+                    .clone()
+                    .filter(|_| agent_job(a.model.as_deref()).is_none()),
             })
             .collect()
         } else {
@@ -2044,11 +2102,8 @@ impl AgentSession {
         };
         let loader = &self.inner.resource_loader;
         let mut append = loader.append_system_prompt();
-        if has_agent_tool {
-            // The scoped models are the choices for subagent work (decision 6).
-            if let Some(section) = scoped_models_section(&scoped) {
-                append.push(section);
-            }
+        if let Some(section) = models_section(&scoped, has_agent_tool, &valid) {
+            append.push(section);
         }
         let instructions = lock(&self.inner.state).client_instructions.clone();
         if let Some(text) = instructions {
@@ -2530,12 +2585,16 @@ impl AgentSession {
     }
 
     fn cycle_scoped_model(&self, direction: CycleDirection) -> Option<ModelCycleResult> {
-        let scoped: Vec<ResolvedScoped> = lock(&self.inner.state)
-            .scoped_models
-            .iter()
-            .filter(|s| self.has_configured_auth(&s.model))
-            .cloned()
-            .collect();
+        // One step for each model: one that does two kinds of work is listed twice.
+        let mut scoped: Vec<ResolvedScoped> = Vec::new();
+        for entry in self.resolved_scoped_models() {
+            let known = scoped
+                .iter()
+                .any(|s| hoocode_ai_models::models_are_equal(Some(&s.model), Some(&entry.model)));
+            if !known && self.has_configured_auth(&entry.model) {
+                scoped.push(entry);
+            }
+        }
         if scoped.len() <= 1 {
             return None;
         }

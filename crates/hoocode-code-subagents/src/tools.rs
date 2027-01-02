@@ -259,9 +259,10 @@ fn mark_dispatch_failed(task_id: u64, run_id: &str) {
     }
     set_status(task_id, TaskStatus::Failed);
     patch_agent_state(run_id, TaskAgentState::Failed);
+    crate::live_tree::close(run_id);
 }
 
-fn create_dispatch_task(summary: &str, subagent_type: &str, run_id: &str) -> u64 {
+fn create_dispatch_task(call_id: &str, summary: &str, subagent_type: &str, run_id: &str) -> u64 {
     task_store()
         .create(
             summary,
@@ -270,6 +271,7 @@ fn create_dispatch_task(summary: &str, subagent_type: &str, run_id: &str) -> u64
                 subagent_mode: Some(subagent_type.to_string()),
                 agent: Some(run_id.to_string()),
                 linked_task_id: linked_todo_id(),
+                call: Some(call_id.to_string()),
                 ..Default::default()
             },
         )
@@ -293,7 +295,7 @@ pub fn resolve_fork_session_file(
         .map(Path::to_path_buf)
 }
 
-fn usage_of(value: Option<&Value>) -> Option<TaskUsage> {
+pub(crate) fn usage_of(value: Option<&Value>) -> Option<TaskUsage> {
     let usage = value?.as_object()?;
     let num = |k: &str| usage.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     Some(TaskUsage {
@@ -305,7 +307,7 @@ fn usage_of(value: Option<&Value>) -> Option<TaskUsage> {
     })
 }
 
-fn parse_status(status: &str) -> Option<TaskStatus> {
+pub(crate) fn parse_status(status: &str) -> Option<TaskStatus> {
     Some(match status {
         "pending" => TaskStatus::Pending,
         "in_progress" => TaskStatus::InProgress,
@@ -314,46 +316,6 @@ fn parse_status(status: &str) -> Option<TaskStatus> {
         "cancelled" => TaskStatus::Cancelled,
         _ => return None,
     })
-}
-
-/// Merge a child's task subtree under the dispatching task.
-fn merge_child_task_tree(nodes: Option<&Value>, parent_task_id: u64) {
-    let Some(nodes) = nodes.and_then(Value::as_array) else {
-        return;
-    };
-    let store = task_store();
-    store.batch(|store| {
-        for node in nodes {
-            let created = store.create(
-                node.get("title").and_then(Value::as_str).unwrap_or(""),
-                CreateTaskOptions {
-                    source: match node.get("source").and_then(Value::as_str) {
-                        Some("subagent") => Some(TaskSource::Subagent),
-                        Some("mcp") => Some(TaskSource::Mcp),
-                        _ => None,
-                    },
-                    subagent_mode: node
-                        .get("subagentMode")
-                        .and_then(Value::as_str)
-                        .map(String::from),
-                    parent_task_id: Some(parent_task_id),
-                    ..Default::default()
-                },
-            );
-            store.update(
-                created.id,
-                TaskPatch {
-                    status: node
-                        .get("status")
-                        .and_then(Value::as_str)
-                        .and_then(parse_status),
-                    usage: usage_of(node.get("usage")),
-                    ..Default::default()
-                },
-            );
-            merge_child_task_tree(node.get("children"), created.id);
-        }
-    });
 }
 
 /// A warm run as the TaskResult the shared finish path consumes.
@@ -514,7 +476,8 @@ fn finalize_dispatch_result(
     };
     let data = result.and_then(|r| r.result_data.as_ref());
     let usage = usage_of(data.and_then(|d| d.get("usage")));
-    merge_child_task_tree(data.and_then(|d| d.get("task_tree")), task_id);
+    crate::live_tree::place(run_id, data.and_then(|d| d.get("task_tree")));
+    crate::live_tree::close(run_id);
     if let Some(usage) = &usage {
         task_store().add_agent_stats(
             run_id,
@@ -920,8 +883,8 @@ fn task_parameters() -> Value {
             "description": {"type": "string", "description": "A short (3-5 word) description of the task, shown in the task panel."},
             "prompt": {"type": "string", "description": "The full, self-contained task for the subagent. It cannot see this conversation, so include all needed context, files, and constraints."},
             "subagent_type": {"type": "string", "description": "The name of the specialized agent to delegate to. Must be one of the available agents."},
-            "model": {"type": "string", "description": "Which model the subagent runs on: a category (cheap, fast, standard, capable), or the alias or id of a scoped model (listed in the system prompt when scoped models are set). Omit to use the agent's default model. An explicit model overrides the agent's own `model:`. When scoped models are set, a subagent can only use one of them."},
-            "effort": {"type": "string", "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "description": "Thinking level for the subagent. Overrides the effort of the chosen scoped model; omit to use that model's effort."},
+            "model": {"type": "string", "description": "The kind of work this task is, from the system prompt's Models section: look-up, build or hard. Set it in two cases: `hard` when the same task has already failed twice, and the right kind when this is not the agent's usual work. In every other case, and when there is no Models section, leave it out: the subagent then runs on the model the user chose for its work, or on your own. Other model names are not used."},
+            "effort": {"type": "string", "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "description": "Thinking level for the subagent. Leave this out unless the user asked for a level: the one chosen with the model is then used."},
             "background": {"type": "boolean", "description": "Set true to run non-blocking: you get a short notification when it finishes and pull the full result with AgentOutput; set false to wait and get the answer inline. Defaults to background, unless the agent's definition sets background: false."},
             "resume_task_id": {"type": "string", "description": "Optional. To continue a previous subagent run, pass the label from its result's `resume_task_id:` line (e.g. \"explore#1\"). A raw task_id from an earlier Agent or AgentOutput call also works. The subagent resumes with its full prior transcript and `prompt` is your follow-up instruction."}
         }
@@ -1114,7 +1077,7 @@ async fn execute_task_inner(
     if let Some(provider) = model.as_ref().map(|m| m.provider.clone()) {
         if let Some(exhaustion) = get_provider_exhaustion(&provider) {
             let run_id = new_dispatch_task_id();
-            let task_id = create_dispatch_task(&summary, &subagent_type, &run_id);
+            let task_id = create_dispatch_task(&call_id, &summary, &subagent_type, &run_id);
             register_subagent_dispatch(&run_id, &label);
             task_store().update(
                 task_id,
@@ -1168,9 +1131,6 @@ async fn execute_task_inner(
             tier_base: None,
         },
     );
-    if let Some(error) = &selection.error {
-        return Err(error.clone().into());
-    }
     let model_line = model_line(&selection);
 
     // Resume: continue a previous subagent with its persisted transcript.
@@ -1191,7 +1151,7 @@ async fn execute_task_inner(
         let run_id = new_dispatch_task_id();
         // This run continues the same session, so its label resumes that session too.
         subagent_inbox().bind_label_in(session.as_deref(), &label, &session_id);
-        let task_id = create_dispatch_task(&summary, &subagent_type, &run_id);
+        let task_id = create_dispatch_task(&call_id, &summary, &subagent_type, &run_id);
         register_subagent_dispatch(&run_id, &label);
         set_status(task_id, TaskStatus::InProgress);
         announce_run(&call_id, &run_id, &subagent_type, &on_update);
@@ -1303,7 +1263,7 @@ async fn execute_task_inner(
     let pool_task_id = new_dispatch_task_id();
     // The label is what the model sees; it resumes this run's session.
     subagent_inbox().bind_label_in(session.as_deref(), &label, &pool_task_id);
-    let task_id = create_dispatch_task(&summary, &subagent_type, &pool_task_id);
+    let task_id = create_dispatch_task(&call_id, &summary, &subagent_type, &pool_task_id);
     register_subagent_dispatch(&pool_task_id, &label);
     set_status(task_id, TaskStatus::InProgress);
     announce_run(&call_id, &pool_task_id, &subagent_type, &on_update);

@@ -13,7 +13,7 @@ use hoocode_tui_render::ComponentHandle;
 
 use crate::clearance_card::ClearanceCard;
 use crate::clearance_queue::{PendingClearance, Withdrawn};
-use crate::end_shift::{EndShiftCard, EndShiftJobsCard, ShiftDebrief, ShiftJob};
+use crate::end_shift::{EndShiftCard, EndShiftJobsCard, ShiftDebrief};
 
 use crate::extension_editor::{EditorOutcome, ExtensionEditorComponent};
 use crate::extension_selector::{ExtensionSelectorComponent, SelectorOutcome};
@@ -29,8 +29,9 @@ pub(super) enum ActivePicker {
     /// The session tree, and the leaf it opened on.
     Tree(Rc<RefCell<TreeSelectorComponent>>, Option<String>),
     Fork(Rc<RefCell<UserMessageSelectorComponent>>),
-    Model(Rc<RefCell<ModelSelectorComponent>>),
-    ScopedModels(Rc<RefCell<ScopedModelsSelectorComponent>>),
+    /// A model picker, and the `/model` row it is for.
+    Model(Rc<RefCell<ModelSelectorComponent>>, Option<Work>),
+    Models(Rc<RefCell<ModelsPane>>),
     Settings(Rc<RefCell<SettingsSelectorComponent>>),
     /// The Keys pane: the layer's bindings grouped as prompt, transcript and app.
     Controls(Rc<RefCell<ControlsComponent>>),
@@ -295,12 +296,28 @@ impl Mode {
         self.end_shift_card = None;
         self.end_shift_jobs_card = None;
         let on_done = self.actions.clone();
-        let card = handle(ClearanceCard::new(
+        let run = info.run.clone();
+        let mut card = ClearanceCard::new(
             info,
             Box::new(move |choice| {
                 on_done.borrow_mut().push(Action::ClearanceDone(choice));
             }),
-        ));
+        );
+        // A call from an agent says which one, by the names of the tasks it is
+        // under, and can show it behind the card.
+        if let Some((task, path)) = run.and_then(|run| {
+            let mut panel = self.task_panel.borrow_mut();
+            let list = panel.list();
+            let task = list.task_of_run(&run)?;
+            Some((task.id, list.path_titles(task.id)))
+        }) {
+            let actions = self.actions.clone();
+            card = card.asked_by(
+                path,
+                Box::new(move || actions.borrow_mut().push(Action::ShowAsker(task))),
+            );
+        }
+        let card = handle(card);
         {
             let mut container = self.editor_container.borrow_mut();
             container.clear();
@@ -391,22 +408,19 @@ impl Mode {
         self.dirty.set(true);
     }
 
-    /// `showEndShiftJobs`: the amber card for quitting with satellites up
-    /// (spec §4 c8). `k` brings them down, `l` leaves them, `esc` stays.
+    /// `showEndShiftJobs`: the question before a quit while work runs. `k`
+    /// stops all of it, `l` keeps the shell jobs, `esc` stays.
     /// A pending clearance is denied first, and a plain card already up is
     /// replaced.
-    pub(super) fn show_end_shift_jobs(&mut self, jobs: Vec<ShiftJob>) {
+    pub(super) fn show_end_shift_jobs(&mut self) {
         if let Some(reply) = self.take_pending_clearance() {
             let _ = reply.send(ClearanceChoice::Deny { reason: None });
         }
         self.end_shift_card = None;
         let on_done = self.actions.clone();
-        let card = handle(EndShiftJobsCard::new(
-            jobs,
-            Box::new(move |choice| {
-                on_done.borrow_mut().push(Action::EndShiftJobsDone(choice));
-            }),
-        ));
+        let card = handle(EndShiftJobsCard::new(Box::new(move |choice| {
+            on_done.borrow_mut().push(Action::EndShiftJobsDone(choice));
+        })));
         {
             let mut container = self.editor_container.borrow_mut();
             container.clear();
@@ -417,14 +431,29 @@ impl Mode {
         self.dirty.set(true);
     }
 
-    /// The editor's slot back to the prompt, focused.
+    /// `o` on a permission an agent asks for: the view goes to that agent, or
+    /// back to the main chat when it is there. The card stays up.
+    pub(super) fn show_asker(&mut self, task_id: u64) {
+        if self.inside_task() == Some(task_id) {
+            self.detach();
+        } else {
+            self.open_task(task_id);
+        }
+    }
+
+    /// The editor's slot back to what belongs there: an open permission, else
+    /// the prompt (or the keys of the task the view is inside). It is focused.
     pub(super) fn restore_editor(&mut self) {
+        let shown = match &self.clearance {
+            Some((card, _)) => as_component(card),
+            None => self.prompt_component(),
+        };
         {
             let mut container = self.editor_container.borrow_mut();
             container.clear();
-            container.add_child(self.prompt_component());
+            container.add_child(shown.clone());
         }
-        self.tui.set_focus(Some(self.prompt_component()));
+        self.tui.set_focus(Some(shown));
         self.dirty.set(true);
     }
 

@@ -87,9 +87,9 @@ mod parity {
         };
         let mut c = component("custom_tool", "tool-dot", json!({}), Some(def));
         let lines = lines_of(&mut c, 120);
-        let dot_line = lines.iter().find(|l| l.contains('●')).expect("dot line");
+        let dot_line = lines.iter().find(|l| l.contains('◉')).expect("dot line");
         assert!(dot_line.contains("$ npm run check"));
-        assert!(!lines.iter().any(|l| l.trim() == "●"));
+        assert!(!lines.iter().any(|l| l.trim() == "◉"));
     }
 
     #[test]
@@ -103,11 +103,11 @@ mod parity {
         };
         let mut c = component("custom_tool", "tool-dot-wrap", json!({}), Some(def));
         let lines = lines_of(&mut c, 30);
-        let dot = lines.iter().position(|l| l.contains('●')).unwrap();
+        let dot = lines.iter().position(|l| l.contains('◉')).unwrap();
         assert!(lines[dot].contains("$ cd"));
         let continuation = &lines[dot + 1];
         assert!(continuation.starts_with("  "));
-        assert!(!continuation.contains('●'));
+        assert!(!continuation.contains('◉'));
     }
 
     #[test]

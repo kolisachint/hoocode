@@ -48,7 +48,7 @@ and not yes. A `null` takes the key away from every action of its context: the
 `Global` applies everywhere, with one difference. A `Global` binding to an action
 takes the key only from the other `Global` actions (today, only `app.interrupt`).
 So `{"context": "Global", "bindings": {"escape": "app.interrupt"}}` keeps Esc in the
-pickers, the pinned view and the task panel. A `Global` `null` still removes the
+pickers, the pinned view and the task pane. A `Global` `null` still removes the
 key in every context.
 
 ## Which binding wins
@@ -153,6 +153,22 @@ them all when one is open. It works from the prompt and does not move the focus.
 A block with nothing to open is left alone. The focus is not saved, so a resumed
 session opens collapsed.
 
+## Tasks
+
+Everything that runs shows above the prompt with a number.
+
+- **Ctrl+X** and a number (`app.tasks.go1` to `app.tasks.go9`) goes into that task.
+  **Ctrl+X 0** (`app.tasks.main`) goes back to the main chat.
+- **Esc** inside a task goes up one level (`app.inside.up`), **Tab** goes to the next task
+  beside it (`app.inside.next`), and **x** twice stops it (`app.inside.stop`). Inside a shell job,
+  **y** copies its output (`app.inside.copy`).
+- **Up** on the prompt's first line opens the list. There **Right** shows what is inside a row
+  (`app.panel.unfold`), **Left** folds it (`app.panel.fold`), **Enter** goes in, **x** twice stops
+  it, and **Esc** goes back.
+- **Esc** at the prompt stops the reply. Agents in the background go on.
+  **Ctrl+X x** (`app.tasks.stopAll`) stops them all. Shell jobs go on.
+- **Ctrl+X g** (`app.panel.focus`) hides or shows the list.
+
 ## The approval card
 
 When a tool asks for permission, the card at the prompt answers to these keys
@@ -184,10 +200,8 @@ These can be rebound like any other key:
   (`app.subagent.view`, `app.subagent.resume`, context `Subagent`). **r** is still
   rename everywhere else.
 - **Space** toggles the picked row in settings (`app.settings.toggle`). With a non-empty search, Space types into the search instead.
-- **c** cycles the category of the selected model in the scoped models picker
-  (`app.models.category`). The hint row shows its key.
-- **i** tags the selected model as the image model in the scoped models picker
-  (`app.models.image`), or untags it. Only a verified image model takes the tag.
+- **e** changes the effort of the picked row in `/model` (`app.models.effort`), and
+  **x** forgets its model (`app.models.reset`).
 
 ## Terminals
 

@@ -152,7 +152,7 @@ fn reserve(
         }
     };
     if let Some(store) = rows {
-        publish_start(store, &claim.key, prompt, model);
+        publish_start(store, &claim.key, call_id, prompt, model);
     }
     claim
 }
@@ -207,7 +207,7 @@ fn short_title(prompt: &str) -> String {
     }
 }
 
-fn publish_start(store: &TaskStore, key: &str, prompt: &str, model: &str) {
+fn publish_start(store: &TaskStore, key: &str, call: &str, prompt: &str, model: &str) {
     store.upsert_keyed(
         key,
         &short_title(prompt),
@@ -215,6 +215,7 @@ fn publish_start(store: &TaskStore, key: &str, prompt: &str, model: &str) {
             source: Some(TaskSource::Image),
             key: Some(key.to_owned()),
             subagent_mode: Some(model.to_owned()),
+            call: Some(call.to_owned()),
             ..Default::default()
         },
         TaskPatch {
@@ -423,13 +424,13 @@ async fn generate(
     let entry = image_model(&model.provider, &model.id).ok_or_else(|| {
         Failure::plain(
             Reason::Error,
-            format!("{key} is not verified for images. Ask the user to tag another image model in /scoped-models."),
+            format!("{key} is not verified for images. Ask the user to pick another picture model in /model."),
         )
     })?;
     if canonical.action == Action::Edit && !entry.edit {
         return Err(Failure::plain(
             Reason::Error,
-            format!("{key} is not verified for editing. Ask the user to tag another image model in /scoped-models."),
+            format!("{key} is not verified for editing. Ask the user to pick another picture model in /model."),
         ));
     }
 

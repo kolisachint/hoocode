@@ -1778,6 +1778,26 @@ fn run_print_body(
             }
         })
     });
+    // What this subagent starts itself, so every level above it can draw it.
+    let _tree = is_subagent.then(|| {
+        let tx = tx.clone();
+        hoocode_code_subagents::live_tree::TreeReporter::start(move |tree| {
+            tx.send(json_line(&tree)).is_ok()
+        })
+    });
+    // And the events of a run below it, while the person looks into that run.
+    if is_subagent {
+        use hoocode_code_subagents::{live, run_request};
+        let tx = tx.clone();
+        hoocode_code_subagents::instance::set_live_sink(Some(live::LiveSink {
+            throttle: live::DELTA_THROTTLE,
+            send: Arc::new(move |run, event| {
+                if run_request::is_watched(&run) {
+                    let _ = tx.send(json_line(&run_request::event_line(&run, &event)));
+                }
+            }),
+        }));
+    }
     drop(tx);
     // SA-12: a root detached run enforces its own limits (no parent reaps it). It is not
     // a subagent child, which may inherit `HOOCODE_DETACHED`.
@@ -1933,9 +1953,8 @@ fn run_print_body(
         );
         // This subagent's own task subtree, for the parent to render below
         // the dispatching task.
-        let tree = hoocode_code_subagents::result::build_task_forest(
-            &hoocode_code_task_store::task_store().list(),
-        );
+        let store = hoocode_code_task_store::task_store();
+        let tree = hoocode_code_subagents::live_tree::work_forest(&store.list(), &store.agents());
         if !tree.is_empty() {
             result.task_tree = Some(tree);
         }

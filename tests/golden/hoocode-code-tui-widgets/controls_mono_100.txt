@@ -1,7 +1,16 @@
-┌─ Keys ─ ?   plain   ctrl   leader   alt  139 bindings · 26 shown ────────────────────────────────┐
+┌─ Keys ─ ?   plain   ctrl   leader   alt  145 bindings · 34 shown ────────────────────────────────┐
 │ Prompt                                                                                           │
+│   ctrl+x 0      Go to the main chat                                                              │
+│   ctrl+x 1      Go to task 1                                                                     │
+│   ctrl+x 2      Go to task 2                                                                     │
+│   ctrl+x 3      Go to task 3                                                                     │
+│   ctrl+x 4      Go to task 4                                                                     │
+│   ctrl+x 5      Go to task 5                                                                     │
+│   ctrl+x 6      Go to task 6                                                                     │
+│   ctrl+x 7      Go to task 7                                                                     │
+│   ctrl+x 8      Go to task 8                                                                     │
+│   ctrl+x 9      Go to task 9                                                                     │
 │   ctrl+x ?      Show keyboard shortcuts                                                          │
-│   ctrl+x L      Cycle task panel view backward                                                   │
 │   ctrl+x M      Cycle to previous model                                                          │
 │   ctrl+x T      Cycle thinking level backward                                                    │
 │   ctrl+x a      Cycle agent mode backward                                                        │
@@ -13,13 +22,12 @@
 │   ctrl+x f      Queue follow-up message                                                          │
 │   ctrl+x h      Resume a session from history                                                    │
 │   ctrl+x k      Show keyboard shortcuts                                                          │
-│   ctrl+x l      Cycle task panel tab (Plan → Agents → Shell → Schedule → MCP)                    │
 │   ctrl+x m      Cycle to next model                                                              │
-│   ctrl+x n      Attach to the subagent run of the last Agent block (read-only)                   │
 │   ctrl+x r      Record voice and transcribe into the editor                                      │
 │   ctrl+x s      Open settings                                                                    │
 │   ctrl+x t      Cycle thinking level (off → … → high)                                            │
 │   ctrl+x w      Change working directory (move to another repo without quitting)                 │
+│   ctrl+x x      Stop all agents (shell jobs go on)                                               │
 │   ctrl+x y      Yank pop                                                                         │
 │   ctrl+x z      Redo                                                                             │
 │ Block focused (pinned, prompt empty)                                                             │
@@ -28,8 +36,9 @@
 │   ctrl+x u  Focus the newest tool block and pin the view                                         │
 │ Picker or pane, empty filter                                                                     │
 │ Blocking dialog, empty reply                                                                     │
-│ Task panel focused                                                                               │
-│   ctrl+x g  Show or hide the task panel                                                          │
+│ Task pane open                                                                                   │
+│   ctrl+x g  Show or hide the task pane                                                           │
+│ Inside an agent or a shell job                                                                   │
 │ ▏ filter                                                                                         │
 │ tab layer · esc close                                                                            │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘

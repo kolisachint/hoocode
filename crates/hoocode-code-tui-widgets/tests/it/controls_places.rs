@@ -8,12 +8,13 @@ use hoocode_tui_render::Component;
 
 use crate::support::lock;
 
-const PLACES: [&str; 5] = [
+const PLACES: [&str; 6] = [
     "Prompt",
     "Block focused (pinned, prompt empty)",
     "Picker or pane, empty filter",
     "Blocking dialog, empty reply",
-    "Task panel focused",
+    "Task pane open",
+    "Inside an agent or a shell job",
 ];
 
 /// The pane's text on the plain layer (`tab` three times from the default ctrl).
@@ -47,7 +48,7 @@ fn section(text: &str, place: &str) -> String {
 }
 
 #[test]
-fn the_five_groups_appear_in_table_order() {
+fn the_groups_appear_in_table_order() {
     let _g = lock();
     for width in [80, 100] {
         let text = plain_layer(width);

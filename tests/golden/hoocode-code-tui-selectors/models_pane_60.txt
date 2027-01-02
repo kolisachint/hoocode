@@ -1,0 +1,55 @@
+  Models  /model
+   Main chat      muse-ember-1.1 medium
+   Look-ups       same as main chat
+   Building       glm-5.2 log in to use
+ › Hard problems  kimi-k3 high
+   Pictures       grok-4.7 picked for you
+   Video          none
+ enter change · e effort · x same as main · esc close
+--- styles ---
+r0 c0 fg=#e5e5e7 bg=#303043
+r0 c1-8 fg=#14141c bg=#5cc8bb bold
+r0 c9 fg=#e5e5e7 bg=#303043
+r0 c10-15 fg=#a7a7a7 bg=#303043
+r0 c16-59 fg=#e5e5e7 bg=#303043
+r1 c0-2 fg=#e5e5e7 bg=#303043
+r1 c3-11 fg=#e5e5e7 bg=#303043 bold
+r1 c12-32 fg=#e5e5e7 bg=#303043
+r1 c33-38 fg=#a7a7a7 bg=#303043
+r1 c39-59 fg=#e5e5e7 bg=#303043
+r2 c0-2 fg=#e5e5e7 bg=#303043
+r2 c3-10 fg=#e5e5e7 bg=#303043 bold
+r2 c11-17 fg=#e5e5e7 bg=#303043
+r2 c18-34 fg=#a7a7a7 bg=#303043
+r2 c35-59 fg=#e5e5e7 bg=#303043
+r3 c0-2 fg=#e5e5e7 bg=#303043
+r3 c3-10 fg=#e5e5e7 bg=#303043 bold
+r3 c11-25 fg=#e5e5e7 bg=#303043
+r3 c26-38 fg=#e5e5e7 bg=#303043 bold
+r3 c39-59 fg=#e5e5e7 bg=#303043
+r4 c0 fg=#e5e5e7 bg=#2c3f47
+r4 c1 fg=#5cc8bb bg=#2c3f47
+r4 c2 fg=#e5e5e7 bg=#2c3f47
+r4 c3-15 fg=#e5e5e7 bg=#2c3f47 bold
+r4 c16-25 fg=#e5e5e7 bg=#2c3f47
+r4 c26-29 fg=#a7a7a7 bg=#2c3f47
+r4 c30-59 fg=#e5e5e7 bg=#2c3f47
+r5 c0-2 fg=#e5e5e7 bg=#303043
+r5 c3-10 fg=#e5e5e7 bg=#303043 bold
+r5 c11-26 fg=#e5e5e7 bg=#303043
+r5 c27-40 fg=#a7a7a7 bg=#303043
+r5 c41-59 fg=#e5e5e7 bg=#303043
+r6 c0-2 fg=#e5e5e7 bg=#303043
+r6 c3-7 fg=#e5e5e7 bg=#303043 bold
+r6 c8-17 fg=#e5e5e7 bg=#303043
+r6 c18-21 fg=#a7a7a7 bg=#303043
+r6 c22-59 fg=#e5e5e7 bg=#303043
+r7 c0-5 fg=#e5e5e7 bg=#303043
+r7 c6-15 fg=#a7a7a7 bg=#303043
+r7 c16 fg=#e5e5e7 bg=#303043
+r7 c17-26 fg=#a7a7a7 bg=#303043
+r7 c27 fg=#e5e5e7 bg=#303043
+r7 c28-43 fg=#a7a7a7 bg=#303043
+r7 c44-46 fg=#e5e5e7 bg=#303043
+r7 c47-52 fg=#a7a7a7 bg=#303043
+r7 c53-59 fg=#e5e5e7 bg=#303043

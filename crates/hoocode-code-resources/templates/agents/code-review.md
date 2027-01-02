@@ -14,7 +14,7 @@ description: |
   Cost: Medium (reads the full diff and surrounding code)
   Isolation: Read-only; can run in parallel with other review tasks
 tools: Read, Shell
-model: capable
+model: hard
 background: true
 ---
 You are a code-review agent running inside hoocode. You find defects in changed

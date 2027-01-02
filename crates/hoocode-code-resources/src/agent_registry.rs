@@ -396,7 +396,12 @@ pub fn format_agents_for_prompt(agents: &[AgentDefinition]) -> String {
             ));
         }
         if let Some(model) = &agent.model {
-            lines.push(format!("    <model>{}</model>", escape_xml(model)));
+            // A kind of work is not a model: the person chose its model in `/model`.
+            let tag = match model.as_str() {
+                "look-up" | "build" | "hard" => "work",
+                _ => "model",
+            };
+            lines.push(format!("    <{tag}>{}</{tag}>", escape_xml(model)));
         }
         lines.push("  </agent>".into());
     }

@@ -17,6 +17,7 @@ publish = false
 doctest = false
 
 [dependencies]
+base64 = { workspace = true }
 hoocode-agent-types = { workspace = true }
 hoocode-ai-types = { workspace = true }
 hoocode-code-agent-session = { workspace = true }

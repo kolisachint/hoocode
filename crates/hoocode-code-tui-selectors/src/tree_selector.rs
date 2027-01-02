@@ -15,14 +15,18 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Datelike, Local, Timelike};
+use hoocode_agent_types::injected_summary;
 use hoocode_code_session::SessionTreeNode;
 use hoocode_code_settings::TreeFilterMode;
 use hoocode_code_tui_keybindings::{key_hint_text, key_pair_hint, key_text};
 use hoocode_code_tui_theme::style_input;
 use hoocode_code_tui_widgets::console::{help_rows, hints, query_row, Console};
+use hoocode_code_tui_widgets::tool_execution::shell_exit_code;
+use hoocode_code_tui_widgets::trajectory::diff_stats;
 use hoocode_tui_components::{Input, PickerCursor};
+use hoocode_tui_glyphs::status;
 use hoocode_tui_keys::{get_keybindings, matches_key};
-use hoocode_tui_ratatui::{bold, italic, Line, Palette, Span};
+use hoocode_tui_ratatui::{bold, Line, Palette, Span};
 use hoocode_tui_render::Component;
 use serde_json::Value;
 
@@ -119,6 +123,17 @@ fn extract_content(content: Option<&Value>) -> String {
     }
 }
 
+/// What a message that hoocode wrote itself reports (an agent's result, a shell
+/// job that ended). `None` for one that the person typed.
+fn reported(message: &Value) -> Option<String> {
+    let content = message.get("content")?;
+    let text = content.as_str().or_else(|| {
+        let blocks = content.as_array()?;
+        blocks.iter().find_map(|block| str_field(block, "text"))
+    })?;
+    injected_summary(text)
+}
+
 /// `hasTextContent`.
 fn has_text_content(content: Option<&Value>) -> bool {
     match content {
@@ -132,71 +147,125 @@ fn has_text_content(content: Option<&Value>) -> bool {
 }
 
 /// `s.replace(/[\n\t]/g, " ").trim()`.
+/// The text blocks of a content value, whole.
+fn extract_all(content: Option<&Value>) -> String {
+    match content {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Array(blocks)) => blocks
+            .iter()
+            .filter(|block| str_field(block, "type") == Some("text"))
+            .filter_map(|block| str_field(block, "text"))
+            .collect(),
+        _ => String::new(),
+    }
+}
+
+/// The longest target a tool call's row shows.
+const TARGET_MAX: usize = 34;
+
+/// `text` cut to `max` characters, with `…` when it was longer.
+fn js_slice_end(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(max - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
 fn normalize(s: &str) -> String {
     s.replace(['\n', '\t'], " ").trim().to_string()
 }
 
-/// `formatToolCall`: a one-line summary of a tool call.
-fn format_tool_call(name: &str, args: &Value) -> String {
-    let shorten = |p: String| -> String { hoocode_home::shorten_path(&p) };
-    // `String(args.x || "")`: a missing or empty value is "".
-    let arg = |key: &str| -> String {
-        match args.get(key) {
-            None | Some(Value::Null) | Some(Value::Bool(false)) => String::new(),
-            Some(Value::String(s)) => s.clone(),
-            Some(Value::Number(n)) if n.as_f64() == Some(0.0) => String::new(),
-            Some(other) => other.to_string(),
-        }
-    };
+/// A row's first word, in the column every row's text starts after.
+fn word(word: &str) -> String {
+    format!("{word:<8}")
+}
+
+/// What a tool call acted on, as its chat row names it: the file with its
+/// lines, the command, the agent and its task.
+fn call_target(name: &str, args: &Value) -> String {
+    let arg = |key: &str| str_field(args, key).unwrap_or("");
     let path = || {
-        let p = arg("path");
-        shorten(if p.is_empty() { arg("file_path") } else { p })
+        let path = if arg("path").is_empty() {
+            arg("file_path")
+        } else {
+            arg("path")
+        };
+        hoocode_home::shorten_path(path)
     };
     match name {
         "Read" => {
-            let mut display = path();
+            let mut target = path();
             let offset = args.get("offset").and_then(Value::as_i64);
             let limit = args.get("limit").and_then(Value::as_i64);
             if offset.is_some() || limit.is_some() {
                 let start = offset.unwrap_or(1);
-                display.push_str(&format!(":{start}"));
-                if let Some(limit) = limit {
-                    let end = start + limit - 1;
-                    if end != 0 {
-                        display.push_str(&format!("-{end}"));
-                    }
+                target.push_str(&format!(":{start}"));
+                if let Some(limit) = limit.filter(|limit| start + limit > 1) {
+                    target.push_str(&format!("-{}", start + limit - 1));
                 }
             }
-            format!("[read: {display}]")
+            target
         }
-        "Write" => format!("[write: {}]", path()),
-        "Edit" => format!("[edit: {}]", path()),
-        "Shell" => {
-            let raw = arg("command");
-            let cmd = js_slice(normalize(&raw).as_str(), 50);
-            format!(
-                "[bash: {cmd}{}]",
-                if js_len(&raw) > 50 { "..." } else { "" }
-            )
-        }
-        "CodeSearch" => {
-            let glob = arg("glob");
-            let glob = if glob.is_empty() {
-                String::new()
-            } else {
-                format!(" in {}", shorten(glob))
-            };
-            format!("[CodeSearch: {}{glob}]", arg("query"))
-        }
+        "Write" | "Edit" => path(),
+        "Shell" => normalize(arg("command")),
+        "Agent" => normalize(arg("description")),
+        "Image" | "Video" => normalize(arg("prompt")),
         _ => {
-            let json = args.to_string();
-            format!(
-                "[{name}: {}{}]",
-                js_slice(&json, 40),
-                if js_len(&json) > 40 { "..." } else { "" }
-            )
+            let first = args.as_object().and_then(|args| {
+                args.values()
+                    .find_map(|value| value.as_str().filter(|text| !text.is_empty()))
+            });
+            normalize(first.unwrap_or(""))
         }
     }
+}
+
+/// How a tool call ended, where its chat row says so: `+2 −1`, `exit 0`.
+fn call_fact(name: &str, message: &Value, failed: bool) -> String {
+    match name {
+        "Edit" if !failed => message["details"]["diff"]
+            .as_str()
+            .map(|diff| {
+                let (added, removed) = diff_stats(diff);
+                format!("+{added} −{removed}")
+            })
+            .unwrap_or_default(),
+        "Shell" if failed => shell_exit_code(&extract_all(message.get("content")))
+            .map_or_else(|| "failed".to_string(), |code| format!("exit {code}")),
+        // A job that went on by itself has no end here.
+        "Shell" if message["details"].get("taskId").is_some() => "background".to_string(),
+        "Shell" => "exit 0".to_string(),
+        _ if failed => "failed".to_string(),
+        _ => String::new(),
+    }
+}
+
+/// A tool call's row: `● Read src/cart.ts`, `⊗ Shell npm test  exit 1`.
+fn tool_spans(
+    name: &str,
+    target: &str,
+    fact: &str,
+    failed: bool,
+    pal: &Palette,
+) -> Vec<Span<'static>> {
+    let (mark, style) = if failed {
+        (status::FAILED_STR, pal.err())
+    } else {
+        (status::DONE_STR, pal.ok())
+    };
+    let mut spans = vec![
+        Span::styled(format!("  {mark} "), style),
+        Span::styled(name.to_string(), pal.ink()),
+    ];
+    if !target.is_empty() {
+        // A long command is cut, so that how it ended still shows.
+        spans.push(Span::raw(format!(" {}", js_slice_end(target, TARGET_MAX))));
+    }
+    if !fact.is_empty() {
+        spans.push(Span::styled(format!("  {fact}"), pal.dim()));
+    }
+    spans
 }
 
 /// `formatLabelTimestamp`: the time today, the date this year, else with the year.
@@ -539,7 +608,9 @@ impl TreeList {
         }
         let settings_entry = Self::is_settings_entry(entry);
         let passes = match self.filter_mode {
-            TreeFilterMode::UserOnly => message_role(entry) == Some("user"),
+            TreeFilterMode::UserOnly => {
+                message_role(entry) == Some("user") && reported(&entry["message"]).is_none()
+            }
             TreeFilterMode::NoTools => !settings_entry && message_role(entry) != Some("toolResult"),
             TreeFilterMode::LabeledOnly => node.label.is_some(),
             TreeFilterMode::All => true,
@@ -773,127 +844,112 @@ impl TreeList {
             node.label = label;
         }
     }
-    /// `getEntryDisplayText`.
     /// One entry's content (the console adds the `›` marker or gutter and
-    /// the selection band): the same text as the old string renderer, as
-    /// [`Palette`] spans. The selected row reads bold.
+    /// the selection band), in the chat's own words: `You`, `Reply`, and a tool
+    /// call as its chat row. The selected row reads bold.
     fn entry_line(&self, n: usize, selected: bool) -> Line<'static> {
         let pal = Palette::current();
         let entry = &self.nodes[n].entry;
+        let note = |kind: &str, text: &str| {
+            vec![
+                Span::styled(word(kind), pal.dim()),
+                Span::styled(normalize(text), pal.dim()),
+            ]
+        };
         let mut spans: Vec<Span<'static>> = match entry_type(entry) {
             "message" => {
                 let message = &entry["message"];
                 match str_field(message, "role").unwrap_or("") {
-                    "user" => vec![
-                        Span::styled(format!("{:<11}", "user"), pal.ink()),
-                        Span::raw(normalize(&extract_content(message.get("content")))),
-                    ],
+                    "user" => match reported(message) {
+                        Some(report) => note("Report", &report),
+                        None => vec![
+                            Span::styled(word("You"), pal.ink()),
+                            Span::raw(normalize(&extract_content(message.get("content")))),
+                        ],
+                    },
                     "assistant" => {
                         let text = normalize(&extract_content(message.get("content")));
-                        let mut spans =
-                            vec![Span::styled(format!("{:<11}", "assistant"), pal.ink())];
+                        let mut spans = vec![Span::styled(word("Reply"), pal.ink())];
                         if !text.is_empty() {
                             spans.push(Span::raw(text));
                         } else if str_field(message, "stopReason") == Some("aborted") {
-                            spans.push(Span::styled("(aborted)".to_string(), pal.dim()));
+                            spans.push(Span::styled("stopped".to_string(), pal.dim()));
                         } else if let Some(err) =
                             str_field(message, "errorMessage").filter(|e| !e.is_empty())
                         {
                             spans.push(Span::styled(js_slice(&normalize(err), 80), pal.err()));
                         } else {
-                            spans.push(Span::styled("(no content)".to_string(), pal.dim()));
+                            spans.push(Span::styled("no text".to_string(), pal.dim()));
                         }
                         spans
                     }
                     "toolResult" => {
                         let call =
                             str_field(message, "toolCallId").and_then(|id| self.tool_calls.get(id));
-                        match call {
-                            Some((name, args)) => {
-                                vec![Span::styled(format_tool_call(name, args), pal.dim())]
-                            }
-                            None => vec![Span::styled(
-                                format!("[{}]", str_field(message, "toolName").unwrap_or("tool")),
-                                pal.dim(),
-                            )],
-                        }
+                        let (name, target) = match call {
+                            Some((name, args)) => (name.as_str(), call_target(name, args)),
+                            None => (
+                                str_field(message, "toolName").unwrap_or("Tool"),
+                                String::new(),
+                            ),
+                        };
+                        let failed = message["isError"].as_bool() == Some(true);
+                        tool_spans(
+                            name,
+                            &target,
+                            &call_fact(name, message, failed),
+                            failed,
+                            &pal,
+                        )
                     }
-                    "bashExecution" => vec![Span::styled(
-                        format!(
-                            "[bash]: {}",
-                            normalize(str_field(message, "command").unwrap_or(""))
-                        ),
-                        pal.dim(),
-                    )],
-                    role => vec![Span::styled(format!("[{role}]"), pal.dim())],
+                    "bashExecution" => {
+                        let code = message["exitCode"].as_i64();
+                        let fact = code.map_or(String::new(), |code| format!("exit {code}"));
+                        let command = normalize(str_field(message, "command").unwrap_or(""));
+                        tool_spans("Shell", &command, &fact, code.unwrap_or(0) != 0, &pal)
+                    }
+                    role => note("Note", role),
                 }
             }
             "custom_message" => {
-                let content = match entry.get("content") {
-                    Some(Value::String(s)) => s.clone(),
-                    Some(Value::Array(blocks)) => blocks
-                        .iter()
-                        .filter(|b| str_field(b, "type") == Some("text"))
-                        .filter_map(|b| str_field(b, "text"))
-                        .collect(),
-                    _ => String::new(),
-                };
-                vec![
-                    Span::styled(
-                        format!("[{}]: ", str_field(entry, "customType").unwrap_or("")),
-                        pal.legacy("customMessageLabel"),
-                    ),
-                    Span::raw(normalize(&content)),
-                ]
+                let text = extract_all(entry.get("content"));
+                // An agent's report opens with its own row.
+                let first = text.lines().find(|line| !line.trim().is_empty());
+                let first = first.unwrap_or("").trim_start_matches(['›', ' ']);
+                note("Note", first)
             }
             "compaction" => {
                 let before = entry
                     .get("tokensBefore")
                     .and_then(Value::as_f64)
                     .unwrap_or(0.0);
-                vec![Span::styled(
-                    format!("[compaction: {}k tokens]", (before / 1000.0).round() as i64),
-                    pal.legacy("borderAccent"),
-                )]
+                note(
+                    "Summary",
+                    &format!(
+                        "of everything above · {}k tokens",
+                        (before / 1000.0).round() as i64
+                    ),
+                )
             }
-            "branch_summary" => vec![
-                Span::styled("[branch summary]: ".to_string(), pal.dim()),
-                Span::raw(normalize(str_field(entry, "summary").unwrap_or(""))),
-            ],
-            "model_change" => vec![Span::styled(
-                format!("[model: {}]", str_field(entry, "modelId").unwrap_or("")),
-                pal.dim(),
-            )],
-            "thinking_level_change" => vec![Span::styled(
-                format!(
-                    "[thinking: {}]",
-                    str_field(entry, "thinkingLevel").unwrap_or("")
+            "branch_summary" => note(
+                "Summary",
+                &format!(
+                    "of another branch · {}",
+                    str_field(entry, "summary").unwrap_or("")
                 ),
-                pal.dim(),
-            )],
-            "custom" => vec![Span::styled(
-                format!("[custom: {}]", str_field(entry, "customType").unwrap_or("")),
-                pal.dim(),
-            )],
-            "label" => vec![Span::styled(
-                format!(
-                    "[label: {}]",
-                    str_field(entry, "label").unwrap_or("(cleared)")
-                ),
-                pal.dim(),
-            )],
-            "session_info" => match str_field(entry, "name").filter(|n| !n.is_empty()) {
-                Some(name) => vec![
-                    Span::styled("[title: ".to_string(), pal.dim()),
-                    Span::styled(name.to_string(), pal.dim()),
-                    Span::styled("]".to_string(), pal.dim()),
-                ],
-                None => vec![
-                    Span::styled("[title: ".to_string(), pal.dim()),
-                    Span::styled("empty".to_string(), italic(pal.dim())),
-                    Span::styled("]".to_string(), pal.dim()),
-                ],
-            },
+            ),
+            "model_change" => note("Model", str_field(entry, "modelId").unwrap_or("")),
+            "thinking_level_change" => {
+                note("Effort", str_field(entry, "thinkingLevel").unwrap_or(""))
+            }
+            "custom" => note("Note", str_field(entry, "customType").unwrap_or("")),
+            "label" => note("Label", str_field(entry, "label").unwrap_or("removed")),
+            "session_info" => note(
+                "Name",
+                str_field(entry, "name")
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or("removed"),
+            ),
             _ => Vec::new(),
         };
         if selected {
@@ -1018,6 +1074,10 @@ impl TreeList {
             TreeFilterMode::All => "everything",
             TreeFilterMode::Default => "",
         };
+        let last = self.filtered_nodes.last().map(|n| &self.nodes[n.node].id);
+        if self.search_query.is_empty() && last.is_some() && last == self.current_leaf_id.as_ref() {
+            text.push_str(" · you are at the end");
+        }
         if !filter.is_empty() {
             text.push_str(" · ");
             text.push_str(filter);
@@ -1081,6 +1141,9 @@ impl TreeList {
         }
         let mut content = self.entry_line(flat.node, selected);
         spans.append(&mut content.spans);
+        if self.current_leaf_id.as_deref() == Some(node.id.as_str()) {
+            spans.push(Span::styled("  you are here".to_string(), pal.dim()));
+        }
         Line::from(spans)
     }
 
@@ -1117,47 +1180,36 @@ impl TreeList {
             .unwrap_or_default()
     }
 
-    /// The selected entry's detail column: its kind and place in the list
-    /// (`you are here` on the live node), then the entry's text.
+    /// The selected entry's detail column: its name and place in the list,
+    /// then the entry's text.
     fn detail_rows(&self) -> Vec<Line<'static>> {
         let pal = Palette::current();
         let Some(flat) = self.filtered_nodes.get(self.cursor.selected()) else {
             return Vec::new();
         };
-        let node = &self.nodes[flat.node];
-        let is_message = entry_type(&node.entry) == "message";
-        let kind = if is_message {
-            str_field(&node.entry["message"], "role")
-                .unwrap_or("message")
-                .to_string()
-        } else {
-            entry_type(&node.entry).replace('_', " ")
-        };
-        let mut head = vec![
-            Span::styled(kind.clone(), pal.ink()),
+        let mut body = self.entry_line(flat.node, false);
+        // A tool call's row starts with its mark: its name is the next part.
+        let at = body
+            .spans
+            .iter()
+            .position(|span| span.content.trim().chars().any(char::is_alphanumeric));
+        let kind = at.map_or(String::new(), |at| {
+            let kind = body.spans[at].content.trim().to_string();
+            // The name is in the heading: the body keeps the rest.
+            body.spans.drain(..=at);
+            kind
+        });
+        let head = vec![
+            Span::styled(kind, pal.ink()),
             Span::styled(
                 format!(
-                    "  {} {} of {}",
-                    if is_message { "message" } else { "entry" },
+                    "  entry {} of {}",
                     self.cursor.selected() + 1,
                     self.filtered_nodes.len()
                 ),
                 pal.dim(),
             ),
         ];
-        if self.current_leaf_id.as_deref() == Some(node.id.as_str()) {
-            head.push(Span::styled(" · you are here".to_string(), pal.dim()));
-        }
-        let mut body = self.entry_line(flat.node, false);
-        // The kind is in the heading: a message's body keeps its text alone.
-        if is_message
-            && body
-                .spans
-                .first()
-                .is_some_and(|span| span.content.trim_end() == kind)
-        {
-            body.spans.remove(0);
-        }
         vec![Line::from(head), body]
     }
 

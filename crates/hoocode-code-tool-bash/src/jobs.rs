@@ -14,6 +14,7 @@
 //! while it runs. The panel's Abort stops the job without waiting. Job ids are
 //! unique within the process, so rows of two sessions never share a key.
 
+use crate::{sanitize_binary_output, strip_ansi};
 use std::fs::OpenOptions;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -473,6 +474,24 @@ pub fn read_log(path: &Path, state: JobState, since: Option<u64>) -> Result<JobR
         state,
         open: state.is_running(),
     })
+}
+
+/// How much of a log's end is read for its last line.
+const LAST_LINE_BYTES: u64 = 2048;
+
+/// The last line of a log that says something, without escape sequences and
+/// with what a carriage return wrote over left out. `None` when it has none.
+pub fn last_log_line(path: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(size.saturating_sub(LAST_LINE_BYTES)))
+        .ok()?;
+    let mut buf = Vec::new();
+    file.take(LAST_LINE_BYTES).read_to_end(&mut buf).ok()?;
+    String::from_utf8_lossy(&buf)
+        .rsplit(['\n', '\r'])
+        .map(|line| sanitize_binary_output(&strip_ansi(line)).trim().to_string())
+        .find(|line| !line.is_empty())
 }
 
 /// Whether a job of this process may still write to `log_path`: the job runs,

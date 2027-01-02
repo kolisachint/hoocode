@@ -452,18 +452,18 @@ pub fn pick_image_model(entries: &[ScopedEntry], available: &[Model]) -> Result<
     else {
         if available.iter().any(|m| m.provider == provider) {
             return Err(format!(
-                "The image model {} is not in the model list. Pick another in /scoped-models.",
+                "The image model {} is not in the model list. Pick another in /model.",
                 entry.model
             ));
         }
         return Err(format!(
-            "No login for {provider}, which the image model {} needs. Use /login for {provider}, or pick another image model in /scoped-models.",
+            "No login for {provider}, which the image model {} needs. Use /login for {provider}, or pick another picture model in /model.",
             entry.model
         ));
     };
     if hoocode_ai_models::image_model(provider, id).is_none() {
         return Err(format!(
-            "{} is not verified for images. Pick a verified model in /settings (Tools, Image) or /scoped-models.",
+            "{} is not verified for images. Pick a verified model in /settings (Tools, Image) or /model.",
             entry.model
         ));
     }
@@ -495,18 +495,18 @@ pub fn pick_video_model(entries: &[ScopedEntry], available: &[Model]) -> Result<
     else {
         if available.iter().any(|m| m.provider == provider) {
             return Err(format!(
-                "The video model {} is not in the model list. Pick another in /scoped-models.",
+                "The video model {} is not in the model list. Pick another in /model.",
                 entry.model
             ));
         }
         return Err(format!(
-            "No login for {provider}, which the video model {} needs. Use /login for {provider}, or pick another video model in /scoped-models.",
+            "No login for {provider}, which the video model {} needs. Use /login for {provider}, or pick another video model in /model.",
             entry.model
         ));
     };
     if hoocode_ai_models::video_model(provider, id).is_none() {
         return Err(format!(
-            "{} is not verified for video. Pick a verified model in /settings (Tools, Video) or /scoped-models.",
+            "{} is not verified for video. Pick a verified model in /settings (Tools, Video) or /model.",
             entry.model
         ));
     }

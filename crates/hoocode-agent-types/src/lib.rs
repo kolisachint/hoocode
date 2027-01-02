@@ -11,7 +11,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 pub mod injected;
-pub use injected::{is_injected_message, parse_fallback_header, JOB_WAKE_MESSAGE};
+pub use injected::{
+    injected_summary, is_injected_message, parse_background_result, parse_fallback_header,
+    BackgroundVerdict, JOB_WAKE_MESSAGE,
+};
 pub mod tool_origin;
 pub use tool_origin::{
     collision_notices, shell_is_read_only, upgrade_allow_list, valid_plugin_tool_name, Collision,
@@ -846,6 +849,9 @@ pub struct AgentLoopConfig {
         Option<Box<dyn Fn(AgentToolCall) -> Option<String> + Send + Sync>>,
     /// Shared so detached background tasks can report when they settle.
     pub on_background_task_count_change: Option<std::sync::Arc<dyn Fn(usize) + Send + Sync>>,
+    /// Called with `true` when a run has nothing left to do but wait for its
+    /// background calls, and with `false` when it goes on.
+    pub on_background_wait: Option<std::sync::Arc<dyn Fn(bool) + Send + Sync>>,
     /// Woken when a steering or follow-up message is queued. A run idling on
     /// background work wakes on it, so a user prompt does not wait for a
     /// background subagent or job to finish.
@@ -893,6 +899,9 @@ pub struct AgentLoopConfig {
         >,
     >,
     pub signal: Option<hoocode_ai_types::AbortSignal>,
+    /// The signal background calls run under. They outlive the reply that started
+    /// them, so stopping the reply (`signal`) leaves them running. `None`: `signal`.
+    pub background_signal: Option<hoocode_ai_types::AbortSignal>,
     /// Set before `signal` aborts when the session is shutting down rather
     /// than the user stopping the turn. The results the loop writes for calls
     /// the abort cut short then say the session ended.
@@ -928,6 +937,7 @@ impl AgentLoopConfig {
             create_background_result_message: None,
             create_background_placeholder: None,
             on_background_task_count_change: None,
+            on_background_wait: None,
             message_queued: None,
             before_tool_call: None,
             after_tool_call: None,
@@ -936,6 +946,7 @@ impl AgentLoopConfig {
             max_parallel_tools: 8,
             stream_fn: None,
             signal: None,
+            background_signal: None,
             session_ending: None,
             api_key: None,
             session_id: None,

@@ -31,6 +31,63 @@ use crate::session_picker;
 
 use super::*;
 
+/// What `/session` shows.
+struct SessionFacts<'a> {
+    name: String,
+    branch: Option<String>,
+    stats: &'a hoocode_code_agent_session::stats::SessionStats,
+    agents: usize,
+    agents_ended: usize,
+}
+
+/// The facts of a session, a line for each: a name, then the numbers with
+/// what they count.
+fn session_facts(facts: &SessionFacts<'_>) -> String {
+    let t = theme();
+    let count = |n: usize, one: &str, many: &str| {
+        let what = if n == 1 { one } else { many };
+        format!("{} {what}", group_digits(n as u64))
+    };
+    let stats = facts.stats;
+    let file = match &stats.session_file {
+        Some(file) => crate::resource_display::format_display_path(file),
+        None => "not saved".to_string(),
+    };
+    let mut tokens = format!("{} in", group_digits(stats.tokens.input));
+    let cached = stats.tokens.cache_read + stats.tokens.cache_write;
+    if cached > 0 {
+        tokens.push_str(&format!(", {} from the cache", group_digits(cached)));
+    }
+    tokens.push_str(&format!(", {} out", group_digits(stats.tokens.output)));
+    let mut lines = vec![("File", file)];
+    if let Some(branch) = &facts.branch {
+        lines.push(("Branch", branch.clone()));
+    }
+    let replies = count(stats.assistant_messages, "reply", "replies");
+    let calls = count(stats.tool_calls, "tool call", "tool calls");
+    lines.push((
+        "Messages",
+        format!("{} from you, {replies}, {calls}", stats.user_messages),
+    ));
+    lines.push(("Tokens", tokens));
+    if stats.cost > 0.0 {
+        lines.push(("Cost", format!("${:.4}", stats.cost)));
+    }
+    if facts.agents > 0 {
+        let runs = count(facts.agents, "run", "runs");
+        lines.push(("Agents", format!("{runs}, {} finished", facts.agents_ended)));
+    }
+    lines.push(("Id", stats.session_id.clone()));
+    let mut out = format!("{} {}", t.bold("Session"), facts.name);
+    for (name, value) in lines {
+        out.push_str(&format!(
+            "\n  {} {value}",
+            t.fg("dim", &format!("{name:<9}"))
+        ));
+    }
+    out
+}
+
 impl Mode {
     pub(super) fn subscribe(&mut self) -> hoocode_code_agent_session::SessionSubscription {
         let tx = self.tx.clone();
@@ -313,7 +370,7 @@ impl Mode {
             Some(path) if path.ends_with(".jsonl") => {
                 match self.session.export_to_jsonl(Some(Path::new(path))) {
                     Ok(file) => {
-                        self.show_record(&format!("Session exported to: {}", file.display()))
+                        self.show_answer("Session exported", &file.display().to_string())
                     }
                     Err(error) => {
                         self.show_error(&format!("Failed to export session: {error}"))
@@ -402,7 +459,7 @@ impl Mode {
             Ok(_) => {
                 self.rebind_current_session();
                 self.render_current_session_state();
-                self.show_record(&format!("Session imported from: {input}"));
+                self.show_answer("Session imported", &input);
             }
             Err(RuntimeError::MissingSessionCwd(issue)) if !overridden => {
                 let title = format!(
@@ -444,60 +501,26 @@ impl Mode {
             return;
         }
         self.session.set_session_name(name);
-        let message = format!(
-            "{} {}",
-            t.fg("dim", "Session name set:"),
-            self.session.display_name()
-        );
-        self.show_status(&message);
+        let name = self.session.display_name();
+        self.show_answer(&format!("This session is now called {name}"), "");
     }
 
     /// `handleSession`: the session's facts in the transcript.
     pub(super) fn handle_session_command(&mut self) {
         let stats = self.session.get_session_stats();
-        let t = theme();
-        let dim = |s: &str| t.fg("dim", s);
-        let mut info = String::new();
-        let name_label = if self.session.session_name().is_some() {
-            "Name:"
-        } else {
-            "Name (auto):"
-        };
-        info += &format!("{} {}\n", dim(name_label), self.session.display_name());
-        if let Some(branch) = self.session.session_manager().session_branch() {
-            info += &format!("{} {branch}\n", dim("Branch:"));
-        }
-        info += &format!(
-            "{} {}\n",
-            dim("File:"),
-            stats.session_file.as_deref().unwrap_or("In-memory")
-        );
-        info += &format!("{} {}\n", dim("ID:"), stats.session_id);
-        info += &format!("{} {}\n", dim("User:"), stats.user_messages);
-        info += &format!("{} {}\n", dim("Assistant:"), stats.assistant_messages);
-        info += &format!("{} {}\n", dim("Tool Calls:"), stats.tool_calls);
-        info += &format!("{} {}\n", dim("Tool Results:"), stats.tool_results);
-        info += &format!("{} {}\n", dim("Total:"), stats.total_messages);
-        info += &format!("{} {}\n", dim("Input:"), group_digits(stats.tokens.input));
-        info += &format!("{} {}\n", dim("Output:"), group_digits(stats.tokens.output));
-        if stats.tokens.cache_read > 0 {
-            info += &format!(
-                "{} {}\n",
-                dim("Cache Read:"),
-                group_digits(stats.tokens.cache_read)
-            );
-        }
-        if stats.tokens.cache_write > 0 {
-            info += &format!(
-                "{} {}\n",
-                dim("Cache Write:"),
-                group_digits(stats.tokens.cache_write)
-            );
-        }
-        info += &format!("{} {}\n", dim("Total:"), group_digits(stats.tokens.total));
-        if stats.cost > 0.0 {
-            info += &format!("{} {:.4}", dim("Total:"), stats.cost);
-        }
+        let session = self.session.session_id();
+        let agents = hoocode_code_subagents::inbox::subagent_inbox().list_in(Some(&session));
+        let info = session_facts(&SessionFacts {
+            name: self.session.display_name(),
+            branch: self
+                .session
+                .session_manager()
+                .session_branch()
+                .map(str::to_string),
+            stats: &stats,
+            agents: agents.len(),
+            agents_ended: agents.iter().filter(|run| run.ended_at.is_some()).count(),
+        });
         self.add_to_chat(as_component(&handle(Spacer::new(1))));
         self.add_to_chat(as_component(&handle(Text::new(info, 1, 0))));
     }

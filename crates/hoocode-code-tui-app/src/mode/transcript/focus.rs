@@ -74,6 +74,8 @@ fn sync_fold_focus(mode: &mut Mode) {
 /// row (`enter open · y copy · { } move · esc clear`) teaches the keys.
 fn set_focus(mode: &mut Mode, id: &str) {
     mode.focus.borrow_mut().focus(id);
+    let has_file = mode.saved_file_of(id).is_some();
+    mode.focus.borrow_mut().set_has_file(has_file);
     if !mode.tui.scroll_pinned() {
         pin_to_tail(mode);
     } else {
@@ -120,6 +122,7 @@ impl Mode {
                 FocusIntent::Next => self.focus_step(true),
                 FocusIntent::Toggle => self.toggle_focused(),
                 FocusIntent::Copy => self.copy_focused(),
+                FocusIntent::OpenFile => self.open_focused_file(),
             }
         }
         sync_fold_focus(self);
@@ -169,7 +172,32 @@ impl Mode {
             return;
         }
         self.focus.borrow_mut().focus(id);
+        let has_file = self.saved_file_of(id).is_some();
+        self.focus.borrow_mut().set_has_file(has_file);
         sync_fold_focus(self);
+    }
+
+    /// The picture or clip that the call `id` saved.
+    fn saved_file_of(&self, id: &str) -> Option<String> {
+        self.tool_blocks()
+            .iter()
+            .rev()
+            .find(|block| block.borrow().tool_call_id() == id)
+            .and_then(|block| block.borrow().saved_file())
+    }
+
+    /// `o` on a focused picture or clip: opens its file in the desktop's own
+    /// viewer.
+    fn open_focused_file(&mut self) {
+        let id = self.focus.borrow().focused_call().map(str::to_string);
+        let Some(path) = id.and_then(|id| self.saved_file_of(&id)) else {
+            return;
+        };
+        if crate::login_controller::open_media_file(&path) {
+            self.show_status(&format!("Opening {path}"));
+        } else {
+            self.show_status(&format!("{path} is not there any more."));
+        }
     }
 
     /// A click on chat row `rel` (laid out at `width`), `context` screen
@@ -548,6 +576,50 @@ mod block_tests {
         assert!(!missions[1].landed);
         // The notice is not a prompt the user typed.
         assert_eq!(mode.editor.borrow().editor.history(), ["run it"]);
+    }
+
+    #[test]
+    fn a_result_goes_into_the_row_of_its_call() {
+        let mut mode = test_mode(None);
+        mode.add_message_to_chat(&user_text("run it"), true);
+        let block = mode.new_tool_block(
+            "Agent",
+            "call_01a2|fc_01a2",
+            serde_json::json!({"subagent_type": "explore", "description": "Scout perf"}),
+            None,
+            None,
+        );
+        mode.attach_tool_block(block.clone());
+        block.borrow_mut().update_result(
+            ToolResult {
+                content: vec![Content::text("Started.")],
+                details: serde_json::json!({"background": true, "status": "running"}),
+                is_error: false,
+            },
+            false,
+        );
+        let answer = ALREADY_READ_TEXT.replace(
+            "(Already read with AgentOutput(\"explore#1\").)",
+            "The switcher is slow.",
+        );
+        mode.add_message_to_chat(&user_text(&answer), true);
+        assert!(!block.borrow().awaits_result());
+        assert_eq!(
+            block
+                .borrow()
+                .facts(&hoocode_tui_ratatui::Palette::current())
+                .len(),
+            1
+        );
+        // No row of its own; the turn it starts still opens.
+        assert!(mode.transcript.background_notices.is_empty());
+        let drawn = mode.transcript.chat.borrow_mut().render(100).join("\n");
+        assert!(!drawn.contains("explore#1"), "{drawn}");
+        assert!(drawn.contains("Scout perf"), "{drawn}");
+        assert_eq!(mode.transcript.missions.len(), 2);
+        // A second message with the same id has no waiting row: it is shown.
+        mode.add_message_to_chat(&user_text(&answer), true);
+        assert_eq!(mode.transcript.background_notices.len(), 1);
     }
 
     /// The notice the loop writes when AgentOutput collected the answer first:

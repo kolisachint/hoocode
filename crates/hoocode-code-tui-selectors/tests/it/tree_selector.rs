@@ -226,6 +226,29 @@ fn toggles_label_timestamps_for_labeled_nodes() {
 }
 
 #[test]
+fn an_agents_report_is_not_called_yours() {
+    let _g = lock();
+    let report = format!(
+        "\u{203a} \u{25cf} general-purpose#1  Review checkout and stock \u{b7} done \u{b7} muse-ember-1.1\n  call_{0}|fc_{0} \u{b7} resume_task_id: general-purpose#1 \u{b7} full result below\n",
+        "01a2d53e72aa7546999c1195e96af869"
+    );
+    let tree = build_tree(vec![
+        user_message("user-1", None, "review the shop"),
+        assistant_message("asst-1", Some("user-1"), "three agents run"),
+        user_message("user-2", Some("asst-1"), &report),
+    ]);
+    let mut s = selector(&tree, "user-2");
+    let render = list_render(&mut s);
+    assert!(
+        render.contains("Report  Review checkout and stock \u{b7} done"),
+        "{render}"
+    );
+    press(&mut s, &filter_user_only());
+    assert!(!list_render(&mut s).contains("Review checkout"));
+    assert!(list_render(&mut s).contains("review the shop"));
+}
+
+#[test]
 fn types_an_uppercase_letter_into_the_search_instead_of_firing_a_verb() {
     // shift+letter verbs arrived as the bare uppercase letter on legacy
     // terminals, so searching for "TODO" toggled timestamps.
@@ -568,4 +591,62 @@ fn narrow_console_cuts_the_hint_foot_first() {
     let foot = lines.last().expect("a foot row");
     let plain = hoocode_tui_util::strip_vt_control_characters(foot);
     assert!(plain.contains("move") || plain.contains("…"), "{plain:?}");
+}
+
+fn tool_result(id: &str, parent: &str, call: &str, name: &str, rest: Value) -> FileEntry {
+    let mut message = json!({
+        "role": "toolResult", "toolCallId": call, "toolName": name, "isError": false,
+        "content": [{"type": "text", "text": "ok"}], "timestamp": 0
+    });
+    for (key, value) in rest.as_object().expect("an object") {
+        message[key] = value.clone();
+    }
+    entry(json!({
+        "type": "message", "id": id, "parentId": parent, "timestamp": TS, "message": message
+    }))
+}
+
+/// A tool call looks as it does in the chat, and says how it ended; the
+/// session's own words are the chat's (`You`, `Reply`).
+#[test]
+fn the_tree_speaks_as_the_chat_does() {
+    let _g = lock();
+    let calls = json!([
+        {"type": "toolCall", "id": "c1", "name": "Read", "arguments": {"path": "src/cart.ts"}},
+        {"type": "toolCall", "id": "c2", "name": "Edit", "arguments": {"path": "src/cart.ts"}},
+        {"type": "toolCall", "id": "c3", "name": "Shell", "arguments": {"command": "ls src test && cat src/tax.ts"}},
+        {"type": "toolCall", "id": "c4", "name": "Shell", "arguments": {
+            "command": "node -e \"console.error('a long message about the failed check')\" && echo done"}},
+    ]);
+    let tree = build_tree(vec![
+        user_message("u1", None, "The checkout total is wrong. Fix it."),
+        assistant("a1", Some("u1"), calls, "toolUse"),
+        tool_result("t1", "a1", "c1", "Read", json!({})),
+        tool_result(
+            "t2",
+            "t1",
+            "c2",
+            "Edit",
+            json!({"details": {"diff": "-old\n+new\n+more\n"}}),
+        ),
+        tool_result("t3", "t2", "c3", "Shell", json!({})),
+        tool_result(
+            "t4",
+            "t3",
+            "c4",
+            "Shell",
+            json!({
+                "isError": true,
+                "content": [{"type": "text", "text": "no\nCommand exited with code 1"}]
+            }),
+        ),
+        assistant_message("a2", Some("t4"), "The total is fixed."),
+    ]);
+    for width in [100, 60] {
+        let name = format!("tree_words_{width}");
+        hoocode_tui_render::assert_golden!(
+            &name,
+            hoocode_tui_render::golden::render_golden(&mut selector(&tree, "a2"), width)
+        );
+    }
 }

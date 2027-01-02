@@ -1,0 +1,63 @@
+  Settings  /settings  3 matches
+ › Tools › Image                       off          Tools › Image
+   Image display › Auto-resize images  true         current   off
+   Image display › Block images        false        price     612 tok/turn
+
+                                                    Let the model create and edit images. Each ima…
+                                                    first.
+                                                    No login can make images yet: use /login to ad…
+ image
+ ↑↓ move · space toggle · enter open · esc close
+--- styles ---
+r0 c0 fg=#e5e5e7 bg=#303043
+r0 c1-10 fg=#14141c bg=#5cc8bb bold
+r0 c11 fg=#e5e5e7 bg=#303043
+r0 c12-20 fg=#a7a7a7 bg=#303043
+r0 c21-22 fg=#e5e5e7 bg=#303043
+r0 c23-31 fg=#a7a7a7 bg=#303043
+r0 c32-99 fg=#e5e5e7 bg=#303043
+r1 c0 fg=#e5e5e7 bg=#2c3f47
+r1 c1 fg=#5cc8bb bg=#2c3f47
+r1 c2 fg=#e5e5e7 bg=#2c3f47
+r1 c3-15 fg=#e5e5e7 bg=#2c3f47 bold
+r1 c16-38 fg=#e5e5e7 bg=#2c3f47
+r1 c39-41 fg=#a7a7a7 bg=#2c3f47
+r1 c42-49 fg=#e5e5e7 bg=#2c3f47
+r1 c50 fg=#e5e5e7 bg=#303043
+r1 c51-99 fg=#e5e5e7 bg=#363854
+r2 c0-38 fg=#e5e5e7 bg=#303043
+r2 c39-42 fg=#a7a7a7 bg=#303043
+r2 c43-50 fg=#e5e5e7 bg=#303043
+r2 c51 fg=#e5e5e7 bg=#363854
+r2 c52-61 fg=#a7a7a7 bg=#363854
+r2 c62-99 fg=#e5e5e7 bg=#363854
+r3 c0-38 fg=#e5e5e7 bg=#303043
+r3 c39-43 fg=#a7a7a7 bg=#303043
+r3 c44-50 fg=#e5e5e7 bg=#303043
+r3 c51 fg=#e5e5e7 bg=#363854
+r3 c52-61 fg=#a7a7a7 bg=#363854
+r3 c62-99 fg=#e5e5e7 bg=#363854
+r4 c0-50 fg=#e5e5e7 bg=#303043
+r4 c51-99 fg=#e5e5e7 bg=#363854
+r5 c0-50 fg=#e5e5e7 bg=#303043
+r5 c51 fg=#e5e5e7 bg=#363854
+r5 c52-98 fg=#a7a7a7 bg=#363854
+r5 c99 fg=#e5e5e7 bg=#363854
+r6 c0-50 fg=#e5e5e7 bg=#303043
+r6 c51 fg=#e5e5e7 bg=#363854
+r6 c52-57 fg=#a7a7a7 bg=#363854
+r6 c58-99 fg=#e5e5e7 bg=#363854
+r7 c0-50 fg=#e5e5e7 bg=#303043
+r7 c51 fg=#e5e5e7 bg=#363854
+r7 c52-98 fg=#a7a7a7 bg=#363854
+r7 c99 fg=#e5e5e7 bg=#363854
+r8 c0-99 fg=#e5e5e7 bg=#393949
+r9 c0-2 fg=#e5e5e7 bg=#303043
+r9 c3-10 fg=#a7a7a7 bg=#303043
+r9 c11-15 fg=#e5e5e7 bg=#303043
+r9 c16-25 fg=#a7a7a7 bg=#303043
+r9 c26-30 fg=#e5e5e7 bg=#303043
+r9 c31-38 fg=#a7a7a7 bg=#303043
+r9 c39-41 fg=#e5e5e7 bg=#303043
+r9 c42-47 fg=#a7a7a7 bg=#303043
+r9 c48-99 fg=#e5e5e7 bg=#303043

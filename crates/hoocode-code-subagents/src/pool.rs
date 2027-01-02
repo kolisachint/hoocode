@@ -47,7 +47,7 @@ use crate::lifeguard::{
     tool_limit_from_start, LifeguardEvent, SubagentLifeguard, ToolLimit, SHELL_DEFAULT_TIMEOUT_ENV,
 };
 use crate::limits::{SubagentLimitSettings, SubagentLimits};
-use crate::model_categories::{select_model, CategorySettings, ModelRequest, ModelSelection};
+use crate::model_categories::{select_model, ModelRequest, ModelSelection};
 use crate::output_verifier::OutputVerifier;
 use crate::result::write_file_atomic;
 use crate::runner::{ProcessRunner, RunSpec, Runner, RunnerHandle};
@@ -331,7 +331,6 @@ pub struct SubagentPoolOptions {
     pub limits: SubagentLimitSettings,
     /// Non-default skill paths forwarded to every child via `--skill`.
     pub skill_paths: Vec<String>,
-    pub settings: Option<CategorySettings>,
     /// Available models for deriving model-category defaults (snapshot).
     pub available_models: Vec<Model>,
     /// The scoped models subagents may use (`scopedModels`, resolved). Empty:
@@ -480,7 +479,6 @@ struct PoolInner {
     env: HashMap<String, String>,
     /// The resolved limits (env, then setting, then default).
     limits: SubagentLimits,
-    settings: Option<CategorySettings>,
     available_models: Vec<Model>,
     verifier: OutputVerifier,
     lifeguard: Arc<SubagentLifeguard>,
@@ -488,6 +486,8 @@ struct PoolInner {
     listeners: Mutex<Vec<Listener>>,
     clearance: Mutex<Option<Arc<dyn ClearanceRelay>>>,
     native_host: Mutex<Option<Arc<dyn NativeChildHost>>>,
+    /// Each running child's stdin, by task id.
+    children: Mutex<HashMap<String, mpsc::Sender<String>>>,
 }
 
 /// What the stdout reader of one child needs to answer it.
@@ -643,7 +643,6 @@ impl SubagentPool {
             max_completed: options.max_completed.unwrap_or(MAX_COMPLETED),
             env,
             limits,
-            settings: options.settings,
             available_models: options.available_models,
             verifier: OutputVerifier::new(cwd.clone()),
             lifeguard: lifeguard.clone(),
@@ -656,6 +655,7 @@ impl SubagentPool {
             listeners: Mutex::new(Vec::new()),
             clearance: Mutex::new(options.clearance),
             native_host: Mutex::new(options.native_host),
+            children: Mutex::default(),
         });
         let weak: Weak<PoolInner> = Arc::downgrade(&inner);
         lifeguard.on_event(move |event| {
@@ -955,6 +955,29 @@ impl SubagentPool {
     /// live before its child has written a pid (a queued one has none yet).
     pub fn is_live(&self, task_id: &str) -> bool {
         self.inner.is_live_task(task_id)
+    }
+
+    /// Writes `line` to the stdin of every running child. `false` with none.
+    pub fn tell_children(&self, line: &str) -> bool {
+        let children: Vec<mpsc::Sender<String>> = self.inner.children().values().cloned().collect();
+        let mut told = false;
+        for stdin in children {
+            told |= stdin.try_send(line.to_string()).is_ok();
+        }
+        told
+    }
+
+    /// Stops every run that is running or queued. Returns how many it stopped.
+    pub fn cancel_all(&self) -> usize {
+        let ids: Vec<String> = {
+            let state = self.inner.state();
+            let queued = state.queue.iter().map(|t| t.task_id.clone());
+            queued
+                .chain(state.starting.iter().cloned())
+                .chain(state.slots.keys().cloned())
+                .collect()
+        };
+        ids.iter().filter(|id| self.cancel(id)).count()
     }
 
     pub fn queued_count(&self) -> usize {
@@ -1264,7 +1287,6 @@ impl PoolInner {
                 tier_base: inherited_tier_base(&self.env),
                 ..request
             },
-            self.settings.as_ref(),
             &self.available_models,
             &scope,
         )
@@ -1653,6 +1675,10 @@ impl PoolInner {
         env
     }
 
+    fn children(&self) -> MutexGuard<'_, HashMap<String, mpsc::Sender<String>>> {
+        self.children.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// The session's tier C native host, if one is installed.
     fn native_host(&self) -> Option<Arc<dyn NativeChildHost>> {
         self.native_host
@@ -1819,6 +1845,9 @@ impl PoolInner {
             stdin: handle.take_stdin(),
             gone: Arc::new(AtomicBool::new(false)),
         };
+        if let Some(stdin) = &link.stdin {
+            self.children().insert(task.task_id.clone(), stdin.clone());
+        }
         let gone = link.gone.clone();
         let captured = Arc::new(Mutex::new((String::new(), String::new())));
 
@@ -1868,6 +1897,7 @@ impl PoolInner {
             let status = handle.wait().await;
             // Requests the child left unanswered stop waiting (and are denied).
             gone.store(true, Ordering::SeqCst);
+            inner.children().remove(&task.task_id);
             // Stdio may stay open in grandchildren: wait briefly for it.
             let _ = tokio::time::timeout(EXIT_STDIO_GRACE, async {
                 let _ = out_task.await;
@@ -2000,6 +2030,11 @@ impl PoolInner {
             Some(deeper) => format!("{label} › {deeper}"),
             None => label,
         };
+        // The run that asks: the deepest one, which the child names when it relays.
+        let run = request
+            .get("run")
+            .and_then(Value::as_str)
+            .map_or_else(|| task_id.to_string(), str::to_string);
         let subject = crate::live::subject_of(&input);
         let (inner, link_for_thread, task) = (self.clone(), link.clone(), task_id.to_string());
         let agent = agent_type.to_string();
@@ -2019,6 +2054,7 @@ impl PoolInner {
             inner.emit("task_clearance", held(true));
             let verdict = relay.ask(&RelayRequest {
                 via: Some(via),
+                run: Some(run),
                 tool: tool.clone(),
                 origin,
                 input,
@@ -2846,7 +2882,6 @@ mod child_env_tests {
             max_completed: None,
             limits: SubagentLimitSettings::default(),
             skill_paths: Vec::new(),
-            settings: None,
             available_models: Vec::new(),
             scope: Vec::new(),
             clearance: None,

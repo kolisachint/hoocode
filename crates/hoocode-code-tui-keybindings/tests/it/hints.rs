@@ -37,10 +37,7 @@ fn a_rebound_key_shows_the_new_key() {
 fn a_bare_arrow_pair_prints_as_glyphs() {
     let _dir = install("{}");
     assert_eq!(key_pair_hint("tui.select.up", "tui.select.down"), "↑↓");
-    assert_eq!(
-        key_pair_hint("app.panel.prevTab", "app.panel.nextTab"),
-        "←→"
-    );
+    assert_eq!(key_pair_hint("app.panel.fold", "app.panel.unfold"), "←→");
     assert_eq!(key_glyph_text("app.options.back"), "←");
 }
 

@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed: one list for everything that runs (2027-01-02)
+- **Agents, shell jobs, pictures and clips are in one list above the prompt, at every depth.** Before, only the agents you started yourself were counted, and the rest sat in tabs. A shell job shows what it does and its newest line, not its whole command.
+- **`ctrl+x` and a number goes into a task, `esc` goes up one level.** The path at the top says where you are (`main › Review cart › Review tax`).
+- **`esc` stops the reply and nothing else.** Agents in the background go on. `ctrl+x x` stops them all; shell jobs are never stopped this way.
+- **Quitting names what would stop,** agents too, and Enter does not answer that question by accident.
+- **One row for work that was started, and one report when it ends.** The row says how it ended.
+
+### Changed: the approval card (2027-01-02)
+- **It says what the call writes or reaches, and which agent asks.** "Always" is not offered for a command with several parts. Keys you were typing when the card came up do not answer it.
+
+### Changed: one model for each kind of work (2027-01-02)
+- **`/model` shows six rows:** main chat, look-ups, building, hard problems, pictures, video. Agents use only what you chose there, and your main chat's model for a row you left alone. They no longer move to a cheaper model of the same provider by themselves. Your `scopedModels` still work, and `/scoped-models` opens the same pane.
+- **Work that failed twice goes to your model for hard problems.** On Muse Ember it used to stay on the building model.
+- The model names a kind of work for an agent, not a model.
+
+### Changed: small things (2027-01-02)
+- A slash command typed in full runs, whatever the menu has picked. `/mcp` and `/theme` are in the menu.
+- Search in `/settings` finds settings inside groups, and Space changes them there.
+- `/tree` names rows as the chat does. An agent's report is a `Report` row, not yours. Chat search says how many it found and where you are.
+- `/compact` says what it saved, and leaves the chat alone when it would save nothing.
+
+### Changed: key names in `keybindings.json` (2027-01-02)
+- **New:** `app.tasks.go1` to `go9`, `app.tasks.main`, `app.tasks.stopAll`, `app.panel.unfold`, `app.panel.fold`, `app.inside.up`, `app.inside.next`, `app.inside.stop`, `app.inside.copy`, `app.scroll.openFile`, `app.permission.open`, `app.models.effort`, `app.models.reset`.
+- **Gone:** `app.tasks.cycleForward`, `app.tasks.cycleBackward`, `app.panel.nextTab`, `app.panel.prevTab`, `app.subagent.attach`, `app.subagent.detach`, and `app.models.save`, `enableAll`, `clearAll`, `toggleProvider`, `reorderUp`, `reorderDown`, `category`, `image` and `video`.
+
 ## [1.0.31] - 2027-01-02
 
 ### Added: web and browser tools in hoocode itself (2027-01-01)

@@ -24,6 +24,10 @@ pub const SUBAGENT_STDOUT_EVENT_TYPES: &[&str] = &[
     "tool_execution_end",
     "message_update",
     "message_end",
+    // The work the child started itself (`crate::live_tree`).
+    crate::live_tree::EVENT,
+    // An event of a run further down that the person looks into (`crate::run_request`).
+    crate::run_request::EVENT_TYPE,
 ];
 
 /// `FORWARDED_SUBAGENT_EVENTS`: the pool forwards every event the child writes,

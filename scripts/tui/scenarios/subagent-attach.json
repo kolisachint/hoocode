@@ -1,5 +1,5 @@
 {
-  "description": "Interactive: the model delegates to a general-purpose subagent in the foreground, and its answer comes from the mock LLM after a delay. ctrl+x n attaches to the run of the newest Agent block while it runs: the header row names the run and its state, the prompt is replaced by a read-only hint, and the run's answer streams in as it settles. Esc goes back to the session, whose Agent block now holds the answer. Ctrl+N again shows the finished run from its transcript.",
+  "description": "Interactive: the model delegates to a general-purpose subagent in the foreground, and its answer comes from the mock LLM after a delay. ctrl+x 1 opens the first task of the pane, this run, while it works: the path names it, the row under it says its state, and its answer streams in as it settles. Esc goes back to the session, whose Agent row now says it is done. /agents shows the finished run from its transcript.",
   "phase": "TUI T3.3/T3.4",
   "terminal": {
     "cols": 100,
@@ -62,10 +62,10 @@
       "sleep": 1.0
     },
     {
-      "keys": ["C-x", "n"]
+      "keys": ["C-x", "1"]
     },
     {
-      "wait_for": "general-purpose · Compute a product · running",
+      "wait_for": "main › Compute a product",
       "timeout": 15
     },
     {
@@ -75,8 +75,8 @@
     {
       "snapshot": "attached-running",
       "contains": [
-        "› general-purpose · Compute a product · running · esc back",
-        "READ-ONLY"
+        "main › Compute a product",
+        "◉ working"
       ],
       "not_contains": [
         "The subagent says",
@@ -84,7 +84,7 @@
       ]
     },
     {
-      "wait_for": "· complete · esc back",
+      "wait_for": "● done",
       "timeout": 60
     },
     {
@@ -94,9 +94,8 @@
     {
       "snapshot": "attached-done",
       "contains": [
-        "› general-purpose · Compute a product · complete · esc back",
-        "42",
-        "READ-ONLY"
+        "main › Compute a product",
+        "42"
       ],
       "not_contains": [
         "The subagent says"
@@ -106,7 +105,7 @@
       "keys": ["Escape"]
     },
     {
-      "wait_gone": "› general-purpose",
+      "wait_gone": "main › Compute a product",
       "timeout": 10
     },
     {
@@ -119,7 +118,7 @@
         "The subagent says 6 times 7 is 42."
       ],
       "not_contains": [
-        "READ-ONLY"
+        "main ›"
       ]
     },
     {
@@ -129,7 +128,7 @@
       "keys": ["Enter"]
     },
     {
-      "wait_for": "Subagent runs",
+      "wait_for": "Tasks   /agents",
       "timeout": 10
     },
     {
@@ -139,14 +138,14 @@
     {
       "snapshot": "agents-list",
       "contains": [
-        "general-purpose · complete · What is 6 times 7?"
+        "Compute a product"
       ]
     },
     {
       "keys": ["Enter"]
     },
     {
-      "wait_for": "› general-purpose · What is 6 times 7\\? Reply with the number only\\. · complete",
+      "wait_for": "main › Compute a product",
       "timeout": 10
     },
     {
@@ -156,7 +155,7 @@
     {
       "snapshot": "reattached",
       "contains": [
-        "› general-purpose · What is 6 times 7? Reply with the number only. · complete · esc back",
+        "main › Compute a product",
         "42"
       ]
     }

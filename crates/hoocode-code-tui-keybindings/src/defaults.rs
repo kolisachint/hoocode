@@ -26,10 +26,8 @@ pub fn context_of(id: &str) -> Context {
     if id == "app.interrupt" {
         return Context::Global;
     }
-    // Escape already means "back" in the scroll view and the task panel, so the
-    // attached subagent view's escape goes in the prompt group.
-    if id == "app.subagent.detach" {
-        return Context::Prompt;
+    if id.starts_with("app.inside.") {
+        return Context::Inside;
     }
     // The interrupted-run keys share `r` and `v` with the picker's own keys,
     // so they get a group of their own (see `Context::Subagent`).

@@ -1,7 +1,7 @@
   Settings  /settings  4,140 tokens per turn · prompt 1,430 · tools 2,710
  › Tools          1 on                Tools
    Tool output    200 lines · 8 KB    current   1 on
-   Models         all models          price     2,710 tok/turn
+   Models         1 for all work      price     2,710 tok/turn
    Context        3 settings
    Behavior       6 settings          Enable or disable tools and tool groups (web, browser),
    Interface      8 settings          each priced by what its schema costs per turn. Changes
@@ -37,8 +37,8 @@ r2 c37 fg=#2b2f36 bg=#cdd2e6
 r2 c38-47 fg=#555763 bg=#cdd2e6
 r2 c48-99 fg=#2b2f36 bg=#cdd2e6
 r3 c0-17 fg=#2b2f36 bg=#dfdfea
-r3 c18-27 fg=#555763 bg=#dfdfea
-r3 c28-36 fg=#2b2f36 bg=#dfdfea
+r3 c18-31 fg=#555763 bg=#dfdfea
+r3 c32-36 fg=#2b2f36 bg=#dfdfea
 r3 c37 fg=#2b2f36 bg=#cdd2e6
 r3 c38-47 fg=#555763 bg=#cdd2e6
 r3 c48-99 fg=#2b2f36 bg=#cdd2e6

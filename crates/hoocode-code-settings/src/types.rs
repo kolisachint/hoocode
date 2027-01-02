@@ -267,6 +267,60 @@ impl ModelCategoryName {
     }
 }
 
+/// A kind of work that an agent does, for which the person can choose a model.
+/// Saved as a `scopedModels[].category`: `cheap` and `fast` are look-ups,
+/// `standard` is building, `capable` is hard problems.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Job {
+    /// Reading and searching.
+    LookUp,
+    /// Edits, tests, commands.
+    Build,
+    /// Design, reviews, and what failed twice.
+    Hard,
+}
+
+impl Job {
+    pub const ALL: [Job; 3] = [Job::LookUp, Job::Build, Job::Hard];
+
+    /// The name the Agent tool and an agent's `model:` use.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::LookUp => "look-up",
+            Self::Build => "build",
+            Self::Hard => "hard",
+        }
+    }
+
+    /// A job by its name, or by the category that stood for it before.
+    pub fn parse(value: &str) -> Option<Self> {
+        let value = value.trim().to_ascii_lowercase();
+        match value.as_str() {
+            "look-up" | "look-ups" | "lookup" | "look up" => Some(Self::LookUp),
+            "build" | "building" => Some(Self::Build),
+            "hard" | "hard problems" => Some(Self::Hard),
+            _ => ModelCategoryName::parse(&value).map(Self::of),
+        }
+    }
+
+    pub fn of(category: ModelCategoryName) -> Self {
+        match category {
+            ModelCategoryName::Cheap | ModelCategoryName::Fast => Self::LookUp,
+            ModelCategoryName::Standard => Self::Build,
+            ModelCategoryName::Capable => Self::Hard,
+        }
+    }
+
+    /// The category the job is saved as.
+    pub fn category(self) -> ModelCategoryName {
+        match self {
+            Self::LookUp => ModelCategoryName::Fast,
+            Self::Build => ModelCategoryName::Standard,
+            Self::Hard => ModelCategoryName::Capable,
+        }
+    }
+}
+
 impl std::fmt::Display for ModelCategoryName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())

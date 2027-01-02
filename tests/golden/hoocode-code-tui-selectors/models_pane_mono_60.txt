@@ -1,0 +1,17 @@
+┌─ Models ─ /model ────────────────────────────────────────┐
+│ › Main chat      muse-ember-1.1 medium                   │
+│   Look-ups       same as main chat                       │
+│   Building       glm-5.2 log in to use                   │
+│   Hard problems  kimi-k3 high                            │
+│   Pictures       grok-4.7 picked for you                 │
+│   Video          none                                    │
+│ ↑↓ move · enter change · e effort · esc close            │
+└──────────────────────────────────────────────────────────┘
+--- styles ---
+r1 c1-39 bold
+r2 c4-11 bold
+r3 c4-11 bold
+r3 c27-39 bold
+r4 c4-16 bold
+r5 c4-11 bold
+r6 c4-8 bold

@@ -8,18 +8,16 @@ use std::rc::Rc;
 use crate::fold::{decorate_header, first_shown_row, FoldState};
 use hoocode_agent_types::{BranchSummaryMessage, CompactionSummaryMessage, CustomMessage};
 use hoocode_ai_types::{Content, UserContent};
-use hoocode_code_agent_session::format::group_digits;
+use hoocode_code_agent_session::format::format_tokens;
 use hoocode_code_tui_keybindings::key_text;
 use hoocode_code_tui_theme::{apply_block_fill, message_label, theme, BlockFill};
 use hoocode_tui_components::{
     BoxComponent, DefaultTextStyle, Markdown, MarkdownTheme, Spacer, Text,
 };
-use hoocode_tui_ratatui::core::buffer::Buffer;
-use hoocode_tui_ratatui::core::layout::Rect;
-use hoocode_tui_ratatui::core::text::{Line, Span};
-use hoocode_tui_ratatui::{Palette, RatatuiComponent};
+use hoocode_tui_ratatui::core::text::Span;
+use hoocode_tui_ratatui::Palette;
 use hoocode_tui_render::{Component, Container, Fold, FoldHost};
-use hoocode_tui_util::{truncate_at_word, truncate_to_width, visible_width};
+use hoocode_tui_util::{truncate_to_width, visible_width};
 
 fn custom_text_markdown(text: &str, markdown_theme: MarkdownTheme) -> Markdown {
     Markdown::new(
@@ -356,116 +354,64 @@ summary_fold_host!(
     |this: &Self| this.message.summary.clone()
 );
 
-/// The compaction row's parts (UI-21 P4 cut order): the label, the primary
-/// fact (never dropped: `saved N`, `grew N`, or `from N tokens` when the
-/// range is unknown), and the token range (secondary: dropped first when
-/// the row is too wide). `earlier turns` covers summaries from before
-/// compaction knew the transcript's turns.
-pub(crate) fn jettison_parts(
-    message: &CompactionSummaryMessage,
-) -> (String, String, Option<String>) {
+/// The summary row's words: what the summary stands for, and what it saved.
+/// `earlier turns` covers summaries from before compaction knew the
+/// transcript's turns.
+pub(crate) fn summary_parts(message: &CompactionSummaryMessage) -> (String, String) {
     let range = match message.mission_range {
-        Some((first, last)) if first == last => format!("turn {first}"),
-        Some((first, last)) => format!("turns {first}–{last}"),
+        Some(range) => turns_text(range),
         None => "earlier turns".to_string(),
     };
-    let label = format!("Compacted {range}");
-    match (message.tokens_before, message.tokens_after) {
-        (before, Some(after)) if before > 0 => {
-            let change = if after >= before {
-                format!("grew {}", group_digits(after - before))
-            } else {
-                format!("saved {}", group_digits(before - after))
-            };
-            let range = format!("{} → {} tokens", group_digits(before), group_digits(after));
-            (label, change, Some(range))
+    let label = format!("Summary of {range}");
+    let before = format_tokens(message.tokens_before);
+    let fact = match message.tokens_after {
+        Some(after) if after >= message.tokens_before && message.tokens_before > 0 => {
+            format!("no smaller, {before} tokens before")
         }
-        (before, _) => (label, format!("from {} tokens", group_digits(before)), None),
-    }
-}
-
-/// The compaction row's text: the label, the primary fact, then the token
-/// range.
-pub(crate) fn jettison_text(message: &CompactionSummaryMessage) -> String {
-    let (label, primary, secondary) = jettison_parts(message);
-    match secondary {
-        Some(range) => format!("{label} · {primary} · {range}"),
-        None => format!("{label} · {primary}"),
-    }
-}
-
-/// The folded compaction row as ratatui spans, exactly `width` cells: the
-/// row in dim with the peek hint. The hint shows only when whole; past that
-/// the row is cut short, and blanks pad to the full width.
-fn jettison_spans(text: &str, hint: &str, width: usize, pal: &Palette) -> Vec<Span<'static>> {
-    let mut spans = Vec::new();
-    let push_vio = |text: String, spans: &mut Vec<Span<'static>>| {
-        spans.push(Span::styled(text, pal.dim()));
+        Some(after) if message.tokens_before > 0 => {
+            format!("{before} \u{2192} {} tokens", format_tokens(after))
+        }
+        _ => format!("from {before} tokens"),
     };
-    let (text_width, hint_width) = (visible_width(text), visible_width(hint));
-    if text_width + hint_width <= width {
-        push_vio(text.to_string(), &mut spans);
-        spans.push(Span::styled(hint.to_string(), pal.dim()));
-    } else if text_width < width {
-        // The hint would not fit whole: the row keeps the line.
-        push_vio(text.to_string(), &mut spans);
+    (label, fact)
+}
+
+/// `turn 2`, or `turns 1\u{2013}3`.
+pub fn turns_text((first, last): (usize, usize)) -> String {
+    if first == last {
+        format!("turn {first}")
     } else {
-        push_vio(truncate_to_width(text, width, "…", false), &mut spans);
-        return spans;
+        format!("turns {first}\u{2013}{last}")
     }
-    let used: usize = spans
-        .iter()
-        .map(|s| visible_width(s.content.as_ref()))
-        .sum();
-    if used < width {
-        push_vio(" ".repeat(width - used), &mut spans);
-    }
-    spans
 }
 
-/// The folded compaction row with the UI-21 cut order: the full
-/// `label · primary · secondary` row when it fits (with the hint when that
-/// fits too), else the row without its secondary token range, else the
-/// label cut short with the primary `saved N` fact kept while it fits on
-/// its own. Past that the row is cut short as before.
-fn jettison_cut_row(message: &CompactionSummaryMessage, hint: String, width: usize) -> Vec<String> {
-    let (label, primary, secondary) = jettison_parts(message);
-    let short = format!("{label} · {primary}");
-    if let Some(range) = &secondary {
-        let full = format!("{short} · {range}");
-        if visible_width(&full) <= width {
-            return jettison_row(full, hint, width);
-        }
-    }
-    if visible_width(&short) <= width {
-        return jettison_row(short, hint, width);
-    }
-    let keep = format!(" · {primary}");
-    let keep_width = visible_width(&keep);
-    if keep_width < width {
-        // Cut at a word; `truncate_at_word` leaves plain text plain (its
-        // reset only closes a style the input opened), so no escape lands
-        // in the ratatui spans.
-        let cut = truncate_at_word(&label, width - keep_width);
-        return jettison_row(format!("{cut}{keep}"), hint, width);
-    }
-    jettison_row(short, hint, width)
-}
-
-/// The folded compaction row: one ratatui line, `width` cells wide.
-fn jettison_row(text: String, hint: String, width: usize) -> Vec<String> {
-    if width == 0 {
+/// The folded summary row, cut like any tool row: the words shorten before
+/// the numbers go.
+fn summary_row(message: &CompactionSummaryMessage, width: usize) -> Vec<String> {
+    if width < 2 {
         return Vec::new();
     }
-    let render_width = width.min(u16::MAX as usize) as u16;
-    // One palette per render pass, not per draw: the closure may draw again
-    // after an invalidate.
+    let (label, mut fact) = summary_parts(message);
+    if 3 + visible_width(&label) + 2 + visible_width(&fact) > width {
+        fact = fact.replace(" tokens", "");
+    }
+    let (what, of) = label.split_once(' ').unwrap_or((label.as_str(), ""));
     let pal = Palette::current();
-    let mut row = RatatuiComponent::new(1, move |area: Rect, buf: &mut Buffer| {
-        let spans = jettison_spans(&text, &hint, usize::from(area.width), &pal);
-        buf.set_line(area.x, area.y, &Line::from(spans), area.width);
-    });
-    row.render(render_width)
+    let mut spans = vec![Span::raw(" ")];
+    spans.extend(crate::tool_row::header_spans(
+        crate::tool_row::Mark::Done,
+        what,
+        &crate::tool_row::HeaderOrigin::default(),
+        of,
+        &[fact.as_str()],
+        &[],
+        None,
+        width - 1,
+        &pal,
+    ));
+    let mut line = hoocode_tui_ratatui::row(spans, width);
+    line.push_str(&" ".repeat(width.saturating_sub(visible_width(&line))));
+    vec![line]
 }
 
 /// `CompactionSummaryMessageComponent`: what a compaction kept, folded to
@@ -509,7 +455,8 @@ impl CompactionSummaryMessageComponent {
     fn update_display(&mut self) {
         // The sheet is the expanded view; folded, the message is the
         // compaction row drawn with ratatui.
-        let summary_text = jettison_text(&self.message);
+        let (label, fact) = summary_parts(&self.message);
+        let summary_text = format!("{label}  {fact}");
         let body = format!("**{summary_text}**\n\n{}", self.message.summary);
         self.sheet = summary_sheet(
             message_label("compaction"),
@@ -528,7 +475,7 @@ impl Component for CompactionSummaryMessageComponent {
         } else {
             // The row is cut two cells short, for the indicator.
             let room = usize::from(width).saturating_sub(crate::fold::INDICATOR_CELLS);
-            jettison_cut_row(&self.message, peek_hint_text(), room)
+            summary_row(&self.message, room)
                 .into_iter()
                 .map(|row| format!("{row}{}", theme().fg("dim", "  ")))
                 .collect()

@@ -151,7 +151,7 @@ pub fn preflight(
         Ok(model) => match image_model(&model.provider, &model.id) {
             None => {
                 problems.push(format!(
-                    "{}/{} is not verified for images. Ask the user to tag another image model in /scoped-models.",
+                    "{}/{} is not verified for images. Ask the user to pick another picture model in /model.",
                     model.provider, model.id
                 ));
                 None
@@ -160,13 +160,13 @@ pub fn preflight(
                 let key = format!("{}/{}", model.provider, model.id);
                 if parsed_action == Some(Action::Edit) && !entry.edit {
                     problems.push(format!(
-                        "{key} is not verified for editing. Ask the user to tag another image model in /scoped-models."
+                        "{key} is not verified for editing. Ask the user to pick another picture model in /model."
                     ));
                 }
                 if let Some(size) = size.map(Resolution::label) {
                     if !entry.resolutions.iter().any(|r| r == size) {
                         problems.push(format!(
-                            "{key} does not make {size} images. It takes size {}. Leave size out, or ask the user to tag another image model in /scoped-models.",
+                            "{key} does not make {size} images. It takes size {}. Leave size out, or ask the user to pick another picture model in /model.",
                             entry.resolutions.join(", ")
                         ));
                     }

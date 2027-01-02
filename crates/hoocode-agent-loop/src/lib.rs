@@ -12,7 +12,7 @@
 //!   prepared arguments pass through unchanged.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -197,7 +197,7 @@ async fn run_loop_with_background(
 
     // Steering typed while waiting for the run to start. Completions that
     // arrived after the previous run ended are delivered here, first.
-    let mut pending = collect_pending_messages(context, config, background)?;
+    let mut pending = collect_pending_messages(context, config, background, Collect::All)?;
 
     loop {
         let mut has_more_tool_calls = true;
@@ -208,8 +208,13 @@ async fn run_loop_with_background(
             // meanwhile starts the next turn at once; the background work
             // keeps running and its result arrives later.
             if !has_more_tool_calls && pending.is_empty() {
+                // The reply was stopped and the background work was not: the run ends,
+                // and the results wait for the next one.
+                if reply_only_abort(config) {
+                    return Ok(());
+                }
                 wait_for_background_or_message(config, background).await;
-                pending = collect_pending_messages(context, config, background)?;
+                pending = collect_pending_messages(context, config, background, Collect::Ready)?;
                 if pending.is_empty() {
                     if let Some(get) = &config.get_follow_up_messages {
                         pending = get()?;
@@ -303,7 +308,14 @@ async fn run_loop_with_background(
                 }
             }
 
-            pending = collect_pending_messages(context, config, background)?;
+            // A model that is about to answer takes what has settled. One that is
+            // done talking is only woken for a whole batch, so it reports once.
+            let collect = if has_more_tool_calls {
+                Collect::All
+            } else {
+                Collect::Ready
+            };
+            pending = collect_pending_messages(context, config, background, collect)?;
         }
 
         // The agent would stop here; queued follow-ups start another round.
@@ -321,24 +333,62 @@ async fn run_loop_with_background(
     Ok(())
 }
 
-/// Resolves when a background task settles, or when a message is queued
-/// (`message_queued`). Without the notify it waits for background work only.
+/// The reply was stopped while the background work runs on under its own signal.
+/// When both are aborted the background calls settle at once, and the run ends as
+/// any aborted one does.
+fn reply_only_abort(config: &AgentLoopConfig) -> bool {
+    is_aborted(config)
+        && config
+            .background_signal
+            .as_ref()
+            .is_some_and(|signal| !signal.aborted())
+}
+
+/// Resolves when background results are ready ([`BackgroundTaskManager::wait_for_ready`]),
+/// when a message is queued (`message_queued`), or when the reply alone is stopped.
 async fn wait_for_background_or_message(
     config: &AgentLoopConfig,
     background: &BackgroundTaskManager,
 ) {
-    match &config.message_queued {
-        Some(queued) => {
-            let queued = queued.notified();
-            tokio::pin!(queued);
-            queued.as_mut().enable();
-            tokio::select! {
-                _ = background.wait_for_next() => {}
-                _ = queued => {}
-            }
+    let queued = async {
+        match &config.message_queued {
+            Some(queued) => queued.notified().await,
+            None => std::future::pending().await,
         }
-        None => background.wait_for_next().await,
+    };
+    let stopped = async {
+        match (&config.signal, &config.background_signal) {
+            (Some(signal), Some(_)) => {
+                signal.cancelled().await;
+                if !reply_only_abort(config) {
+                    // Everything was stopped: the background calls settle on their own.
+                    std::future::pending::<()>().await;
+                }
+            }
+            _ => std::future::pending().await,
+        }
+    };
+    let tell = |waits: bool| {
+        if let Some(on_wait) = &config.on_background_wait {
+            on_wait(waits);
+        }
+    };
+    tell(true);
+    tokio::select! {
+        _ = background.wait_for_ready() => {}
+        _ = queued => {}
+        _ = stopped => {}
     }
+    tell(false);
+}
+
+/// Which settled background results to take.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Collect {
+    /// Every one that has settled.
+    All,
+    /// Those whose batch has ended, and every one once a call has failed.
+    Ready,
 }
 
 /// Finished background results first, then app-provided steering messages.
@@ -346,9 +396,10 @@ fn collect_pending_messages(
     context: &AgentContext,
     config: &AgentLoopConfig,
     background: &BackgroundTaskManager,
+    collect: Collect,
 ) -> Result<Vec<AgentMessage>, BoxError> {
     let mut messages: Vec<AgentMessage> = background
-        .drain_results()
+        .drain_results(collect)
         .into_iter()
         .map(|settled| background_result_message(context, config, settled))
         .collect();
@@ -1259,6 +1310,7 @@ fn dispatch_background_tool_calls(
     background: &BackgroundTaskManager,
 ) -> Vec<ToolResultMessage> {
     let mut messages = Vec::new();
+    let batch = background.next_batch();
     for tool_call in tool_calls {
         emit_tool_execution_start(context, &tool_call, emit);
         if is_aborted(config) {
@@ -1298,7 +1350,8 @@ fn dispatch_background_tool_calls(
         emit_tool_result_message(&message, emit);
         messages.push(message);
 
-        background.spawn(prepared, config.signal.clone(), assistant_message.clone());
+        let signal = config.background_signal.clone().or(config.signal.clone());
+        background.spawn(prepared, signal, assistant_message.clone(), batch);
     }
     messages
 }
@@ -1472,6 +1525,15 @@ enum SettledBackgroundTask {
     Failed(String),
 }
 
+impl SettledBackgroundTask {
+    fn is_error(&self) -> bool {
+        match self {
+            Self::Executed { executed, .. } => executed.is_error,
+            Self::Failed(_) => true,
+        }
+    }
+}
+
 fn background_result_message(
     context: &AgentContext,
     config: &AgentLoopConfig,
@@ -1557,6 +1619,15 @@ impl RegistryEntries {
     }
 }
 
+/// How many background results of a session wait for its next run.
+pub fn undelivered_results(session_id: &str) -> usize {
+    let entries = SESSION_BACKGROUND_TASKS.entries.lock().unwrap();
+    entries
+        .map
+        .get(session_id)
+        .map_or(0, |entry| entry.manager.work.lock().unwrap().results.len())
+}
+
 impl SessionRegistry {
     /// The manager of `session_id`, created when missing. At `cap` entries an
     /// idle entry is evicted first, then one with undelivered work. Entries a
@@ -1600,10 +1671,41 @@ impl SessionRegistry {
     }
 }
 
+/// The background calls of one assistant message to one tool. Their results are
+/// reported together.
+type BatchKey = (u64, String);
+
+/// What is in flight and what has settled but was not collected yet.
+#[derive(Default)]
+struct BackgroundWork {
+    batches: u64,
+    inflight: HashMap<BatchKey, usize>,
+    results: Vec<(BatchKey, SettledBackgroundTask)>,
+}
+
+impl BackgroundWork {
+    fn inflight_count(&self) -> usize {
+        self.inflight.values().sum()
+    }
+
+    /// Whether a settled result may be reported now: its batch has ended. A call
+    /// that failed is reported at once, and takes every settled one with it.
+    fn is_ready(&self, key: &BatchKey) -> bool {
+        !self.inflight.contains_key(key)
+    }
+
+    fn any_failed(&self) -> bool {
+        self.results.iter().any(|(_, settled)| settled.is_error())
+    }
+
+    fn has_ready(&self) -> bool {
+        self.any_failed() || self.results.iter().any(|(key, _)| self.is_ready(key))
+    }
+}
+
 /// `createBackgroundTaskManager`: detached background tool runs.
 struct BackgroundTaskManager {
-    inflight: Arc<AtomicUsize>,
-    results: Arc<Mutex<Vec<SettledBackgroundTask>>>,
+    work: Arc<Mutex<BackgroundWork>>,
     settled: Arc<tokio::sync::Notify>,
     /// Set by each run that uses this manager.
     on_count_change: Mutex<Option<CountChangeFn>>,
@@ -1612,8 +1714,7 @@ struct BackgroundTaskManager {
 impl BackgroundTaskManager {
     fn new(on_count_change: Option<CountChangeFn>) -> Self {
         Self {
-            inflight: Arc::new(AtomicUsize::new(0)),
-            results: Arc::new(Mutex::new(Vec::new())),
+            work: Arc::default(),
             settled: Arc::new(tokio::sync::Notify::new()),
             on_count_change: Mutex::new(on_count_change),
         }
@@ -1631,29 +1732,45 @@ impl BackgroundTaskManager {
         manager
     }
 
-    fn pending_count(&self) -> usize {
-        self.inflight.load(Ordering::SeqCst)
-    }
-
     /// Work is in flight, or a settled result waits to be collected.
     fn has_work(&self) -> bool {
-        self.pending_count() > 0 || !self.results.lock().unwrap().is_empty()
+        let work = self.work.lock().unwrap();
+        !work.inflight.is_empty() || !work.results.is_empty()
     }
 
-    fn drain_results(&self) -> Vec<SettledBackgroundTask> {
-        std::mem::take(&mut *self.results.lock().unwrap())
+    /// The id for the background calls of one assistant message.
+    fn next_batch(&self) -> u64 {
+        let mut work = self.work.lock().unwrap();
+        work.batches += 1;
+        work.batches
     }
 
-    /// Resolves once another in-flight task settles, or at once when results
-    /// are waiting or nothing is in flight.
-    async fn wait_for_next(&self) {
-        let notified = self.settled.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-        if !self.results.lock().unwrap().is_empty() || self.pending_count() == 0 {
-            return;
+    fn drain_results(&self, collect: Collect) -> Vec<SettledBackgroundTask> {
+        let mut work = self.work.lock().unwrap();
+        let all = collect == Collect::All || work.any_failed();
+        let settled = std::mem::take(&mut work.results);
+        let (taken, held): (Vec<_>, Vec<_>) = settled
+            .into_iter()
+            .partition(|(key, _)| all || work.is_ready(key));
+        work.results = held;
+        taken.into_iter().map(|(_, settled)| settled).collect()
+    }
+
+    /// Resolves once a settled result may be reported: its batch has ended, or a
+    /// call failed. At once when one waits already or nothing is in flight.
+    async fn wait_for_ready(&self) {
+        loop {
+            let notified = self.settled.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            {
+                let work = self.work.lock().unwrap();
+                if work.has_ready() || work.inflight.is_empty() {
+                    return;
+                }
+            }
+            notified.await;
         }
-        notified.await;
     }
 
     fn spawn(
@@ -1661,13 +1778,18 @@ impl BackgroundTaskManager {
         prepared: Box<PreparedToolCall>,
         signal: Option<AbortSignal>,
         assistant_message: AssistantMessage,
+        batch: u64,
     ) {
         let on_count_change = self.on_count_change.lock().unwrap().clone();
-        let count = self.inflight.fetch_add(1, Ordering::SeqCst) + 1;
+        let key: BatchKey = (batch, prepared.tool_call.name.clone());
+        let count = {
+            let mut work = self.work.lock().unwrap();
+            *work.inflight.entry(key.clone()).or_default() += 1;
+            work.inflight_count()
+        };
         report_count(&on_count_change, count);
 
-        let inflight = self.inflight.clone();
-        let results = self.results.clone();
+        let work = self.work.clone();
         let settled = self.settled.clone();
         let tool = prepared.tool.clone();
         let tool_call = prepared.tool_call.clone();
@@ -1683,8 +1805,17 @@ impl BackgroundTaskManager {
                 },
                 Err(e) => SettledBackgroundTask::Failed(e.to_string()),
             };
-            results.lock().unwrap().push(outcome);
-            let count = inflight.fetch_sub(1, Ordering::SeqCst) - 1;
+            let count = {
+                let mut work = work.lock().unwrap();
+                if let Some(left) = work.inflight.get_mut(&key) {
+                    *left -= 1;
+                    if *left == 0 {
+                        work.inflight.remove(&key);
+                    }
+                }
+                work.results.push((key, outcome));
+                work.inflight_count()
+            };
             report_count(&on_count_change, count);
             settled.notify_waiters();
         });

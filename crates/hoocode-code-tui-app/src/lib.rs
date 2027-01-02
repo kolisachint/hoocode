@@ -1,6 +1,7 @@
 //! The coding agent's interactive mode on the hoocode TUI.
 
 pub use hoocode_code_tui_widgets::brand;
+pub mod answer_row;
 pub mod auto_loop;
 pub mod changelog;
 pub mod chime;

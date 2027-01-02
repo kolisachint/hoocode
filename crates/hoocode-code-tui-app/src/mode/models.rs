@@ -1,22 +1,29 @@
-//! Models and providers: `/model`, `/scoped-models`, cycling, and the Anthropic subscription notice.
+//! Models and providers: `/model` (one model for each kind of work), cycling, and the Anthropic subscription notice.
 
 use std::collections::HashSet;
 
-use hoocode_ai_types::{Model, ThinkingLevel, Transport};
+use hoocode_ai_types::{ThinkingLevel, Transport};
 use hoocode_code_auth::AuthReadiness;
 use hoocode_code_models::{find_exact_model_reference_match, resolve_scoped_models};
-use hoocode_code_settings::{ImageUse, ScopedModel, SettingsManager, VideoUse};
-use hoocode_code_tui_selectors::model_selector::{ModelSelectorComponent, ModelSelectorEvent};
-use hoocode_code_tui_selectors::scoped_models_selector::{
-    ScopedModelsEvent, ScopedModelsSelectorComponent,
+use hoocode_code_settings::{Job, ScopedModel, SettingsManager};
+use hoocode_code_tui_selectors::model_selector::{
+    ModelSelectorComponent, ModelSelectorEvent, PickFor,
+};
+use hoocode_code_tui_selectors::models_pane::{
+    next_effort, ModelsPane, ModelsPaneEvent, RowModel, Work,
 };
 
+use super::model_list::{
+    job_entry, reference, with_effort, with_job, with_main, with_picture, with_video, without_job,
+    without_picture, without_video,
+};
+use super::settings::MediaTool;
 use super::*;
 
 /// Why a save is refused while `--models` sets the scope: that run's scope is the flag, and
 /// writing it would put the flag list on disk.
 pub(super) const MODELS_FLAG_NO_SAVE: &str =
-    "--models is set for this run, so the scope cannot be saved. Start without --models to save.";
+    "--models is set for this run, so the choice cannot be saved. Start without --models to change it.";
 
 /// A transport's settings.json name.
 pub(super) fn transport_name(transport: Transport) -> String {
@@ -24,183 +31,6 @@ pub(super) fn transport_name(transport: Transport) -> String {
         .ok()
         .and_then(|v| v.as_str().map(String::from))
         .unwrap_or_else(|| "auto".into())
-}
-
-/// The saved `scopedModels` as concrete `provider/id` entries in list order,
-/// one per model (a glob entry expands to its matches). Each entry's effort,
-/// category, alias and image tag carry over; the alias goes to the first model
-/// it names. A model named twice keeps one row, and the later entry fills in
-/// what the first left unset (alias, category, effort), so nothing it carried
-/// is lost. An `only` entry keeps its row (a tag, not chat scope): its tag is
-/// `Only` unless a chat entry for the same model makes it `Also`.
-fn concrete_scoped_entries(entries: &[ScopedModel], available: &[Model]) -> Vec<ScopedModel> {
-    let mut concrete: Vec<ScopedModel> = Vec::new();
-    for entry in entries {
-        let mut alias = entry.alias.clone();
-        // An `only` entry is no chat scope, so it is named as a plain entry here.
-        let plain = ScopedModel {
-            image: None,
-            video: None,
-            ..entry.clone()
-        };
-        for resolved in resolve_scoped_models(std::slice::from_ref(&plain), available) {
-            let model = format!("{}/{}", resolved.model.provider, resolved.model.id);
-            let effort = resolved.effort.map(|level| level.as_str().to_string());
-            let alias_here = alias.take();
-            match concrete.iter_mut().find(|c| c.model == model) {
-                Some(existing) => {
-                    existing.effort = existing.effort.take().or(effort);
-                    existing.category = existing.category.or(resolved.category);
-                    existing.alias = existing.alias.take().or(alias_here);
-                    existing.image = merged_image(existing.image, entry.image);
-                    existing.video = existing.video.or(entry.video);
-                }
-                None => concrete.push(ScopedModel {
-                    model,
-                    effort,
-                    category: resolved.category,
-                    alias: alias_here,
-                    image: entry.image,
-                    video: entry.video,
-                }),
-            }
-        }
-    }
-    concrete
-}
-
-/// The image tag of a row that two entries share. Chat scope wins: a row
-/// with a chat entry is `Also` when tagged; a row with only `only` entries is `Only`.
-fn merged_image(first: Option<ImageUse>, second: Option<ImageUse>) -> Option<ImageUse> {
-    if first.is_none() && second.is_none() {
-        return None;
-    }
-    let chat = first != Some(ImageUse::Only) || second != Some(ImageUse::Only);
-    Some(if chat { ImageUse::Also } else { ImageUse::Only })
-}
-
-/// The saved entries the picker cannot show because their models are not
-/// available now (e.g. logged out). A save keeps them verbatim, so saving never
-/// drops a scope entry the picker could not display.
-fn unavailable_entries(saved: &[ScopedModel], available: &[Model]) -> Vec<ScopedModel> {
-    saved
-        .iter()
-        .filter(|entry| {
-            // An `only` entry of a model that is available is the picker's to save.
-            let plain = ScopedModel {
-                image: None,
-                video: None,
-                ..(*entry).clone()
-            };
-            resolve_scoped_models(std::slice::from_ref(&plain), available).is_empty()
-        })
-        .cloned()
-        .collect()
-}
-
-/// What a picker save writes: the picked entries in priority order, then the
-/// unavailable saved entries in their saved order. The picker holds one image
-/// and one video tag, so a tag it picked clears the tag of an unavailable entry: a
-/// media-only entry is dropped (it would turn chat on otherwise), an image `also`
-/// one stays a chat entry.
-fn entries_to_save(
-    picked: Vec<ScopedModel>,
-    saved: &[ScopedModel],
-    available: &[Model],
-) -> Vec<ScopedModel> {
-    let image = picked.iter().any(|e| e.image.is_some());
-    let video = picked.iter().any(|e| e.video.is_some());
-    let mut all = picked;
-    for entry in unavailable_entries(saved, available) {
-        if entry.video.is_some() {
-            if !video {
-                all.push(entry);
-            }
-        } else if !image {
-            all.push(entry);
-        } else if entry.image != Some(ImageUse::Only) {
-            all.push(ScopedModel {
-                image: None,
-                ..entry
-            });
-        }
-    }
-    all
-}
-
-/// The saved list with `model_ref` as the one video model: a `video: only` entry, in place of
-/// any other video entry and of a chat entry for the same model (it does not chat).
-fn with_video_model(saved: &[ScopedModel], model_ref: &str) -> Vec<ScopedModel> {
-    let mut out: Vec<ScopedModel> = saved
-        .iter()
-        .filter(|e| e.video.is_none() && e.model != model_ref)
-        .cloned()
-        .collect();
-    out.push(ScopedModel {
-        model: model_ref.to_string(),
-        effort: None,
-        category: None,
-        alias: None,
-        image: None,
-        video: Some(VideoUse::Only),
-    });
-    out
-}
-
-/// The saved list with `model_ref` (`provider/id`) as the one image model. The
-/// model keeps its chat scope: `Also` when a chat entry names it, else `Only`
-/// (an `only` entry, so a list of all models stays all models). The tag moves
-/// off any other entry, and an `only` entry for another model goes.
-fn with_image_model(
-    saved: &[ScopedModel],
-    model_ref: &str,
-    available: &[Model],
-) -> Vec<ScopedModel> {
-    let chat_entries: Vec<ScopedModel> = saved
-        .iter()
-        .filter(|e| e.image != Some(ImageUse::Only))
-        .cloned()
-        .collect();
-    let chat_now = resolve_scoped_models(&chat_entries, available)
-        .iter()
-        .any(|r| format!("{}/{}", r.model.provider, r.model.id) == model_ref);
-    let mut found = false;
-    let mut out: Vec<ScopedModel> = Vec::new();
-    for entry in saved {
-        if entry.model == model_ref && !found {
-            found = true;
-            let image = if entry.image == Some(ImageUse::Only) {
-                ImageUse::Only
-            } else {
-                ImageUse::Also
-            };
-            out.push(ScopedModel {
-                image: Some(image),
-                ..entry.clone()
-            });
-        } else if entry.image != Some(ImageUse::Only) {
-            out.push(ScopedModel {
-                image: None,
-                ..entry.clone()
-            });
-        }
-    }
-    if !found {
-        let image = if chat_now {
-            ImageUse::Also
-        } else {
-            ImageUse::Only
-        };
-        out.push(ScopedModel {
-            model: model_ref.to_string(),
-            effort: None,
-            category: None,
-            alias: None,
-            image: Some(image),
-            video: None,
-        });
-    }
-    out
 }
 
 /// The providers among `models` whose stored OAuth token has expired, each
@@ -300,158 +130,360 @@ impl Mode {
         }
     }
 
-    /// `handleModel`: `/model` opens the picker; `/model <ref>` switches on
-    /// an exact match, else opens the picker searching for it.
+    /// `/model` opens the Models pane; `/model <ref>` switches the main chat on
+    /// an exact match, else opens its picker searching for it.
     pub(super) fn handle_model_command(&mut self, search: Option<String>) {
         let Some(search) = search else {
-            self.show_model_selector(None);
+            self.show_models_pane(Work::Main);
             return;
         };
-        let candidates = self.model_candidates();
-        let Some(model) = find_exact_model_reference_match(&search, &candidates).cloned() else {
+        let available = self.session.get_available_models();
+        let Some(model) = find_exact_model_reference_match(&search, &available).cloned() else {
             self.show_model_selector(Some(&search));
             return;
         };
         self.switch_model(model);
     }
 
-    /// `session.setModel` and what the chrome shows about it.
+    /// `session.setModel` and what the chrome shows about it. The saved list
+    /// follows, so the next session starts on this model too.
     fn switch_model(&mut self, model: Model) {
+        let old = self.session.model().map(|m| reference(&m));
         match self.session.set_model(model.clone()) {
             Ok(()) => {
                 // The HUD shows the model: the frame must follow it.
                 self.dirty.set(true);
                 self.show_status(&format!("Model: {}", model.id));
+                if scope_from_flag() {
+                    return;
+                }
+                let saved = self.saved_models();
+                let available = self.session.get_available_models();
+                let listed =
+                    with_main(&saved, old.as_deref(), Some(&reference(&model)), &available);
+                if listed != saved {
+                    if let Err(error) = self.save_models(&listed) {
+                        self.show_error(&error);
+                    }
+                }
             }
             Err(error) => self.show_error(&error.to_string()),
         }
     }
 
-    /// `showModelSelector`.
+    /// The main chat's picker on its own: the model key, and `/model <text>`.
     pub(super) fn show_model_selector(&mut self, initial_search: Option<&str>) {
+        let selector = self.chat_model_picker(self.session.model(), initial_search);
+        self.open_model_picker(selector, None);
+    }
+
+    /// A picker of every chat model with a login.
+    fn chat_model_picker(
+        &self,
+        current: Option<Model>,
+        initial_search: Option<&str>,
+    ) -> ModelSelectorComponent {
         let load_error = self.session.model_registry().error().map(String::from);
         let available = self.session.get_available_models();
         // N14 (decision 3): the marker only. Reads the cached token state, no refresh.
         let expired = expired_providers(&available, |p| self.auth_storage.readiness(p, false));
-        let mut selector = ModelSelectorComponent::new(
-            self.session.model(),
-            Ok(available),
-            load_error,
-            self.session
-                .scoped_models()
-                .into_iter()
-                .map(|s| s.model)
-                .collect(),
-            initial_search,
-        );
+        let mut selector =
+            ModelSelectorComponent::new(current, Ok(available), load_error, initial_search);
         selector.set_expired_providers(expired);
+        selector
+    }
+
+    fn open_model_picker(&mut self, selector: ModelSelectorComponent, work: Option<Work>) {
         let selector = handle(selector);
         self.set_picker(
-            ActivePicker::Model(selector.clone()),
+            ActivePicker::Model(selector.clone(), work),
             as_component(&selector),
         );
     }
 
-    /// `showModelsSelector`: the scoped models model cycling steps through,
-    /// with their effort and category, loaded from `scopedModels`.
-    pub(super) fn show_models_selector(&mut self) {
-        // The picker reads what is on disk now, as the Image tool does.
+    /// The Models pane, with `at`'s row selected.
+    pub(super) fn show_models_pane(&mut self, at: Work) {
+        // The pane shows what is on disk now, as the Image tool reads it.
         self.session.settings().reload();
-        let all = self.session.get_available_models_with_media();
-        if all.is_empty() {
-            self.show_status("No models available");
-            return;
-        }
-        let saved = self.session.settings().scoped_models();
-        let scoped = saved.map(|entries| concrete_scoped_entries(&entries, &all));
-        let selector = handle(ScopedModelsSelectorComponent::new(all, scoped));
-        self.set_picker(
-            ActivePicker::ScopedModels(selector.clone()),
-            as_component(&selector),
-        );
+        let pane = handle(ModelsPane::new(self.model_rows(), at));
+        self.set_picker(ActivePicker::Models(pane.clone()), as_component(&pane));
     }
 
-    /// The picker's save (`Persist`): writes `scopedModels` (the project's when
-    /// the project defines the key, else global) and applies the saved scope
-    /// to the session. Refused while `--models` is set: that run's scope is the
-    /// flag, and writing it would put the flag list on disk.
-    fn persist_scoped_models(&mut self, picked: Vec<ScopedModel>) {
-        self.session.settings().reload();
-        if hoocode_code_subagents::instance::scoped_models_override_active() {
-            self.show_error(MODELS_FLAG_NO_SAVE);
-            return;
-        }
-        // An image-only model is a saved tag, so it counts as available here; it
-        // is never in the chat scope.
-        let with_images = self.session.get_available_models_with_media();
-        let available = self.session.get_available_models();
-        let saved = self.session.settings().scoped_models().unwrap_or_default();
-        let entries = entries_to_save(picked, &saved, &with_images);
-        if let Err(error) = SettingsManager::validate_scoped_models(&entries) {
-            self.show_error(&format!("Model selection not saved: {error}"));
-            return;
-        }
-        self.session.settings().set_scoped_models(&entries);
-        // Resolved entries keep each model's effort and category, so alt+m
-        // cycling applies them now.
+    /// The saved list, as written.
+    fn saved_models(&self) -> Vec<ScopedModel> {
+        self.session.settings().scoped_models().unwrap_or_default()
+    }
+
+    /// The chat model of an agent's work: the first in scope, as an agent's model is found.
+    fn agent_model(&self, job: Job) -> Option<(Model, Option<String>)> {
         self.session
-            .set_resolved_scoped_models(resolve_scoped_models(&entries, &available));
-        self.update_available_provider_count();
-        self.show_status("Model selection saved to settings");
+            .resolved_scoped_models()
+            .into_iter()
+            .find(|s| s.category.map(Job::of) == Some(job))
+            .map(|s| (s.model, s.effort.map(|e| e.as_str().to_string())))
     }
 
-    /// Makes `model` the image model, or the video model when it is one (`scopedModels`,
-    /// project or global as the chat scope is saved), and applies the saved scope to the
-    /// session.
-    pub(super) fn tag_media_model(&mut self, model: &Model) -> Result<(), String> {
-        self.session.settings().reload();
-        if hoocode_code_subagents::instance::scoped_models_override_active() {
+    /// The pane's rows.
+    pub(super) fn model_rows(&self) -> Vec<(Work, RowModel)> {
+        let saved = self.saved_models();
+        let media = self.session.get_available_models_with_media();
+        Work::ALL
+            .into_iter()
+            .map(|work| {
+                let row = match work {
+                    Work::Main => match self.session.model() {
+                        Some(model) => RowModel::Set {
+                            effort: model
+                                .reasoning
+                                .then(|| self.session.thinking_level().as_str().to_string()),
+                            id: model.id,
+                        },
+                        None => RowModel::None {
+                            hint: "log in with /login, then pick one".into(),
+                        },
+                    },
+                    Work::Agent(job) => match self.agent_model(job) {
+                        Some((model, effort)) => RowModel::Set {
+                            id: model.id,
+                            effort,
+                        },
+                        None => match job_entry(&saved, job).filter(|_| !scope_from_flag()) {
+                            Some(entry) => RowModel::LoggedOut(short_id(&entry.model)),
+                            None => RowModel::SameAsMain,
+                        },
+                    },
+                    Work::Picture => media_row(
+                        MediaTool::Image,
+                        &saved,
+                        &media,
+                        MediaTool::Image.enabled(&self.session.settings()),
+                    ),
+                    Work::Video => media_row(
+                        MediaTool::Video,
+                        &saved,
+                        &media,
+                        MediaTool::Video.enabled(&self.session.settings()),
+                    ),
+                };
+                (work, row)
+            })
+            .collect()
+    }
+
+    /// The picker of one row.
+    fn show_work_picker(&mut self, work: Work) {
+        let chat = |current| {
+            self.chat_model_picker(current, None).for_row(PickFor {
+                row: work.label().into(),
+                ..Default::default()
+            })
+        };
+        let selector = match work {
+            Work::Main => chat(self.session.model()),
+            Work::Agent(job) => chat(self.agent_model(job).map(|(model, _)| model)),
+            Work::Picture => self.media_picker(work, MediaTool::Image),
+            Work::Video => self.media_picker(work, MediaTool::Video),
+        };
+        self.open_model_picker(selector, Some(work));
+    }
+
+    /// A picker of every model that can do `tool`'s work, with a login or not.
+    fn media_picker(&self, work: Work, tool: MediaTool) -> ModelSelectorComponent {
+        let available = self.session.get_available_models_with_media();
+        let registry = self.session.model_registry();
+        let facts = tool.facts();
+        let models: Vec<Model> = facts
+            .iter()
+            .filter_map(|(name, _)| {
+                let (provider, id) = name.split_once('/')?;
+                registry.find(provider, id).cloned()
+            })
+            .collect();
+        let logged_out = models
+            .iter()
+            .filter(|m| {
+                !available
+                    .iter()
+                    .any(|a| a.provider == m.provider && a.id == m.id)
+            })
+            .map(reference)
+            .collect();
+        let current = tool.pick(&self.saved_models(), &available).ok();
+        ModelSelectorComponent::new(current, Ok(models), None, None).for_row(PickFor {
+            row: work.label().into(),
+            can: format!("can make {}", tool.makes()),
+            facts: facts.into_iter().collect(),
+            logged_out,
+        })
+    }
+
+    /// Writes the list (the project's when the project defines the key, else
+    /// global) and applies it to the session. Refused while `--models` is set:
+    /// that run's list is the flag, and writing it would put the flag on disk.
+    fn save_models(&mut self, entries: &[ScopedModel]) -> Result<(), String> {
+        if scope_from_flag() {
             return Err(MODELS_FLAG_NO_SAVE.into());
         }
-        // The chat models: a media-only model is never in the chat scope.
+        SettingsManager::validate_scoped_models(entries)
+            .map_err(|error| format!("Not saved: {error}"))?;
+        // A picture or video model is never in the chat scope.
         let available = self.session.get_available_models();
-        let saved = self.session.settings().scoped_models().unwrap_or_default();
-        let model_ref = format!("{}/{}", model.provider, model.id);
-        let entries = if model.is_video_only() {
-            with_video_model(&saved, &model_ref)
-        } else {
-            with_image_model(&saved, &model_ref, &available)
-        };
-        SettingsManager::validate_scoped_models(&entries)?;
-        self.session.settings().set_scoped_models(&entries);
+        self.session.settings().set_scoped_models(entries);
         self.session
-            .set_resolved_scoped_models(resolve_scoped_models(&entries, &available));
+            .set_resolved_scoped_models(resolve_scoped_models(entries, &available));
         self.update_available_provider_count();
         Ok(())
+    }
+
+    /// Makes `model` the one for `work`. A picture or video model with no login
+    /// asks for it first, and is used once the login is there.
+    pub(super) fn use_model(&mut self, work: Work, model: Model) {
+        self.session.settings().reload();
+        let saved = self.saved_models();
+        let name = reference(&model);
+        let result = match work {
+            Work::Main => {
+                self.switch_model(model);
+                return;
+            }
+            Work::Agent(job) => {
+                let available = self.session.get_available_models();
+                // The effort stays when the new model has it.
+                let effort = job_entry(&saved, job)
+                    .and_then(|e| e.effort.clone())
+                    .filter(|effort| {
+                        hoocode_ai_models::get_supported_thinking_levels(&model)
+                            .iter()
+                            .any(|level| level.as_str() == effort)
+                    });
+                let main = self.session.model().map(|m| reference(&m));
+                self.save_models(&with_job(
+                    &saved,
+                    job,
+                    &name,
+                    effort,
+                    main.as_deref(),
+                    &available,
+                ))
+            }
+            Work::Picture | Work::Video => {
+                let signed_in = self
+                    .session
+                    .get_available_models_with_media()
+                    .iter()
+                    .any(|m| reference(m) == name);
+                if !signed_in && !scope_from_flag() {
+                    self.login_for_model(work, model);
+                    return;
+                }
+                let result = self.tag_media_model(&model);
+                let tool = MediaTool::for_work(work);
+                if result.is_ok() && !tool.enabled(&self.session.settings()) {
+                    self.set_media_tool(tool, true);
+                }
+                result
+            }
+        };
+        match result {
+            Ok(()) => self.show_status(&format!("{}: {}", work.label(), model.id)),
+            Err(error) => self.show_error(&error),
+        }
+    }
+
+    /// Steps the effort of `work`'s model.
+    fn step_effort(&mut self, work: Work) {
+        let result = match work {
+            Work::Main => {
+                self.session
+                    .cycle_thinking_level(hoocode_code_agent_session::CycleDirection::Forward);
+                Ok(())
+            }
+            Work::Agent(job) => match self.agent_model(job) {
+                Some((model, effort)) => {
+                    let next = next_effort(effort.as_deref(), &model);
+                    self.save_models(&with_effort(&self.saved_models(), job, next))
+                }
+                None => Ok(()),
+            },
+            Work::Picture | Work::Video => Ok(()),
+        };
+        if let Err(error) = result {
+            self.show_error(&error);
+        }
+    }
+
+    /// Forgets the model of `work`.
+    fn reset_model(&mut self, work: Work) {
+        let saved = self.saved_models();
+        let main = self.session.model().map(|m| reference(&m));
+        let entries = match work {
+            Work::Main => return,
+            Work::Agent(job) => without_job(&saved, job, main.as_deref()),
+            Work::Picture => without_picture(&saved),
+            Work::Video => without_video(&saved),
+        };
+        let now = match work {
+            Work::Main | Work::Agent(_) => "same as main chat",
+            Work::Picture | Work::Video => "picked for you",
+        };
+        match self.save_models(&entries) {
+            Ok(()) => self.show_status(&format!("{}: {now}", work.label())),
+            Err(error) => self.show_error(&error),
+        }
+    }
+
+    /// Makes `model` the picture model, or the video model when it is one.
+    pub(super) fn tag_media_model(&mut self, model: &Model) -> Result<(), String> {
+        self.session.settings().reload();
+        let saved = self.saved_models();
+        let name = reference(model);
+        let entries = if model.is_video_only() {
+            with_video(&saved, &name)
+        } else {
+            with_picture(&saved, &name, &self.session.get_available_models())
+        };
+        self.save_models(&entries)
     }
 
     /// The model pickers' answers.
     pub(super) fn poll_model_selectors(&mut self) {
         match &self.picker {
-            Some(ActivePicker::Model(selector)) => {
+            Some(ActivePicker::Model(selector, work)) => {
+                let work = *work;
                 let event = selector.borrow_mut().take_events().into_iter().next();
-                if let Some(event) = event {
-                    self.picker = None;
-                    self.restore_editor();
-                    if let ModelSelectorEvent::Select(model) = event {
-                        self.switch_model(*model);
-                    }
+                let Some(event) = event else {
+                    return;
+                };
+                self.picker = None;
+                self.restore_editor();
+                if let ModelSelectorEvent::Select(model) = event {
+                    self.use_model(work.unwrap_or(Work::Main), *model);
+                }
+                // A row's picker goes back to its row, unless a login opened.
+                if let Some(work) = work.filter(|_| self.login.is_none()) {
+                    self.show_models_pane(work);
                 }
             }
-            Some(ActivePicker::ScopedModels(selector)) => {
-                let events = selector.borrow_mut().take_events();
+            Some(ActivePicker::Models(pane)) => {
+                let pane = pane.clone();
+                let events = pane.borrow_mut().take_events();
                 for event in events {
                     match event {
-                        // A change is only the picker's own state. The session scope
-                        // moves on a save, never on a change, so Cancel leaves it as it was.
-                        ScopedModelsEvent::Change(_) => {}
-                        ScopedModelsEvent::Persist(entries) => self.persist_scoped_models(entries),
-                        ScopedModelsEvent::Cancel => {
+                        ModelsPaneEvent::Change(work) => {
+                            self.show_work_picker(work);
+                            return;
+                        }
+                        ModelsPaneEvent::Effort(work) => self.step_effort(work),
+                        ModelsPaneEvent::Reset(work) => self.reset_model(work),
+                        ModelsPaneEvent::Close => {
                             self.picker = None;
                             self.restore_editor();
                             return;
                         }
                     }
+                    let rows = self.model_rows();
+                    pane.borrow_mut().set_rows(rows);
+                    self.dirty.set(true);
                 }
             }
             _ => {}
@@ -459,194 +491,45 @@ impl Mode {
     }
 }
 
-#[cfg(test)]
-mod scoped_save_tests {
-    use super::*;
-    use hoocode_code_settings::ModelCategoryName;
+/// Whether `--models` sets the list for this run.
+fn scope_from_flag() -> bool {
+    hoocode_code_subagents::instance::scoped_models_override_active()
+}
 
-    fn model(provider: &str, id: &str) -> Model {
-        serde_json::from_value(serde_json::json!({
-            "id": id, "name": id, "api": "openai-completions", "provider": provider,
-            "baseUrl": "http://x", "contextWindow": 1000, "maxTokens": 100,
-        }))
-        .unwrap()
+/// The model's own name in a saved `provider/id`.
+fn short_id(name: &str) -> String {
+    name.split_once('/').map_or(name, |(_, id)| id).to_string()
+}
+
+/// The row of a picture or video model.
+fn media_row(
+    tool: MediaTool,
+    saved: &[ScopedModel],
+    available: &[Model],
+    enabled: bool,
+) -> RowModel {
+    if !enabled {
+        return RowModel::None {
+            hint: format!("{} is off in /settings; set one to turn it on", tool.name()),
+        };
     }
-
-    fn entry(model: &str) -> ScopedModel {
-        ScopedModel {
-            model: model.into(),
+    let set = saved.iter().find(|e| tool.tagged(e));
+    match (tool.pick(saved, available), set) {
+        (Ok(model), Some(_)) => RowModel::Set {
+            id: short_id(&reference(&model)),
             effort: None,
-            category: None,
-            alias: None,
-            image: None,
-            video: None,
-        }
-    }
-
-    fn available() -> Vec<Model> {
-        vec![model("acme", "mid"), model("acme", "big")]
-    }
-
-    #[test]
-    fn a_save_keeps_saved_entries_for_models_that_are_not_available() {
-        // `other/gone` is logged out: the picker cannot show it, but saving must
-        // not drop it. It goes after the picked entries, in its saved order.
-        let saved = vec![entry("other/gone"), entry("acme/mid"), entry("gone/also")];
-        let picked = vec![entry("acme/big")];
-        let saved_list = entries_to_save(picked, &saved, &available());
-        let models: Vec<&str> = saved_list.iter().map(|e| e.model.as_str()).collect();
-        assert_eq!(models, vec!["acme/big", "other/gone", "gone/also"]);
-    }
-
-    #[test]
-    fn a_model_the_user_turned_off_is_not_kept_back() {
-        // `acme/mid` is available and was switched off in the picker: it is gone.
-        let saved = vec![entry("acme/mid")];
-        let saved_list = entries_to_save(vec![entry("acme/big")], &saved, &available());
-        assert_eq!(saved_list, vec![entry("acme/big")]);
-    }
-
-    #[test]
-    fn a_duplicate_model_keeps_its_alias_category_and_effort() {
-        // The same model listed twice: the first row keeps what it has, and the
-        // second fills in the alias, category and effort the first left unset.
-        let list = vec![
-            ScopedModel {
-                effort: Some("high".into()),
-                ..entry("acme/mid")
-            },
-            ScopedModel {
-                model: "acme/mid".into(),
-                effort: Some("low".into()),
-                category: Some(ModelCategoryName::Fast),
-                alias: Some("mid".into()),
-                image: None,
-                video: None,
-            },
-        ];
-        let concrete = concrete_scoped_entries(&list, &available());
-        assert_eq!(concrete.len(), 1);
-        assert_eq!(concrete[0].effort.as_deref(), Some("high"));
-        assert_eq!(concrete[0].category, Some(ModelCategoryName::Fast));
-        assert_eq!(concrete[0].alias.as_deref(), Some("mid"));
-    }
-
-    fn tagged(model: &str, image: ImageUse) -> ScopedModel {
-        ScopedModel {
-            image: Some(image),
-            video: None,
-            ..entry(model)
-        }
-    }
-
-    #[test]
-    fn an_only_entry_is_a_row_that_is_off_for_chat() {
-        let concrete = concrete_scoped_entries(&[tagged("acme/big", ImageUse::Only)], &available());
-        assert_eq!(concrete, vec![tagged("acme/big", ImageUse::Only)]);
-    }
-
-    #[test]
-    fn a_chat_entry_and_an_only_tag_on_one_model_make_one_row_also() {
-        let either_order = [
-            vec![entry("acme/mid"), tagged("acme/mid", ImageUse::Only)],
-            vec![tagged("acme/mid", ImageUse::Only), entry("acme/mid")],
-        ];
-        for list in either_order {
-            let concrete = concrete_scoped_entries(&list, &available());
-            assert_eq!(concrete, vec![tagged("acme/mid", ImageUse::Also)]);
-        }
-    }
-
-    #[test]
-    fn two_only_tags_on_one_model_stay_one_off_row() {
-        let list = vec![
-            tagged("acme/mid", ImageUse::Only),
-            tagged("acme/mid", ImageUse::Only),
-        ];
-        assert_eq!(
-            concrete_scoped_entries(&list, &available()),
-            vec![tagged("acme/mid", ImageUse::Only)]
-        );
-    }
-
-    #[test]
-    fn tagging_with_no_saved_list_is_one_only_entry_so_all_models_stay() {
-        let out = with_image_model(&[], "acme/big", &available());
-        assert_eq!(out, vec![tagged("acme/big", ImageUse::Only)]);
-    }
-
-    #[test]
-    fn tagging_a_model_in_the_chat_list_keeps_it_also() {
-        let out = with_image_model(&[entry("acme/mid")], "acme/mid", &available());
-        assert_eq!(out, vec![tagged("acme/mid", ImageUse::Also)]);
-    }
-
-    #[test]
-    fn tagging_a_model_outside_the_chat_list_adds_only_and_keeps_the_list() {
-        let out = with_image_model(&[entry("acme/mid")], "acme/big", &available());
-        assert_eq!(
-            out,
-            vec![entry("acme/mid"), tagged("acme/big", ImageUse::Only)]
-        );
-        assert!(SettingsManager::validate_scoped_models(&out).is_ok());
-    }
-
-    #[test]
-    fn tagging_moves_the_tag_off_the_old_model() {
-        let saved = vec![tagged("acme/mid", ImageUse::Also), entry("acme/big")];
-        let out = with_image_model(&saved, "acme/big", &available());
-        assert_eq!(
-            out,
-            vec![entry("acme/mid"), tagged("acme/big", ImageUse::Also)]
-        );
-    }
-
-    #[test]
-    fn tagging_an_only_model_again_keeps_it_off_for_chat() {
-        let saved = vec![entry("acme/mid"), tagged("acme/big", ImageUse::Only)];
-        let out = with_image_model(&saved, "acme/big", &available());
-        assert_eq!(out, saved);
-    }
-
-    #[test]
-    fn moving_the_tag_off_an_only_entry_drops_that_entry() {
-        let saved = vec![tagged("acme/big", ImageUse::Only)];
-        let out = with_image_model(&saved, "acme/mid", &available());
-        assert_eq!(out, vec![tagged("acme/mid", ImageUse::Only)]);
-    }
-
-    #[test]
-    fn a_save_with_a_tag_drops_an_unavailable_only_entry_and_keeps_an_also_one() {
-        let saved = vec![
-            tagged("gone/x", ImageUse::Only),
-            tagged("gone/also", ImageUse::Also),
-        ];
-        let out = entries_to_save(
-            vec![tagged("acme/big", ImageUse::Only)],
-            &saved,
-            &available(),
-        );
-        assert_eq!(
-            out,
-            vec![tagged("acme/big", ImageUse::Only), entry("gone/also")]
-        );
-    }
-
-    #[test]
-    fn a_save_without_a_tag_keeps_an_unavailable_only_entry() {
-        let saved = vec![tagged("gone/x", ImageUse::Only)];
-        let out = entries_to_save(vec![entry("acme/mid")], &saved, &available());
-        assert_eq!(
-            out,
-            vec![entry("acme/mid"), tagged("gone/x", ImageUse::Only)]
-        );
+        },
+        (Ok(model), None) => RowModel::Found(model.id),
+        (Err(_), Some(entry)) => RowModel::LoggedOut(short_id(&entry.model)),
+        (Err(_), None) => RowModel::None {
+            hint: format!("set one to turn {} on", tool.makes()),
+        },
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hoocode_code_settings::ModelCategoryName;
     use serde_json::json;
 
     fn model(provider: &str, id: &str) -> Model {
@@ -673,48 +556,5 @@ mod tests {
             _ => AuthReadiness::Ready,
         });
         assert_eq!(expired, vec!["stale".to_string()]);
-    }
-
-    /// The picker opens on the saved list with each concrete model's effort,
-    /// category and alias: a glob expands to its matches, which share the
-    /// entry's effort and category, and the alias goes to the first match only.
-    #[test]
-    fn picker_entries_expand_globs_and_keep_effort_category_and_alias() {
-        let available = vec![
-            model("acme", "quick-a"),
-            model("acme", "quick-b"),
-            model("acme", "big"),
-        ];
-        let saved = vec![
-            ScopedModel {
-                model: "acme/quick-*".into(),
-                effort: Some("low".into()),
-                category: Some(ModelCategoryName::Fast),
-                alias: Some("quick".into()),
-                image: None,
-                video: None,
-            },
-            ScopedModel {
-                model: "acme/big".into(),
-                effort: Some("high".into()),
-                category: Some(ModelCategoryName::Capable),
-                alias: None,
-                image: None,
-                video: None,
-            },
-        ];
-
-        let concrete = concrete_scoped_entries(&saved, &available);
-
-        let ids: Vec<&str> = concrete.iter().map(|e| e.model.as_str()).collect();
-        assert_eq!(ids, ["acme/quick-a", "acme/quick-b", "acme/big"]);
-        for quick in &concrete[..2] {
-            assert_eq!(quick.effort.as_deref(), Some("low"));
-            assert_eq!(quick.category, Some(ModelCategoryName::Fast));
-        }
-        assert_eq!(concrete[0].alias.as_deref(), Some("quick"));
-        assert_eq!(concrete[1].alias, None);
-        assert_eq!(concrete[2].effort.as_deref(), Some("high"));
-        assert_eq!(concrete[2].category, Some(ModelCategoryName::Capable));
     }
 }

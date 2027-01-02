@@ -279,7 +279,7 @@ to Magic Hour, and each video still asks first.
 2. Ask for a video.
 
 To turn it off, open `/settings`, then **Tools**, and switch **Video** off (`"enableVideo": false`
-in `settings.json`). To pick another video model, tag it with `v` in `/scoped-models`.
+in `settings.json`). To pick another video model, open `/model` and press Enter on **Video**.
 
 - **Cost.** Each video asks first and shows its length, resolution, model and Magic Hour's
   estimate of the credits (or says the cost is unknown). There is no "always". Adding `Video`
@@ -302,6 +302,26 @@ in `settings.json`). To pick another video model, tag it with `v` in `/scoped-mo
   made there only when `auto_allow` names `Video`; the run then waits for it. A subagent asks you
   through the main session.
 
+## Models
+
+`/model` shows one model for each kind of work:
+
+| Row | Used for |
+|---|---|
+| Main chat | What you type |
+| Look-ups | Agents that read and search |
+| Building | Agents that edit, test and run commands |
+| Hard problems | Design, reviews, and work that failed twice |
+| Pictures | The `Image` tool |
+| Video | The `Video` tool |
+
+Enter changes a row, `e` changes its effort, and `x` goes back to the main chat's model. Agents
+use only the models you chose here. A row you left alone uses your main chat's model.
+
+The choices are saved as `scopedModels` in `settings.json`, with `category` `fast` (look-ups),
+`standard` (building) or `capable` (hard problems). An entry with an `alias` or a `*` that you
+wrote by hand stays. `/scoped-models` is the old name of this pane.
+
 ## Images
 
 The `Image` tool lets the model create a picture, or edit one you name, in the
@@ -311,12 +331,10 @@ each image still asks first. With no such login the tool is left out.
 1. There is nothing to set up. hoocode uses the first verified model below that you have a login
    for, and the question names it. To turn the tool off, open `/settings`, then **Tools**, and
    switch **Image** off (`"enableImage": false` in `settings.json`).
-2. To choose the model, open `/scoped-models`, move to a model and press
-   `i`. To find the image models, press `/` and type `image`: they are listed first. To tag one, move to it, press `esc` twice (the first clears the search, the second leaves typing), then `i`, then `s` to save. Only a verified model takes the tag (see the list below). The tag is kept in
-   `scopedModels` as `"image": "also"`: the model is also a chat model, shown as
-   `image model`. Turn the model off for chat and the tag becomes
-   `"image": "only"`: it is used for images only, and never for chat, model cycling,
-   categories or subagents. One entry carries the tag at most.
+2. To choose the model, open `/model`, move to **Pictures** and press Enter. The list holds
+   the verified models below. Enter on one you have no login for opens its login, then uses it.
+   `x` on the row lets hoocode pick again. The choice is kept in `scopedModels` as
+   `"image": "only"`, or `"also"` when the model is a chat model too.
 3. Ask for what you want in a normal chat, for example "make a picture of a fox in
    the snow" or "edit img-1 so the sky is dusk". The model calls `Image` with
    `action` (`create` or `edit`), `prompt`, and for an edit `source_image` (a file
@@ -352,7 +370,7 @@ What to know before you use it:
   session's `images` folder. A fork has its own `images` folder, so its ids start again
   at `img-1`. To edit an older image from a fork, give its full path, not its id.
 - At most 2 images run at once; a third call is refused until one ends. Running images
-  show in the task panel's **Agents** tab, with a stop key (`x`, twice).
+  show in the task pane, with a stop key (`x`, twice).
 - It works in every mode. In `--print` and `--mode json` nobody can answer the question, so an image
   is made there only when `auto_allow` names `Image`; the run then waits for it. A subagent asks you
   through the main session. Not with `--light`.

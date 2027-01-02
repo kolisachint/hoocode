@@ -13,7 +13,7 @@
     {"keys": ["Enter"]},
     {"wait_for": "Allow Shell\\?", "timeout": 30},
     {"wait_stable": 1.0, "timeout": 20},
-    {"snapshot": "prompt", "contains": ["Allow Shell?", "$ touch notes.txt", "1  yes", "no, tell it why"]},
+    {"snapshot": "prompt", "contains": ["Allow Shell?", "$  touch notes.txt", "1  yes", "no, tell it why"]},
     {"keys": ["3"]},
     {"wait_for": "The command was denied", "timeout": 30},
     {"wait_stable": 1.0, "timeout": 20},
